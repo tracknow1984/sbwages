@@ -2,6 +2,7 @@
 {% block title %}Bin QR Labels{% endblock %}
 {% block subtitle %}PPS78169 · A4 portrait · 99.1 × 139 mm per label{% endblock %}
 {% block body %}
+<div class="bf-panel bf-pad"><a class="primary" href="{{ url_for('bf_bulk_labels', scope='latest') }}">Print last generated bin batch</a></div>
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-bin-labels.css') }}">
 <script src="{{ url_for('static',filename='binflow-bin-labels.js') }}" defer></script>
 <section class="bf-panel bf-pad">

@@ -648,12 +648,22 @@ def register_binflow(app, db, require):
         from pathlib import Path
         from binflow_bin_labels import bulk_label_pdf
         selection = request.args.get('scope','all')
-        if selection not in ('all','current'):
+        if selection not in ('all','current','latest'):
             abort(400, 'Choose the entire register or current bins.')
         scope = state_scope(g.user)
-        stock = db().execute("""SELECT b.code,b.token,s.litres FROM bf_bins b
-            JOIN bf_sizes s ON s.id=b.size_id WHERE (? IS NULL OR b.state=?)
-            AND (?='all' OR b.archived=0) ORDER BY b.id""",(scope,scope,selection)).fetchall()
+        if selection == 'latest':
+            # Registration writes each bin event and its batch in one immediate transaction.
+            # Event order also identifies batches registered before this shortcut existed.
+            stock = db().execute("""WITH registered AS (
+                SELECT bin_id FROM bf_events WHERE event='Bin registered' ORDER BY id DESC
+                LIMIT COALESCE((SELECT quantity FROM bf_batches ORDER BY rowid DESC LIMIT 1),0)
+            ) SELECT b.code,b.token,s.litres FROM registered r JOIN bf_bins b ON b.id=r.bin_id
+                JOIN bf_sizes s ON s.id=b.size_id WHERE (? IS NULL OR b.state=?) ORDER BY b.id""",
+                (scope,scope)).fetchall()
+        else:
+            stock = db().execute("""SELECT b.code,b.token,s.litres FROM bf_bins b
+                JOIN bf_sizes s ON s.id=b.size_id WHERE (? IS NULL OR b.state=?)
+                AND (?='all' OR b.archived=0) ORDER BY b.id""",(scope,scope,selection)).fetchall()
         if not stock:
             flash('There are no bins to print in this register.', 'info')
             return redirect(url_for('bf_labels'),code=303)
