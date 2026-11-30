@@ -47,7 +47,7 @@
     <div class="it-login-heading"><strong>{{ a.name }}</strong><span class="bf-badge">{{ 'Enabled' if a.active else 'Disabled' }}</span></div>
     <div>Username <strong>{{ a.username }}</strong></div>
     <small class="bf-muted">{{ 'Booking login' if a.transfer_only else 'Client portal' }} · Created {{ a.created_at|display_datetime }}</small>
-    {% if a.transfer_only %}
+    {% if a.transfer_only and (current_user.role == 'admin' or 'sbtx.view' not in policies[a.id]) %}
     <details {{ 'open' if attempted and attempted.id==a.id }}><summary>Edit login</summary>
       <form method="post" class="bf-form">{{ fields(a, attempted if attempted and attempted.id==a.id else a) }}</form>
     </details>

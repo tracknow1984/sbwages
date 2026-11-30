@@ -125,7 +125,7 @@ def safe(value):
 
 def register(app, db, require, render, now):
     @app.get('/binflow/rental-income')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_income():
         data = report(db())
         selected = request.args.get('state', '').strip()
@@ -147,7 +147,7 @@ def register(app, db, require, render, now):
                       filtered_totals=summarise([s for c in visible for s in c['sites']], data['sizes']))
 
     @app.get('/binflow/rental-income/export.csv')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_income_export():
         data, stamp = report(db()), now()
         totals = data['totals']

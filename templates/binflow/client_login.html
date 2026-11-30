@@ -51,7 +51,7 @@
         <details class="help"><summary>Need help signing in?</summary>
           {% for tip in bf_public_guide[1:] %}<p>{{ tip }}</p>{% endfor %}
         </details>
-        {% if transfers and g.user and g.user.role == 'admin' %}
+        {% if transfers and binflow_office %}
         <p><a class="manage-link" href="{{ url_for('bf_interstate_accounts') }}">View saved booking logins</a></p>
         {% endif %}
       </div>

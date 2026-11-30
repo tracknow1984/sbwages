@@ -123,11 +123,20 @@ def set_context(conn, account):
 def revision(rights):
     return hashlib.sha256(json.dumps(sorted(rights)).encode()).hexdigest()
 
+def can_edit_credentials(conn, aid):
+    # A password reset on a shared login would also grant entry to SBTX.
+    return g.user['role'] == 'admin' or not (rights_for(conn, aid) & SBTX_RIGHTS)
+
+
 def save_rights(conn, aid, form):
     rights=set(form.getlist('permission'))
     allowed={module+'.'+action for module,_,actions in MODULES for action in actions}
     if rights-allowed or form.get('pod_scope','scoped') not in ('scoped','national'):
         raise ValueError('Choose valid portal permissions.')
+    if g.user['role'] != 'admin':
+        if rights & SBTX_RIGHTS:
+            abort(403)
+        rights.update(rights_for(conn, aid) & SBTX_RIGHTS)
     rights.update(key.split('.')[0]+'.view' for key in list(rights))
     if 'pods.view' in rights and form.get('pod_scope')=='national':
         rights.add('pods.all')
@@ -136,7 +145,7 @@ def save_rights(conn, aid, form):
 
 def register_site_scope(app, db, require, render, now, actor):
     @app.route('/binflow/interstate-transfers/access/<int:aid>/sites',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_portal_sites(aid):
         conn=db()
         if request.method=='POST':

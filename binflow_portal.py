@@ -204,7 +204,7 @@ def register_portal(app, db, access, require, render, success, failure, now, act
     register_pods(app, db, access, require, render, success, failure, now, pdf)
 
     @app.route('/binflow/settings/client-access',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_client_accounts():
         fixed=db().execute("SELECT * FROM bf_client_accounts WHERE username='blocktexx'").fetchone()
         if fixed:
@@ -228,6 +228,7 @@ def register_portal(app, db, access, require, render, success, failure, now, act
                 if aid:
                     previous=db().execute('SELECT * FROM bf_client_accounts WHERE id=? AND id NOT IN (SELECT account_id FROM bf_interstate_accounts)',(aid,)).fetchone()
                     if not previous: abort(404)
+                    if not portal.can_edit_credentials(db(), aid): abort(403)
                     hashed=generate_password_hash(password) if password else previous['password_hash']
                     db().execute('''UPDATE bf_client_accounts SET username=?,name=?,password_hash=?,active=?,auth_version=auth_version+1,
                         updated_at=?,updated_by=? WHERE id=?''',(username,name,hashed,active,now(),actor(),aid))
@@ -243,7 +244,10 @@ def register_portal(app, db, access, require, render, success, failure, now, act
             except (ValueError,sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('That username is already in use.'),'bf_client_accounts')
         accounts=db().execute('SELECT id,username,name,active,updated_at FROM bf_client_accounts WHERE id NOT IN (SELECT account_id FROM bf_interstate_accounts) ORDER BY name').fetchall()
+        if g.user['role'] != 'admin':
+            accounts = [a for a in accounts if portal.can_edit_credentials(db(), a['id'])]
         selected=request.args.get('edit',type=int)
+        if selected and selected not in {a['id'] for a in accounts}: abort(404)
         record=db().execute('SELECT id,username,name,active FROM bf_client_accounts WHERE id=? AND id NOT IN (SELECT account_id FROM bf_interstate_accounts)',(selected,)).fetchone() if selected else None
         if selected and not record: abort(404)
         scopes=[r['client_id'] for r in db().execute('SELECT client_id FROM bf_client_account_scope WHERE account_id=?',(selected,))]
@@ -260,7 +264,9 @@ def register_portal(app, db, access, require, render, success, failure, now, act
                 if any(not db().execute("SELECT 1 FROM bf_locations WHERE id=? AND kind='client'",(sid,)).fetchone() for sid in sites):
                     raise ValueError('Choose valid collection sites.')
                 aid=account['id']
-                db().execute("UPDATE bf_client_accounts SET active=0,auth_version=auth_version+1 WHERE id!=? AND id NOT IN (SELECT account_id FROM bf_interstate_accounts)",(aid,))
+                if not portal.can_edit_credentials(db(), aid): abort(403)
+                if g.user['role'] == 'admin':
+                    db().execute("UPDATE bf_client_accounts SET active=0,auth_version=auth_version+1 WHERE id!=? AND id NOT IN (SELECT account_id FROM bf_interstate_accounts)",(aid,))
                 db().execute('UPDATE bf_client_accounts SET password_hash=?,active=?,auth_version=auth_version+1,updated_at=?,updated_by=? WHERE id=?',
                   (generate_password_hash(password) if password else account['password_hash'],int(request.form.get('active')=='yes'),now(),actor(),aid))
                 db().execute('DELETE FROM bf_client_site_scope WHERE account_id=?',(aid,))

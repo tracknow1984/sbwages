@@ -13,7 +13,7 @@
 {% block transfer_content %}
 <a href="{{ transfer_url('calendar',external,date=b.pickup_date) }}">← Transfer calendar</a>
 <section class="bf-panel bf-pad"><div class="bf-toolbar"><div><small>IT-{{ '%06d'|format(b.id) }}</small>{% if b.account_id %}<small> · Billing client</small>{% endif %}<h2>{{ b.client_name }}</h2></div><span class="{{ 'it-delivered-badge' if status=='Delivered' else 'bf-badge' }}">{{ status }}</span></div>
-{% if not external and current_user.role=='admin' and (b.locked_at or invoice) %}<div class="it-tools">{{ invoice_action(b,invoice,po.number if po else '') }}</div>{% endif %}
+{% if not external and binflow_office and (b.locked_at or invoice) %}<div class="it-tools">{{ invoice_action(b,invoice,po.number if po else '') }}</div>{% endif %}
 {% if not external or transfer_pod and transfer_pod.signed_at %}
 <section class="bf-note" id="transfer-pod"><h3>Proof of delivery / work completed</h3>
 {% if transfer_pod %}<p><strong>{{ 'Signed POD' if transfer_pod.signed_at else 'Draft POD · awaiting sign-off' }}</strong> · Work date {{ transfer_pod.service_date|display_date }}{% if transfer_pod.signed_at %} · Signed {{ transfer_pod.signed_at|display_datetime }}{% endif %}</p>
@@ -33,7 +33,7 @@
  {% if b.vehicle %}<p>Vehicle <strong>{{ 'B DOUBLE' if b.vehicle=='B-DOUBLE' else b.vehicle }}</strong></p>{% if b.rigid_hours_units %}<p>Requested {{ b.rigid_hours_units|hours }} hours · Billable {{ [minimum*100,b.rigid_hours_units]|max|hours }} hours{% if b.rigid_hourly_cents is not none %} at {{ b.rigid_hourly_cents|money }} per hour ex GST{% endif %}</p>{% endif %}{% if b.account_id %}<h3>Freight price · AUD ex GST</h3>{{ breakdown(price) }}{% endif %}{% endif %}
 {% if b.cancelled_at %}<div class="bf-note"><strong>Load cancelled · {{ b.cancelled_at|display_datetime }}</strong>
 {% if history %}<p>{{ history[0].reason }}</p>{% endif %}</div>{% endif %}
-{% if not external and current_user.role=='admin' %}
+{% if not external and binflow_office %}
   {% if editable %}<div class="it-tools"><a class="button secondary" href="{{ transfer_url('edit',false,bid=b.id) }}">Modify load</a></div>
     <details class="bf-panel bf-pad" id="cancel-load" {% if change_error or request.args.get('cancel') %}open{% endif %}><summary>Cancel load</summary>
     <form class="bf-form" method="post" action="{{ transfer_url('cancel',false,bid=b.id) }}">
@@ -117,7 +117,7 @@
 {% if b.goods %}<h3>{{ 'Goods and quantities' if b.handling=='bulk' else 'Load notes' }}</h3><p class="it-goods">{{ b.goods }}</p>{% endif %}
 {% if b.email %}<p>Booking confirmation · {{ b.email }}{% if b.locked_at %} · {{ {'pending':'Pending','sending':'Sending','failed':'Email not sent','sent':'Email sent'}[b.email_status] }}{% endif %}</p>{% endif %}
 {% if not external %}<p class="bf-muted">{{ 'Carried forward from the SBTX calendar' if b.created_by=='SBTX calendar import' else 'Requested by ' ~ b.created_by }}{% if b.locked_at and b.origin %} · Locked by {{ b.locked_by }} on {{ b.locked_at|display_datetime }}{% endif %}</p>{% endif %}
-{% if not external and current_user.role=='admin' %}
+{% if not external and binflow_office %}
   {% if handoff %}
     {% set reply=dispatch_response_label(handoff.event,handoff.target,handoff.status,handoff.decision) %}
     {% if reply %}<p><strong>{{ reply }}</strong>{% if handoff.sent_at %} · Sent {{ handoff.sent_at|display_datetime }}{% endif %}{% if handoff.decided_at %} · Responded {{ handoff.decided_at|display_datetime }}{% endif %}</p>{% endif %}
@@ -129,7 +129,7 @@
     <form method="post" class="bf-form" action="{{ transfer_url('dispatch_recipient',false,bid=b.id) }}"><h3>{{ 'Reassign declined load' if handoff and handoff.decision=='denied' else 'Load awaiting dispatch' }}</h3>{% if handoff %}<input type="hidden" name="declined_id" value="{{ handoff.id }}">{% endif %}<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ b.version }}">{{ dispatch_picker(route_options) }}<button class="primary">Send load</button></form>
   {% endif %}
 {% endif %}
-{% if not external and current_user.role=='admin' and b.origin and not b.cancelled_at %}
+{% if not external and binflow_office and b.origin and not b.cancelled_at %}
   {% if not b.locked_at %}<div class="it-tools">
     <form method="post" class="bf-form" action="{{ transfer_url('lock',false,bid=b.id) }}">{{ dispatch_picker(route_options) }}<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ b.version }}">{% if change %}
       <button class="primary" name="decision" value="approved">Approve new dates &amp; send load</button>

@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from binflow_permissions import is_office
 from flask import abort, flash, g, redirect, render_template, request, url_for
 
 from binflow_runs import valid_date, check_owner
@@ -221,7 +222,7 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
         state=request.args.get('state','')
         if state not in ('','QLD','NSW','VIC','SA','WA','TAS','ACT','NT'): abort(400)
         return render('collection_requests',section='requests',state=state,request_dashboard=False,
-                      dropoffs=db().execute("SELECT * FROM bf_dropoffs WHERE (?='' OR state=?) ORDER BY (status='Pending') DESC,id DESC",(state,state)).fetchall() if g.user['role']=='admin' else [],
+                      dropoffs=db().execute("SELECT * FROM bf_dropoffs WHERE (?='' OR state=?) ORDER BY (status='Pending') DESC,id DESC",(state,state)).fetchall() if is_office(g.user) else [],
                       **request_queue(db(),state,request.args.get('status','all')))
 
     def request_destination():
@@ -230,7 +231,7 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
         return ('bf_dashboard' if request.form.get('return_to')=='dashboard' else 'bf_collection_requests'),dict(state=state)
 
     @app.post('/binflow/collection-requests/<int:request_id>/refer')
-    @require('admin')
+    @require('binflow_office')
     def bf_refer_collection_request(request_id):
         endpoint,values=request_destination()
         try:
@@ -249,7 +250,7 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
             return failure(exc,endpoint,**values)
 
     @app.post('/binflow/collection-requests/<int:request_id>/close')
-    @require('admin')
+    @require('binflow_office')
     def bf_close_collection_request(request_id):
         endpoint,values=request_destination()
         try:

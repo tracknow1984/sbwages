@@ -1,5 +1,5 @@
 {% extends 'binflow/portal_calendar_layout.html' if portal_calendar else 'binflow/layout.html' %}
-{% set calendar_edit = not portal_calendar and current_user and current_user.role=='admin' %}
+{% set calendar_edit = not portal_calendar and binflow_office %}
 {% set expanded_calendar = calendar_edit or portal_calendar %}
 {% macro profile_name(p) -%}
   {% if not portal_calendar %}<a href="{{ url_for('bf_client_profile',profile_id=p.profile_id) }}">{{ p.name }}</a>
@@ -10,9 +10,9 @@
 {% block subtitle %}Collections, depot runs and baling days at a glance.{% endblock %}
 {% block body %}
 {% include 'binflow/allocation_popup.html' %}
-{% if not portal_calendar and current_user and current_user.role=='admin' %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
-{% if not portal_calendar and current_user and current_user.role=='admin' %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">Manual rollout &amp; client coverage</a></p>{% endif %}
-{% if not portal_calendar and (current_user.role=='admin' or binflow_manager) %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
+{% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
+{% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">Manual rollout &amp; client coverage</a></p>{% endif %}
+{% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
 {% if expanded_calendar %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css') }}">
 <script src="{{ url_for('static',filename='binflow-calendar-edit.js') }}" defer></script>

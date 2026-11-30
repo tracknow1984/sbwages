@@ -1,5 +1,5 @@
 """Business roles and state boundaries for BINFLOW and staff profiles."""
-from flask import abort
+from flask import abort, request
 
 BUSINESS_ROLES = {'driver': 'DRIVER', 'labour': 'LABOUR', 'manager': 'MANAGER', 'contractor': 'CONTRACTOR', 'warehouse': 'WAREHOUSE'}
 WORKING_STATES = ('QLD', 'NSW', 'VIC', 'SA', 'WA', 'ACT')
@@ -71,6 +71,11 @@ def is_warehouse(user):
 
 def is_office(user):
     return bool(user and (user['role'] == 'admin' or is_manager(user)))
+
+
+def can_manage_binflow(user):
+    """Shared SBTX routes keep their own administrator permissions."""
+    return is_office(user) and (user['role'] == 'admin' or (request.endpoint or '').startswith('bf_'))
 
 
 def has_binflow_access(user):

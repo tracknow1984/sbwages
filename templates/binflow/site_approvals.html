@@ -20,7 +20,7 @@
 <input type="hidden" name="csrf" value="{{ csrf_token() }}"><label>Reason for the client (optional)<textarea name="reason" maxlength="500" rows="2"></textarea></label>
 <button class="secondary" name="decision" value="declined">Decline request</button></form></details></div>
 {% elif r.status=='approved' %}<div class="bf-actions"><a class="button secondary" href="{{ url_for('bf_collection_calendar',state=r.details.state) }}">Open {{ r.details.state }} collection calendar</a>
-{% if current_user.role=='admin' %}<a href="{{ url_for('bf_client_profile',profile_id=r.profile_id) }}">Client profile</a>{% endif %}</div>
+{% if binflow_office %}<a href="{{ url_for('bf_client_profile',profile_id=r.profile_id) }}">Client profile</a>{% endif %}</div>
 {% elif r.reason %}<p>{{ r.reason }}</p>{% endif %}
 </section>
 {% else %}<p class="bf-panel bf-pad">{{ 'No client sites are awaiting approval.' if selected=='pending' else 'No requests with this status.' }}</p>{% endfor %}

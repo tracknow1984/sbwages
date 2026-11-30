@@ -105,7 +105,7 @@ def register(app,db,require,render,success,now):
     from binflow_stop_exceptions import ensure_day_open
 
     @app.route('/binflow/collection-calendar/clients/<int:pid>/add',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_calendar_add_client(pid):
         conn=db()
         if request.method=='POST':conn.execute('BEGIN IMMEDIATE')

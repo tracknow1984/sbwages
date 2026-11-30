@@ -1,4 +1,5 @@
 """Review bin allocations before they can enter a driver schedule."""
+from binflow_permissions import is_office
 from flask import abort, g, redirect, request, url_for
 
 
@@ -23,7 +24,7 @@ def migrate_approvals(conn):
 
 def ensure_approved(job):
     if job['approval_status'] != 'approved':
-        raise ValueError('This allocation must be approved by an administrator before it can be scheduled or moved.')
+        raise ValueError('This allocation must be approved by a manager or administrator before it can be scheduled or moved.')
 
 
 def allocation_history(conn, jid, action, actor, uid, stamp, notes=''):
@@ -47,7 +48,7 @@ def register_approvals(app,db,access,require,allowed,render,job,items,bins,event
 
     def apply_review(job_id,decision,notes=''):
         # Caller owns the transaction; both review paths use the same stock checks.
-        if not g.user or g.user['role']!='admin': abort(403)
+        if not is_office(g.user): abort(403)
         j=job(job_id);rows=items(job_id)
         target='approved' if decision=='approve' else 'rejected'
         if j['approval_status']==target:
@@ -84,7 +85,7 @@ def register_approvals(app,db,access,require,allowed,render,job,items,bins,event
     app.extensions['bf_review_allocation']=apply_review
 
     @app.post('/binflow/pickups/<int:job_id>/review')
-    @require('admin')
+    @require('binflow_office')
     def bf_review_allocation(job_id):
         try:
             decision=request.form.get('decision','')

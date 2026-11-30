@@ -69,18 +69,18 @@ class CalendarCycleTests(unittest.TestCase):
 
     def test_existing_published_week_gets_cycle_with_revision_and_driver_visibility(self):
         self.prepare();driver=self.user()
-        p=self.plan(week='2026-11-30')
+        p=self.plan(week='2026-12-14')
         p['plan']['days'][2]['items']=[dict(id='depot',kind='baling',time='06:30',notes='Keep depot work')]
-        result=self.save(p['plan'],week='2026-11-30',action='approve',driver=driver,plan_token=p['plan_token'])
+        result=self.save(p['plan'],week='2026-12-14',action='approve',driver=driver,plan_token=p['plan_token'])
         self.assertEqual(result.status_code,200,result.json)
-        self.assertEqual(self.add().status_code,302)
-        row=self.rows("SELECT * FROM bf_schedule_weeks WHERE week_start='2026-11-30'")[0]
+        self.assertEqual(self.add(first='2026-12-14').status_code,302)
+        row=self.rows("SELECT * FROM bf_schedule_weeks WHERE week_start='2026-12-14'")[0]
         self.assertEqual((row['status'],row['revision']),('published',2))
         plan=json.loads(row['plan_json'])
         self.assertEqual(plan['days'][0]['items'][0]['profile_id'],1)
         self.assertEqual(plan['days'][2]['items'][0]['kind'],'baling')
         self.as_user(driver)
-        self.assertIn('Alpha QLD',self.client.get('/binflow/driver/my-day?summary=1&date=2026-11-30').text)
+        self.assertIn('Alpha QLD',self.client.get('/binflow/driver/my-day?summary=1&date=2026-12-14').text)
 
     def test_manual_removal_does_not_regenerate_and_reset_disables_all_cycles(self):
         self.prepare();self.add()
@@ -107,8 +107,8 @@ class CalendarCycleTests(unittest.TestCase):
         self.assertFalse(self.rows('SELECT * FROM bf_calendar_cycles'))
         self.assertEqual(self.client.post(self.route,data={}).status_code,400)
         self.as_user(self.user('Manager',role='manager'))
-        self.assertEqual(self.client.get(self.route).status_code,403)
-        self.assertEqual(self.post(self.route,dict(date='2026-11-30',token=token),follow=False).status_code,403)
+        self.assertEqual(self.client.get(self.route).status_code,200)
+        self.assertEqual(self.post(self.route,dict(date='2026-11-30',token=token),follow=False).status_code,409)
 
 
 if __name__=='__main__':unittest.main()

@@ -126,7 +126,7 @@ def register_view(conn, first, state, starts):
 
 def register(app, db, require, render, success, failure, now):
     @app.route('/binflow/collection-calendar/rollout', methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_collection_rollout():
         from binflow_route_calendar import START
         state = request.values.get('state', '')

@@ -364,7 +364,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             return failure(error,'bf_run',truck_id=truck_id,date=run_date if run_date else today())
 
     @app.post('/binflow/prestarts/<int:inspection_id>/resolve')
-    @require('admin')
+    @require('binflow_office')
     def bf_resolve_prestart(inspection_id):
         row=db().execute('SELECT * FROM bf_run_inspections WHERE id=?',(inspection_id,)).fetchone()
         if not row: abort(404)
@@ -559,7 +559,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                        **driver_plan_data(db(),g.user,run_date,state)))
 
     @app.post('/binflow/driver/<int:truck_id>/schedule')
-    @require('admin')
+    @require('binflow_office')
     def bf_schedule_run(truck_id):
         run_date=request.form.get('date','')
         try:

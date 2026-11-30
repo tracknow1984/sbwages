@@ -112,7 +112,7 @@ def table_rows(conn,invoices):
 
 def register(app,db,require):
     @app.get('/binflow/invoices/<identifier>/document.pdf')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_document(identifier):
         invoice=invoice_data(db(),identifier)
         try:
@@ -120,7 +120,7 @@ def register(app,db,require):
         except (ValueError,xero.XeroError) as exc: abort(409,str(exc))
 
     @app.post('/binflow/invoices/batch')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_batch():
         ids=reports.selected_ids()
         kind=request.form.get('format')

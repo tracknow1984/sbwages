@@ -40,7 +40,7 @@ def register(app, db, require, render, success, failure, now, actor):
     app.jinja_env.globals['pickup_cents'] = pickup_cents
 
     @app.route('/binflow/setup/pickup-pricing', methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_pickup_pricing():
         if request.method == 'POST':
             try:

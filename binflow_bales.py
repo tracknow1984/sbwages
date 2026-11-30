@@ -5,7 +5,7 @@ import json
 import math
 import secrets
 from decimal import Decimal, InvalidOperation
-from binflow_permissions import assigned_roles
+from binflow_permissions import assigned_roles, is_office
 from urllib.parse import urlparse
 
 from flask import abort, g, jsonify, redirect, render_template, request, send_file, session, url_for
@@ -157,7 +157,7 @@ def warehouse_locations(conn):
     rows=conn.execute("SELECT * FROM bf_locations WHERE kind='warehouse' ORDER BY state,name").fetchall()
     if g.get('live_cycle'):
         return [w for w in rows if w['id'] in (g.live_cycle['origin_id'],g.live_cycle['destination_id'])]
-    if g.user['role']=='admin' or getattr(g,'bf_demo_warehouse',False):return rows
+    if is_office(g.user) or getattr(g,'bf_demo_warehouse',False):return rows
     assigned=conn.execute('SELECT warehouse_id FROM bf_bale_managers WHERE user_id=?',(g.user['id'],)).fetchone()
     return [w for w in rows if w['state']==g.user['working_state'] and (not assigned or assigned['warehouse_id']==w['id'])]
 
@@ -174,7 +174,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
             if wid not in (g.live_cycle['origin_id'],g.live_cycle['destination_id']):
                 abort(403)
             return w
-        if g.user['role']!='admin' and not getattr(g,'bf_demo_warehouse',False):
+        if not is_office(g.user) and not getattr(g,'bf_demo_warehouse',False):
             assigned=db().execute('SELECT warehouse_id FROM bf_bale_managers WHERE user_id=?',(g.user['id'],)).fetchone()
             if w['state']!=g.user['working_state'] or (assigned and assigned['warehouse_id']!=wid):abort(403)
         return w
@@ -183,7 +183,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
         t=db().execute(TRANSFER_SELECT+' WHERE t.id=?',(tid,)).fetchone()
         if not t:abort(404)
         if side:allowed(t[side+'_id'])
-        elif g.user['role']!='admin' and not {t['origin_id'],t['destination_id']} & {w['id'] for w in warehouse_locations(db())}:abort(403)
+        elif not is_office(g.user) and not {t['origin_id'],t['destination_id']} & {w['id'] for w in warehouse_locations(db())}:abort(403)
         return t
 
     def items(tid):
@@ -448,7 +448,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
         b=db().execute('SELECT * FROM bf_bales WHERE id=?',(bid,)).fetchone()
         if not b:abort(404)
         own={w['id'] for w in warehouse_locations(db())}
-        if g.user['role']!='admin' and not ({b['origin_id'],b['warehouse_id']} & own):
+        if not is_office(g.user) and not ({b['origin_id'],b['warehouse_id']} & own):
             latest=db().execute('SELECT t.* FROM bf_bale_transfers t JOIN bf_bale_transfer_items i ON i.transfer_id=t.id WHERE i.bale_id=? ORDER BY t.id DESC LIMIT 1',(bid,)).fetchone()
             if not latest or latest['destination_id'] not in own:abort(403)
         return b
@@ -554,7 +554,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
         return send_file(out,mimetype='image/png')
 
     @app.route('/binflow/bales/settings',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_bale_settings():
         if request.method=='POST':
             try:
@@ -582,7 +582,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
         return view('bale_settings',warehouses=warehouse_locations(db()),configs=cfg,managers=[m for m in managers if {'manager','warehouse','driver'}.intersection(assigned_roles(m))])
 
     @app.post('/binflow/bales/managers')
-    @require('admin')
+    @require('binflow_office')
     def bf_bale_managers():
         try:
             uid=int(request.form.get('user_id','0'));wid=int(request.form.get('warehouse_id','0'));w=allowed(wid)
@@ -609,7 +609,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
                 AND locked_at IS NOT NULL AND handling='scanned'""",(bid,)).fetchone()
             if not booking: abort(404)
             origins = [w for w in origins if w['state']==PLACES[booking['origin']][1]]
-            if not origins and g.user['role']!='admin': abort(403)
+            if not origins and not is_office(g.user): abort(403)
             destinations = db().execute("""SELECT l.*,COALESCE(s.receiving_hub,0) AS hub
                 FROM bf_locations l LEFT JOIN bf_bale_settings s ON s.warehouse_id=l.id
                 WHERE l.kind='warehouse' AND l.state=? ORDER BY l.name""",(PLACES[booking['destination']][1],)).fetchall()

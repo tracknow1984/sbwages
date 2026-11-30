@@ -307,7 +307,7 @@ def register_collections(app,db,access,require,render,success,now,actor):
         return render(template, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_collection_profile(location_id):
         location=db().execute("SELECT l.*,c.name AS client_name FROM bf_locations l JOIN bf_clients c ON c.id=l.client_id WHERE l.id=? AND l.kind='client'",(location_id,)).fetchone()
         if not location: abort(404)

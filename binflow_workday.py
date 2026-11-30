@@ -210,7 +210,7 @@ def register_workdays(app,db,access,require,render,success,failure,now):
         return row
 
     @app.post('/binflow/driver/my-day/<int:day_id>/reconcile')
-    @require('admin')
+    @require('binflow_office')
     def bf_reconcile_workday(day_id):
         day=db().execute('SELECT * FROM bf_workdays WHERE id=?',(day_id,)).fetchone()
         if not day: abort(404)

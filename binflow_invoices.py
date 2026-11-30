@@ -262,7 +262,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     invoice_reports.register(app,db,require)
     invoice_pods.register(app,db,require,render,now,actor)
     @app.get('/binflow/invoices')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoices():
         conn = db()
         auto.refresh(conn,now(),True)
@@ -301,7 +301,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                       today=now()[:10],period=period,chosen=chosen)
 
     @app.post('/binflow/invoices/categories')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_category():
         name = ' '.join(request.form.get('name','').split())
         if not 1<=len(name)<=64 or not name.isprintable():
@@ -317,7 +317,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         return redirect(url_for('bf_auto_billing_setup',_anchor='categories'))
 
     @app.post('/binflow/invoices/contact')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_contact():
         conn = db()
         conn.execute('BEGIN IMMEDIATE')
@@ -342,7 +342,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         return redirect(url_for('bf_auto_billing_setup',billing_client=aid,_anchor='contacts'))
 
     @app.route('/binflow/invoices/new',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_compose():
         conn = db()
         values = request.form if request.method=='POST' else request.args

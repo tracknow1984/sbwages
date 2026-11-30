@@ -143,17 +143,17 @@ def register_calendar_edit(app, db, require, now, actor):
                                   job_positions, ensure_job_editable, sync_jobs, refresh_runs)
 
     @app.get('/binflow/schedule/calendar-progress')
-    @require('admin')
+    @require('binflow_office')
     def bf_calendar_progress():
         return calendar_progress_response(db())
 
     @app.get('/binflow/schedule/calendar-data')
-    @require('admin')
+    @require('binflow_office')
     def bf_calendar_edit_data():
         return calendar_weeks_response(db(), editable=True)
 
     @app.post('/binflow/schedule/calendar-save')
-    @require('admin')
+    @require('binflow_office')
     def bf_calendar_edit_save():
         try:
             try:

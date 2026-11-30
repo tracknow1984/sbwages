@@ -60,7 +60,7 @@ def register_client(app,db,client_access,now):
 
 def register_review(app,db,require,success,now):
     @app.post('/binflow/collection-requests/drop-offs/<int:rid>')
-    @require('admin')
+    @require('binflow_office')
     def bf_review_dropoff(rid):
         decision=request.form.get('decision')
         if decision not in ('Approved','Declined'):abort(400)

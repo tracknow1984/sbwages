@@ -166,7 +166,7 @@ def register_gps(app, db, access, require, render, success, failure, now, actor)
         finally: lock.release()
 
     @app.route('/binflow/settings/gps',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_gps_settings():
         if request.method=='POST':
             try:
@@ -230,7 +230,7 @@ def register_gps(app, db, access, require, render, success, failure, now, actor)
                       selected_units=visible_unit_ids(db()))
 
     @app.route('/binflow/locations/<int:location_id>/geofence',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_geofence(location_id):
         location=db().execute('SELECT * FROM bf_locations WHERE id=?',(location_id,)).fetchone()
         if not location: abort(404)

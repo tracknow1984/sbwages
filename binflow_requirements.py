@@ -5,6 +5,7 @@ import math
 from collections import Counter, defaultdict
 from datetime import date
 
+from binflow_permissions import is_office
 from flask import abort, g, request, url_for
 
 
@@ -223,7 +224,7 @@ def load_plan(conn, truck_id, run_date):
 
 def register_requirements(app, db, require, access, location, render, success, actor, now, source_profiles):
     @app.route('/binflow/locations/<int:location_id>/requirements', methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_requirements(location_id):
         if request.method=='POST':
             db().execute('BEGIN IMMEDIATE')
@@ -308,7 +309,7 @@ def register_requirements(app, db, require, access, location, render, success, a
         if selected and selected not in states:
             abort(400)
         if request.method=='POST':
-            if g.user['role']!='admin':
+            if not is_office(g.user):
                 abort(403)
             try:
                 updates=[]
