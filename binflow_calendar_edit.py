@@ -37,7 +37,7 @@ def apply_move(plans, operation):
     if not isinstance(operation, dict):
         raise ValueError('Invalid calendar move.')
     state = operation.get('state')
-    if state not in STATES or operation.get('kind') not in ('day', 'item'):
+    if state not in STATES or operation.get('kind') not in ('day', 'item', 'cancel'):
         raise ValueError('Choose a state and a day or stop to move.')
     uid = operation.get('uid', '')
     if not isinstance(uid, str) or not re.fullmatch(r'[a-f0-9]{32}', uid):
@@ -67,6 +67,13 @@ def apply_move(plans, operation):
             raise ValueError('Mandatory Wednesday Warehouse baling day cannot be moved.')
         if item is None:
             raise ValueError('That stop has changed. Reload the calendar before moving it.')
+        if operation['kind'] == 'cancel':
+            reason = operation.get('reason')
+            if source is not target or not isinstance(reason,str) or not 1 <= len(reason.strip()) <= 500:
+                raise ValueError('Give a cancellation reason of up to 500 characters.')
+            source['items'].remove(item)
+            source['estimate_valid'] = False
+            return item
         before = operation.get('before')
         if before == item_id and source is target:
             return
@@ -177,10 +184,13 @@ def register_calendar_edit(app, db, require, now, actor):
                     return jsonify(error='This calendar changed in another session. Reload before saving; no moves were applied.'), 409
                 rows[identity], original[identity], plans[identity] = row, plan, copy.deepcopy(plan)
             from binflow_stop_exceptions import ensure_day_open
+            cancellations = []
             for operation in operations:
                 ensure_day_open(conn,operation['state'],operation['source'])
                 ensure_day_open(conn,operation['state'],operation['target'])
-                apply_move(plans, operation)
+                removed = apply_move(plans, operation)
+                if removed:
+                    cancellations.append((removed, operation))
 
             # Cross-week transfers retain the docket, physical reservations and truck.
             # Detach only the weekly ownership inside this transaction, then reassign.
@@ -233,6 +243,12 @@ def register_calendar_edit(app, db, require, now, actor):
                 conn.execute('''INSERT INTO bf_schedule_history(week_id,revision,action,actor_id,created_at,snapshot)
                     VALUES(?,?,?,?,?,?)''', (row['id'], revision, 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft',
                                             uid, stamp, json.dumps(snapshot)))
+            for item, op in cancellations:
+                if item.get('job_id'):
+                    conn.execute("UPDATE bf_jobs SET schedule_live=0,driver_id=NULL,truck_id=NULL,vehicle='' WHERE id=?", (item['job_id'],))
+                    app.extensions['bf_cancel_job_record'](item['job_id'],op['reason'].strip())
+                conn.execute("UPDATE bf_schedule_history SET action=action || ? WHERE week_id=(SELECT id FROM bf_schedule_weeks WHERE state=? AND week_start=?) AND revision=(SELECT revision FROM bf_schedule_weeks WHERE state=? AND week_start=?)",
+                    (' · Cancelled '+item['title']+' '+op['source']+' — '+op['reason'].strip(),op['state'],monday(op['source']),op['state'],monday(op['source'])))
             # Check destination truck assignments only after every transfer is in place.
             refresh_runs(conn, changed_runs, records, uid, actor(), stamp)
             conn.commit()
