@@ -1,6 +1,6 @@
 {% extends 'binflow/client_layout.html' %}
 {% block content %}
-<h1>Warehouses</h1>
+<h1>Warehouses</h1>{% if g.client_site_approval %}<p><a class="button primary" href="{{ url_for('bf_client_dropoffs') }}">Book a warehouse drop-off</a></p>{% endif %}
 <p><a href="{{ url_for('bf_client_communications') }}">View all communications</a></p>
 <div class="bf-depot-list">
   {% for state, depot in warehouses.items() %}

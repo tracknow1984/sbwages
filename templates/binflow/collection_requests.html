@@ -2,4 +2,9 @@
 {% block title %}Bin Collection Requests{% endblock %}
 {% block browser_title %}{{ self.title() }} · BinFlow{% endblock %}
 {% block subtitle %}Review public QR requests, approve collections and keep a record of each decision.{% endblock %}
-{% block body %}{% include 'binflow/request_panel.html' %}{% endblock %}
+{% block body %}
+{% if dropoffs %}<section class="bf-panel bf-pad"><h2>BlockTexx warehouse drop-offs</h2>
+{% for r in dropoffs %}<article><strong>{{ r.day|display_date }} · {{ r.arrival }} · {{ r.state }}</strong>
+<p>{{ r.stock }} · {{ r.contact }} · {{ r.status }}</p>
+{% if r.status=='Pending' %}<form method="post" action="{{ url_for('bf_review_dropoff',rid=r.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<button name="decision" value="Approved">Approve</button> <button name="decision" value="Declined">Decline</button></form>{% endif %}</article>{% endfor %}</section>{% endif %}{% include 'binflow/request_panel.html' %}{% endblock %}

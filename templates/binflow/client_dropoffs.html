@@ -1,0 +1,16 @@
+{% extends 'binflow/client_layout.html' %}
+{% block content %}
+<h1>Book a warehouse drop-off</h1>
+<p>Request a time to deliver stock. SB Empire will review the booking.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="bf-panel bf-pad bf-form">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="token" value="{{ token }}">
+<label>Receiving warehouse<select name="state" required><option value="">Choose warehouse</option>{% for state,depot in warehouses.items() %}<option value="{{ state }}" {{ 'selected' if request.form.state==state }}>{{ state }} · {{ depot[0] }}</option>{% endfor %}</select></label>
+<label>Delivery date<input type="date" name="day" value="{{ request.form.day }}" required></label>
+<label>Arrival time at warehouse<input type="time" name="arrival" value="{{ request.form.arrival }}" required></label>
+<label>Stock description and quantity<textarea name="stock" maxlength="500" required>{{ request.form.stock }}</textarea></label>
+<label>Delivery contact name and number<input name="contact" maxlength="180" value="{{ request.form.contact }}" required></label>
+<button class="primary">Request drop-off</button></form>
+<h2>Your drop-offs</h2>
+{% for r in rows %}<article class="bf-panel bf-pad"><strong>{{ r.status }} · {{ r.day|display_date }} at {{ r.arrival }}</strong><p>{{ r.state }} · {{ warehouses[r.state][0] }} · {{ r.stock }}</p></article>{% else %}<p>No drop-offs requested.</p>{% endfor %}
+{% endblock %}

@@ -212,12 +212,16 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
             (b['id'],item['job_id'],{'load':'Empty bin scanned onto truck','pickup':'Full bin scanned onto truck at client','delivery':'Empty bin scanned to client'}[movement])).fetchone() if item and stamp else None
         return render('qr_driver',section='driver',driver_mode=True,b=b,item=item,movement=movement,stamp=stamp,recorded_by=recorded['actor'] if recorded else None)
 
+    from binflow_dropoffs import register_review
+    register_review(app,db,require,success,now)
+
     @app.get('/binflow/collection-requests')
     @access
     def bf_collection_requests():
         state=request.args.get('state','')
         if state not in ('','QLD','NSW','VIC','SA','WA','TAS','ACT','NT'): abort(400)
         return render('collection_requests',section='requests',state=state,request_dashboard=False,
+                      dropoffs=db().execute("SELECT * FROM bf_dropoffs WHERE (?='' OR state=?) ORDER BY (status='Pending') DESC,id DESC",(state,state)).fetchall() if g.user['role']=='admin' else [],
                       **request_queue(db(),state,request.args.get('status','all')))
 
     def request_destination():
