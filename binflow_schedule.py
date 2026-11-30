@@ -365,6 +365,8 @@ def clear_preview(conn, state, period, chosen):
 
 
 def register(app,db,access,require,render,now,actor):
+    from binflow_calendar_limits import baling_day
+    app.jinja_env.globals["baling_day"] = baling_day
     from binflow_calendar_edit import register_calendar_edit, fingerprint
     register_calendar_edit(app, db, require, now, actor)
 

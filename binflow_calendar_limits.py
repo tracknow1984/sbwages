@@ -3,10 +3,11 @@ import math
 from datetime import date
 
 START = '2026-11-26'
+ROLLOUT_WEDNESDAYS = {'2026-12-02', '2026-12-09'}
 
 
 def baling_day(day):
-    return day >= START and date.fromisoformat(day).weekday() == 2
+    return day not in ROLLOUT_WEDNESDAYS and day >= START and date.fromisoformat(day).weekday() == 2
 
 
 def ensure_collection_day(day):
@@ -16,6 +17,12 @@ def ensure_collection_day(day):
 
 def protect_baling(plan):
     for day in plan['days']:
+        if day['date'] in ROLLOUT_WEDNESDAYS:
+            items = [i for i in day['items'] if i['kind'] != 'baling']
+            if len(items) != len(day['items']) or day.get('baling_reserved'):
+                day.update(items=items, estimate_minutes=0, estimate_valid=False, loads=[])
+            day.update(baling_reserved=False, booking_conflict=False)
+            continue
         if not baling_day(day['date']):
             continue
         task = dict(id='mandatory-baling-'+day['date'], kind='baling',

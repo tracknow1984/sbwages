@@ -268,7 +268,8 @@ def week_plan(conn, monday, state='', geo=None, people=None):
                     fixed_demand[d] += p['large']+p['small']*.5
         # Protect a whole weekday; prefer a midweek baling day when fixed visits permit it.
         baling = min((2, 3, 1, 4, 0), key=lambda d: fixed_demand[d]) if code in PRIMARY and not manual else None
-        from binflow_calendar_limits import baling_day
+        from binflow_calendar_limits import baling_day, ROLLOUT_WEDNESDAYS
+        if days[2]['date'] in ROLLOUT_WEDNESDAYS: baling=None
         if baling_day(days[2]['date']):baling=2
         if baling is not None:
             days[baling]['baling'] = True

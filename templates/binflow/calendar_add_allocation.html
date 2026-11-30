@@ -1,5 +1,5 @@
 {% if not portal_calendar and current_user and (current_user.role=='admin' or binflow_manager) %}
-{% if key >= '2026-11-26' and (date if date is defined else day).weekday()==2 %}
+{% if baling_day(key) %}
 <button type="button" class="button secondary bf-calendar-add-allocation" disabled title="Mandatory in every state. Choose another date for collections.">Warehouse baling day</button>
 {% elif selected and closed_days is defined and selected in closed_days.get(key,{}) %}
 <button type="button" class="button secondary bf-calendar-add-allocation" disabled title="This state-day is completed and locked">Day locked</button>

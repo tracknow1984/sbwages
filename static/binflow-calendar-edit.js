@@ -109,7 +109,7 @@
     try {
       await ensure(op.state, op.source); await ensure(op.state, op.target);
       op.uid=crypto.randomUUID().replaceAll('-','');
-      const wed=d=>d>='2026-11-26' && new Date(d+'T12:00:00Z').getUTCDay()===3;
+      const wed=d=>dayAt(op.state,d)?.baling_reserved;
       const sourceItem=dayAt(op.state,op.source).items.find(i=>i.id===op.item_id);
       if(op.source!==op.target && ((op.kind==='day' && (wed(op.source)||wed(op.target))) || (sourceItem?.kind==='baling' && wed(op.source)) || wed(op.target))) throw Error('Wednesday is reserved for mandatory Warehouse baling day. Choose another date.');
       apply(op); validateDay(dayAt(op.state,op.source)); validateDay(dayAt(op.state,op.target));
