@@ -77,34 +77,44 @@ class CalendarLimitsTests(unittest.TestCase):
         self.assertFalse(self.rows('SELECT * FROM bf_jobs'))
         self.assertEqual(self.plan(week='2026-11-30')['plan']['days'][0]['items'][0]['profile_id'],1)
 
+    def test_rollout_wednesdays_open_in_all_states(self):
+        self.prepare()
+        for week in ('2026-11-30','2026-12-07'):
+            for state in ('QLD','NSW','VIC','SA','WA','TAS','ACT','NT'):
+                day=self.plan(state=state,week=week)['plan']['days'][2]
+                self.assertFalse(day.get('baling_reserved'))
+                self.assertFalse(any(i['kind']=='baling' for i in day['items']))
+            self.assertIn('aria-label="Add allocation for '+day['date']+'"',
+                          self.client.get('/binflow/collection-calendar?state=QLD&date='+week).text)
+
     def test_every_state_wednesday_reserved_survives_clear_and_rejects_booking(self):
         self.prepare()
         for state in ('QLD','NSW','VIC','SA','WA','TAS','ACT','NT'):
-            p=self.plan(state=state,week='2026-11-30')['plan']
+            p=self.plan(state=state,week='2026-12-14')['plan']
             self.assertEqual(p['days'][2]['items'][0]['title'],'Warehouse baling day · mandatory')
-        result=self.booking(day='2026-12-02')
+        result=self.booking(day='2026-12-16')
         self.assertIn('Wednesday is reserved',result.text)
         self.assertFalse(self.rows('SELECT * FROM bf_jobs'))
-        p=self.plan(week='2026-11-30')
+        p=self.plan(week='2026-12-14')
         p['plan']['days'][2]['items']=[]
-        self.assertEqual(self.save(p['plan'],week='2026-11-30',plan_token=p['plan_token']).status_code,200)
-        self.assertEqual(self.plan(week='2026-11-30')['plan']['days'][2]['items'][0]['kind'],'baling')
-        preview=self.client.get('/binflow/schedule/clear-preview?state=QLD&period=week&date=2026-11-30').json
-        self.assertEqual(self.post('/binflow/schedule/clear',dict(state='QLD',period='week',date='2026-11-30',token=preview['token']),follow=False).status_code,200)
-        self.assertEqual(self.plan(week='2026-11-30')['plan']['days'][2]['items'][0]['kind'],'baling')
-        html=self.client.get('/binflow/collection-calendar?state=QLD&date=2026-11-30').text
-        self.assertNotIn('aria-label="Add allocation for 2026-12-02"',html)
-        self.assertNotIn('aria-label="Move whole QLD day 2026-12-02"',html)
+        self.assertEqual(self.save(p['plan'],week='2026-12-14',plan_token=p['plan_token']).status_code,200)
+        self.assertEqual(self.plan(week='2026-12-14')['plan']['days'][2]['items'][0]['kind'],'baling')
+        preview=self.client.get('/binflow/schedule/clear-preview?state=QLD&period=week&date=2026-12-14').json
+        self.assertEqual(self.post('/binflow/schedule/clear',dict(state='QLD',period='week',date='2026-12-14',token=preview['token']),follow=False).status_code,200)
+        self.assertEqual(self.plan(week='2026-12-14')['plan']['days'][2]['items'][0]['kind'],'baling')
+        html=self.client.get('/binflow/collection-calendar?state=QLD&date=2026-12-14').text
+        self.assertNotIn('aria-label="Add allocation for 2026-12-16"',html)
+        self.assertNotIn('aria-label="Move whole QLD day 2026-12-16"',html)
 
     def test_cannot_move_mandatory_baling_or_add_wednesday_visit(self):
         self.prepare()
-        p=self.plan(week='2026-11-30')
+        p=self.plan(week='2026-12-14')
         p['plan']['days'][2]['items'].append(self.visit(1))
-        result=self.save(p['plan'],week='2026-11-30',plan_token=p['plan_token'])
+        result=self.save(p['plan'],week='2026-12-14',plan_token=p['plan_token'])
         self.assertEqual(result.status_code,400,result.json)
         self.assertIn('Wednesday',result.json['error'])
-        data=self.client.get('/binflow/schedule/calendar-data?state=QLD&first=2026-11-30&last=2026-11-30').json
-        op=dict(uid=uuid.uuid4().hex,state='QLD',source='2026-12-02',target='2026-12-03',kind='day')
+        data=self.client.get('/binflow/schedule/calendar-data?state=QLD&first=2026-12-14&last=2026-12-14').json
+        op=dict(uid=uuid.uuid4().hex,state='QLD',source='2026-12-16',target='2026-12-17',kind='day')
         result=self.post('/binflow/schedule/calendar-save',dict(moves=json.dumps([op]),tokens=json.dumps({w['key']:w['token'] for w in data['weeks']})),follow=False)
         self.assertEqual(result.status_code,400)
         self.assertFalse(self.rows('SELECT * FROM bf_schedule_weeks'))
@@ -129,12 +139,12 @@ class CalendarLimitsTests(unittest.TestCase):
         self.prepare()
         self.booking()
         with self.connection() as conn:
-            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-12-02'")
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-12-16'")
         jobs=self.rows('SELECT * FROM bf_jobs')
-        day=self.plan(week='2026-11-30')['plan']['days'][2]
+        day=self.plan(week='2026-12-14')['plan']['days'][2]
         self.assertTrue(day['booking_conflict'])
         self.assertEqual([i['kind'] for i in day['items']],['baling','job'])
-        page=self.client.get('/binflow/collection-calendar?state=QLD&date=2026-11-30').text
+        page=self.client.get('/binflow/collection-calendar?state=QLD&date=2026-12-14').text
         self.assertIn('Existing bookings need rescheduling',page)
         self.assertEqual(jobs,self.rows('SELECT * FROM bf_jobs'))
 
