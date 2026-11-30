@@ -3,6 +3,14 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='staff-induction.css') }}">
 <div class="induction-page">
   <div class="page-heading"><div><h1>{{ 'Induction sign-off required' if induction_gate else 'My induction' }}</h1><p>Employee handbook · Edition {{ version }}</p></div></div>
+  <section class="panel induction-card">
+    <h2>Warehouse induction video</h2>
+    <p>Watch this video as part of your warehouse induction.</p>
+    <iframe class="induction-video" title="Warehouse induction video" loading="lazy"
+            src="https://www.youtube-nocookie.com/embed/9-bb8wkp5aU"
+            referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+    <a href="https://www.youtube.com/watch?v=9-bb8wkp5aU" target="_blank" rel="noopener">Watch on YouTube</a>
+  </section>
   {% if terms %}
   <section class="panel induction-card">
     <div class="induction-book"><img src="{{ url_for('static',filename='employee-handbook-cover.webp') }}" width="108" height="140" alt="SB Empire employee handbook cover">
