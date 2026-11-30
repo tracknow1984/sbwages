@@ -77,6 +77,7 @@
       const index = a.items.findIndex(i => i.id === op.item_id);
       if (index < 0) throw Error('That stop has changed. Reopen the day.');
       const [item] = a.items.splice(index,1);
+      if (op.kind === "cancel") { a.estimate_valid=false; return; }
       const before = b.items.findIndex(i => i.id === op.before);
       if (crossWeek) item.id='cal-'+op.uid+'-item';
       b.items.splice(before < 0 ? b.items.length : before,0,item);
@@ -186,7 +187,12 @@
       up.disabled=n===0;up.setAttribute('aria-label','Move '+item.title+' earlier');
       const down=button('↓',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n+2]?.id||null}));
       down.disabled=n===day.items.length-1;down.setAttribute('aria-label','Move '+item.title+' later');
-      actions.append(up,down,button('Move…',()=>openMove(state,date,item.id)),button('Edit',()=>requestAction('edit',item.id)));card.append(actions);
+      actions.append(up,down,button('Move…',()=>openMove(state,date,item.id)),button('Edit',()=>requestAction('edit',item.id)));actions.append(button('Cancel item',()=>{
+        const reason=window.prompt('Cancel '+item.title+' on '+date+'? Enter a reason, then Save changes.');
+        if(reason===null)return;
+        if(!reason.trim() || reason.trim().length>500){say('Enter a reason of 1–500 characters.',true);return;}
+        stage({kind:'cancel',state,source:date,target:date,item_id:item.id,reason:reason.trim()});
+      }));card.append(actions);
     });
     if(!day.items.length)list.append(el('p',editable?'No work scheduled. Drop a stop here or choose Add work.':'No work scheduled.','bf-muted'));
     const loads=panel.querySelector('[data-expanded-loads]');loads.replaceChildren();

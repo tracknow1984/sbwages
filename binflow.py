@@ -304,6 +304,18 @@ def register_binflow(app, db, require):
     def items(job_id):
         return db().execute('SELECT i.*,b.token FROM bf_job_bins i JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=? ORDER BY i.direction,i.bin_code', (job_id,)).fetchall()
 
+    def cancel_job_record(job_id,reason):
+        db().execute("UPDATE bf_jobs SET status='cancelled' WHERE id=?", (job_id,))
+        db().execute('UPDATE bf_job_bins SET active=0 WHERE job_id=?', (job_id,))
+        reopen_requests(db(),job_id,actor(),now())
+        for item in items(job_id):
+            event(item['bin_id'], 'Job cancelled; reservation released', job_id, notes=reason)
+        db().execute("""INSERT OR IGNORE INTO bf_stop_exceptions
+            (job_id,original_id,reason,reported_at,reported_by,decision,reviewed_at,reviewed_by)
+            VALUES(?,?,?,?,?,'approved',?,?)""",(job_id,job_id,reason,now(),actor(),now(),actor()))
+
+    app.extensions['bf_cancel_job_record'] = cancel_job_record
+
     def bins(where='1=1', args=(), include_archived=False):
         if not include_archived:
             where = '(' + where + ') AND b.archived=0'
@@ -966,14 +978,7 @@ def register_binflow(app, db, require):
                     check_owner(db(),j['truck_id'],j['scheduled_date'],g.user)
                     ensure_run_unstarted(db(),j['truck_id'],j['scheduled_date'])
                     schedule_changed(db(),j['truck_id'],j['scheduled_date'],g.user['id'],actor(),now(),'Client job cancelled: '+j['code'])
-                db().execute("UPDATE bf_jobs SET status='cancelled' WHERE id=?", (job_id,))
-                db().execute('UPDATE bf_job_bins SET active=0 WHERE job_id=?', (job_id,))
-                reopen_requests(db(),job_id,actor(),now())
-                for item in rows:
-                    event(item['bin_id'], 'Job cancelled; reservation released', job_id, notes=reason)
-                db().execute("""INSERT OR IGNORE INTO bf_stop_exceptions
-                    (job_id,original_id,reason,reported_at,reported_by,decision,reviewed_at,reviewed_by)
-                    VALUES(?,?,?,?,?,'approved',?,?)""",(job_id,job_id,reason,now(),actor(),now(),actor()))
+                cancel_job_record(job_id,reason)
                 return success('Job cancelled. Bins are available again.', 'bf_job', job_id=job_id)
             if action == 'exchange':
                 if j['status'] in ('collected','received','complete'):
