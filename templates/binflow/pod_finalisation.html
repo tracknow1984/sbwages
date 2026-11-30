@@ -3,7 +3,7 @@
 {% if job.pod_signed_at %}
 <p class="bf-note">Signed by <strong>{{ job.pod_signed_name }}</strong> · {{ job.pod_signed_at|display_datetime }}<br>Signing location · {{ pod_sign_location(job) }}</p>
 {% elif not job.collected_at %}<p>Confirm each full bin’s material at the client pickup. Warehouse weighing follows the depot return.</p>
-{% elif current_user.role=='admin' or binflow_manager or binflow_warehouse or driver_demo %}
+{% elif binflow_office or binflow_warehouse or driver_demo %}
 {% set collected=items|selectattr('direction','equalto','collect')|list %}
 {% set missing=collected|rejectattr('material_id')|list %}
 {% if collected %}

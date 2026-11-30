@@ -95,16 +95,17 @@ class StepTimingTests(unittest.TestCase):
         self.post('/logout');self.login()
         self.assertIn(b'0 complete',self.report().data)
 
-    def test_reports_and_exports_are_admin_only(self):
+    def test_reports_and_exports_require_an_office_workspace(self):
         for role in ('driver','contractor','manager','labour'):
             with sqlite3.connect(self.path) as conn:
                 conn.execute('UPDATE users SET business_role=? WHERE id=?',(role,self.uid))
-            self.assertEqual(self.report().status_code,403,role)
-            self.assertEqual(self.report('&export=csv').status_code,403,role)
+            expected = 200 if role == 'manager' else 403
+            self.assertEqual(self.report().status_code,expected,role)
+            self.assertEqual(self.report('&export=csv').status_code,expected,role)
             if role=='manager':
                 page=self.client.get('/admin/bin-management')
                 self.assertEqual(page.status_code,200)
-                self.assertNotIn(b'>Reporting</a>',page.data)
+                self.assertIn(b'>Reporting</a>',page.data)
         self.post('/logout')
         self.assertEqual(self.report().status_code,302)
 

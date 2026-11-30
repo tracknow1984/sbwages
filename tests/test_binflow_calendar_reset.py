@@ -74,19 +74,19 @@ class CalendarResetTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.route,data={}).status_code,400)
         self.assertEqual(before,self.rows('SELECT * FROM bf_schedule_weeks'))
         self.assertFalse(self.rows('SELECT * FROM bf_rollout_states'))
-        for role in ('manager','contractor','driver'):
+        for role in ('contractor','driver'):
             self.as_user(self.user(role,role=role))
             self.assertEqual(self.client.get(self.route).status_code,403)
             self.assertEqual(self.reset(token).status_code,403)
 
-    def test_button_on_both_calendars_admin_only(self):
+    def test_button_on_both_office_calendars(self):
         page=self.client.get('/binflow/collection-calendar').text
         self.assertIn(self.route,page)
         with self.connection() as conn:
             conn.execute("INSERT OR IGNORE INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','now')",(RESET_ID,'2026-10-26'))
         self.assertIn(self.route,self.client.get('/binflow/collection-calendar').text)
         self.as_user(self.user('Manager',role='manager'))
-        self.assertNotIn(self.route,self.client.get('/binflow/collection-calendar').text)
+        self.assertIn(self.route,self.client.get('/binflow/collection-calendar').text)
 
 
 if __name__=='__main__':unittest.main()

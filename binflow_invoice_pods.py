@@ -130,7 +130,7 @@ def register(app,db,require,render,now,actor):
         return pod_scope({'id':aid},access.rights_for(db(),aid)) if aid else ('0',())
 
     @app.route('/binflow/invoices/<identifier>/pods',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_pods(identifier):
         conn=db()
         if request.method=='POST':
@@ -205,14 +205,14 @@ def register(app,db,require,render,now,actor):
             documents=attached)
 
     @app.get('/binflow/invoices/<identifier>/pods/files/<int:doc_id>')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_pod_file(identifier,doc_id):
         row=db().execute('SELECT filename,document FROM bf_invoice_pod_files WHERE invoice_id=? AND id=?',(identifier,doc_id)).fetchone()
         if not row: abort(404)
         return document_response(row['document'],row['filename'])
 
     @app.get('/binflow/invoices/<identifier>/pods/<any(job,file,transfer):kind>/<int:doc_id>/preview.pdf')
-    @require('admin')
+    @require('binflow_office')
     def bf_invoice_pod_preview(identifier,kind,doc_id):
         conn=db()
         attached=documents(conn,[identifier]).get(identifier,[])

@@ -1,4 +1,5 @@
 import re
+from html import unescape
 import sqlite3
 import unittest
 
@@ -234,17 +235,37 @@ class StaffRoleTests(unittest.TestCase):
             for path in ('/employee/timesheet','/employee/prestart','/employee/details','/employee/documents','/employee/leave'):
                 self.assertEqual(self.client.get(path).status_code,200,path)
 
-    def test_manager_has_national_binflow_without_payroll_or_account_administration(self):
+    def test_manager_can_open_every_office_menu_and_use_national_binflow(self):
         self.prepare_runs()
+        def menu_urls(page):
+            nav = re.search(r'<nav id="bf-office-nav".*?</nav>', page.text, re.S).group()
+            return {unescape(path) for path in re.findall(r'href="([^"]+)"', nav)}
+        account = self.ids['manager']
+        self.post('/admin/staff/' + str(account) + '/edit', dict(action='save_assignment', business_role='manager', working_state='NSW'))
+        self.post('/binflow/bales/managers', dict(user_id=account, warehouse_id=2))
+        admin_menu = menu_urls(self.client.get('/admin/bin-management'))
+        self.assertGreater(len(admin_menu), 15)
         page=self.sign_in('manager')
+        manager_menu = menu_urls(page)
+        self.assertTrue(admin_menu <= manager_menu, admin_menu - manager_menu)
+        for path in manager_menu:
+            with self.subTest(menu=path):
+                result = self.client.get(path, follow_redirects=True)
+                self.assertEqual(result.status_code, 200)
+                self.assertNotIn('login', result.request.path)
+        self.assertIn('bf-office-nav', self.client.get('/binflow/bales?warehouse=1').text)
+        self.assertEqual(self.client.get('/binflow/warehouse/messages?state=VIC').status_code, 200)
         self.assertEqual(page.request.path,'/admin/bin-management')
         self.assertIn('National Overview',page.text)
         calendar=self.client.get('/binflow/driver/my-day?summary=1&date=2026-10-19').text
         for value in ('QLD only truck','NSW only truck'): self.assertIn(value,calendar)
         for path in ('/binflow/bins','/binflow/pickups/1','/binflow/pickups/2','/binflow/warehouse',
-                     '/binflow/collection-calendar','/binflow/allocations','/binflow/gps/map'):
+                     '/binflow/collection-calendar','/binflow/allocations','/binflow/gps/map',
+                     '/binflow/settings/gps','/binflow/settings/client-access'):
             self.assertEqual(self.client.get(path).status_code,200,path)
-        for path in ('/admin/staff','/admin/timesheets','/admin/settings','/binflow/settings/gps','/binflow/settings/client-access'):
+        self.post('/binflow/bins', {'warehouse_id': 2, 'size_id': 1, 'quantity': 1, 'tare': '5'})
+        self.assertEqual(self.rows('SELECT COUNT(*) AS n FROM bf_bins WHERE location_id=2')[0]['n'], 3)
+        for path in ('/admin/staff','/admin/timesheets','/admin/settings','/admin/dashboard/gps','/sbtx/customers'):
             self.assertEqual(self.client.get(path).status_code,403,path)
 
     def test_office_cannot_assign_driver_to_wrong_state_and_profile_changes_revoke_session(self):

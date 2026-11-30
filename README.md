@@ -71,13 +71,13 @@ Unset rates remain incomplete rather than free. Zero is an explicit zero rental 
 
 BINFLOW → Setup → Bin sizes provides an Edit action for each size's label, litre capacity, default empty tare, weekly rental and capital purchase amount. Prices are optional AUD amounts per bin excluding GST; rental is per week and purchase is a one-off unit cost. Blank means not set, while zero is recorded as $0.00. These are catalogue values, not automatic invoice charges.
 
-Amounts are stored in cents. Administrator-only edits use CSRF protection, version checks and an audit history. Changes preserve bin IDs, measured physical-bin tares and saved docket details. Updated defaults apply to newly registered bins, and renamed/resized standard sizes remain edited after restart without recreating the original size. Existing prices start unset.
+Amounts are stored in cents. Manager and administrator edits use CSRF protection, version checks and an audit history. Changes preserve bin IDs, measured physical-bin tares and saved docket details. Updated defaults apply to newly registered bins, and renamed/resized standard sizes remain edited after restart without recreating the original size. Existing prices start unset.
 
 ### Supplier Register
 
 BINFLOW → Client profiles shows **Supplier Register** directly below the Customer site register, with separate **Industry Supplier** and **Decomm Partners** registers. Both have direct links under **Supplier Register** in the staff menu.
 
-Both supplier categories use the customer's 12 site/contact fields (with Supplier Site as the site-name label), responsive tables, search, filters, sorting, pagination and admin-only add/edit forms. Supplier records have independent persistent storage, duplicate-site checks, CSRF protection, edit versions and an audit history. Existing customer records and operational allocations are preserved; supplier contact entries do not create customer accounts, collection locations or bin allocations.
+Both supplier categories use the customer's 12 site/contact fields (with Supplier Site as the site-name label), responsive tables, search, filters, sorting, pagination and add/edit forms for managers and administrators. Supplier records have independent persistent storage, duplicate-site checks, CSRF protection, edit versions and an audit history. Existing customer records and operational allocations are preserved; supplier contact entries do not create customer accounts, collection locations or bin allocations.
 
 Requires Python 3.12. Install `requirements.txt`, export environment variables from `.env.example` with your own values, and set `COOKIE_SECURE=false` only for local HTTP. `.env` is not loaded automatically.
 
@@ -382,7 +382,7 @@ python -m unittest discover -s tests -p 'test_binflow*.py' -v
 
 ### State collection profiles and calendar
 
-Administrators can arrange work directly on the month/week collection calendar.
+Managers have full access to the BinFlow office menus across all states. Managers and administrators can arrange work directly on the month/week collection calendar.
 Drag a **Move day** handle onto another date to swap the complete day, including
 its notes; an empty destination simply receives the run. Expand a day to reorder
 stops or drag individual stops onto calendar dates. **Move…** date controls support
@@ -391,8 +391,7 @@ the affected weeks together, with stale-edit checks, recorded revisions and the
 existing started-job protections. Published weeks update for their assigned driver;
 draft weeks still require weekly approval. Cross-week transfers retain the docket,
 bin reservations and truck, and use the destination week's publication and driver
-assignment. Route estimates are invalidated for edited days. Drivers cannot use
-these editing endpoints; managers retain read-only calendar access.
+assignment. Route estimates are invalidated for edited days. Drivers can view their assigned schedules.
 
 Calendar checks: `python -m unittest discover -s tests -p 'test_binflow_calendar_edit.py'`.
 The isolated browser fixture `tests/browser_calendar_fixture.py` and

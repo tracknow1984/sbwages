@@ -156,7 +156,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         except ValueError as error: abort(400, str(error))
         view = request.args.get('view', 'active')
         if view not in ('active', 'unfinished', 'archived', 'deleted','signed'): abort(400)
-        if view in ('archived','deleted') and g.user['role'] != 'admin': abort(403)
+        if view in ('archived','deleted') and not is_office(g.user): abort(403)
         return run_date, view
 
     def daily_jobs(run_date, view):
@@ -166,7 +166,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                   'archived': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NOT NULL',
                   'deleted': 'j.pod_deleted_at IS NOT NULL'}[view]
         rate_sql = 'NULL'
-        if g.user['role']=='admin' and not getattr(g,'bf_demo_token',None):
+        if is_office(g.user) and not getattr(g,'bf_demo_token',None):
             rate_sql = '''COALESCE((SELECT r.units FROM bf_job_pickup_rates p JOIN bf_pickup_rates r ON r.id=p.rate_id
                 WHERE p.job_id=j.id), (SELECT 16000 FROM bf_live_cycle x WHERE x.client_id=j.pod_client_id))'''
         rows = db().execute(f'''SELECT j.id,j.code,j.scheduled_date,j.state,j.site_name,j.site_address,j.client_name,j.warehouse_id,j.warehouse_name,
@@ -181,7 +181,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect' AND i.weighed_at IS NULL) AS unweighed
             FROM bf_jobs j WHERE j.scheduled_date BETWEEN ? AND ? AND j.approval_status='approved' AND j.status!='cancelled' AND ''' + clause +
             ' ORDER BY j.scheduled_date,j.client_name,j.site_name,j.id', (period['first'],period['last'])).fetchall()
-        if view=='signed' and g.user['role']=='admin' and not g.get('bf_demo_token'):
+        if view=='signed' and is_office(g.user) and not g.get('bf_demo_token'):
             test=db().execute('SELECT client_id FROM bf_live_cycle').fetchone()
             test_only=request.args.get('live_test')=='1'
             rows=[j for j in rows if bool(test and j['pod_client_id']==test['client_id'])==test_only]
@@ -206,7 +206,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                       total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
 
     @app.post('/binflow/pods/export')
-    @require('admin')
+    @require('binflow_office')
     def bf_pod_batch_export():
         if g.get('bf_demo_token'): abort(403)
         run_date,view=selection()
@@ -219,7 +219,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         return reports.pod_download(jobs,request.form.get('format','xls'),pdf,'PODs-'+run_date+'-'+request.args.get('period','day'))
 
     @app.get('/binflow/pods/export.csv')
-    @require('admin')
+    @require('binflow_office')
     def bf_pods_export():
         run_date, view = selection()
         stream = io.StringIO(); writer = csv.writer(stream)
@@ -239,7 +239,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                          as_attachment=True, download_name=f'PODs-{run_date}-{view}.csv')
 
     @app.post('/binflow/pods/<int:job_id>/file')
-    @require('admin')
+    @require('binflow_office')
     def bf_file_pod(job_id):
         view = request.form.get('view', 'active')
         if view not in ('active', 'archived', 'deleted'): abort(400)
@@ -266,7 +266,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             return failure(error, 'bf_daily_pods', date=run_date, view=view)
 
     @app.route('/binflow/pods/<int:job_id>/email', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_email_pod(job_id):
         from app import valid_email
         try: j = closed_job(job_id)

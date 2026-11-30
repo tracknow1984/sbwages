@@ -399,7 +399,7 @@ def register(app,db,access,require,render,now,actor):
                                 state=state,date=request.args.get('date') or start))
 
     @app.get('/binflow/schedule/options')
-    @require('admin')
+    @require('binflow_office')
     def bf_calendar_options():
         try: state,start=selection()
         except ValueError as exc: abort(400,str(exc))
@@ -427,7 +427,7 @@ def register(app,db,access,require,render,now,actor):
         return jsonify(revision=row['revision'] if row else 0)
 
     @app.get('/binflow/schedule/clear-preview')
-    @require('admin')
+    @require('binflow_office')
     def bf_clear_schedule_preview():
         try:
             summary,_,_=clear_preview(db(),request.args.get('state'),request.args.get('period'),request.args.get('date'))
@@ -435,7 +435,7 @@ def register(app,db,access,require,render,now,actor):
         except ValueError as exc: return jsonify(error=str(exc)),400
 
     @app.post('/binflow/schedule/clear')
-    @require('admin')
+    @require('binflow_office')
     def bf_clear_schedule():
         try:
             db().execute('BEGIN IMMEDIATE')
@@ -478,7 +478,7 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The schedule changed. Preview the clear again.'),400
 
     @app.post('/binflow/schedule/templates')
-    @require('admin')
+    @require('binflow_office')
     def bf_save_schedule_template():
         try:
             state=request.form.get('state');start=monday(request.form.get('week'))
@@ -505,7 +505,7 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The saved schedule changed. Please try again.'),400
 
     @app.get('/binflow/schedule/load')
-    @require('admin')
+    @require('binflow_office')
     def bf_load_schedule():
         try:
             state=request.args.get('state');start=monday(request.args.get('week'))
@@ -538,7 +538,7 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(error=str(exc)),400
 
     @app.post('/binflow/schedule/save')
-    @require('admin')
+    @require('binflow_office')
     def bf_save_week_schedule():
         try:
             state=request.form.get('state');start=monday(request.form.get('week'));action=request.form.get('action')

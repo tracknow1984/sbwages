@@ -146,7 +146,7 @@ def round_trip(key, origin, stops):
 
 def register(app,db,require,render,success,failure,now,actor):
     @app.route('/binflow/setup/road-distances',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_road_settings():
         if request.method=='POST':
             try:

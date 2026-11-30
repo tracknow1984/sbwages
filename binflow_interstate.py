@@ -12,6 +12,7 @@ from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlencode
 
+from binflow_permissions import can_manage_binflow
 from flask import abort, flash, g, redirect, render_template, request, send_file, url_for
 from werkzeug.security import generate_password_hash
 
@@ -330,7 +331,7 @@ def register(app, db, access, require, render, client_access, now, actor):
                     places={**PLACES, '': ('To confirm', '')} if sbtx.is_sbtx() else PLACES,lanes=LANES,regions=STATES,vehicles=freight.VEHICLES,external=external)
         if external:
             return render_template('binflow/'+template+'.html',account=g.bf_client,**data)
-        if template in ('interstate_calendar','interstate_detail') and g.user['role']=='admin':
+        if template in ('interstate_calendar','interstate_detail') and can_manage_binflow(g.user):
             connection = db().execute('SELECT tenant_id FROM bf_xero_config WHERE id=1 AND token_cipher IS NOT NULL').fetchone()
             data['billing_tenant'] = connection['tenant_id'] if connection else None
         if sbtx.is_sbtx():
@@ -486,7 +487,7 @@ def register(app, db, access, require, render, client_access, now, actor):
         values = dict(row) if row else dict(job_type='internal',handling='bulk' if external else 'scanned',client_name=g.bf_client['name'] if external else '')
         aid = g.bf_client['id'] if external else (row['account_id'] if row else None)
         payers = []
-        can_assign = not aid and g.user and g.user['role']=='admin'
+        can_assign = not aid and can_manage_binflow(g.user)
         if sbtx.is_sbtx():
             can_assign = not row or not row['locked_at'] or not row['origin']
         if not external and can_assign:
@@ -699,7 +700,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.route('/transfers/<int:bid>/edit', endpoint='edit', methods=['GET','POST'])
     @app.route('/binflow/interstate-transfers/<int:bid>/edit',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_edit(bid):
         row = booking(bid)
         if row['cancelled_at'] or has_delivered(row,current_manifest(bid)):
@@ -708,7 +709,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.post('/transfers/<int:bid>/cancel', endpoint='cancel')
     @app.post('/binflow/interstate-transfers/<int:bid>/cancel')
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_cancel(bid):
         conn=db()
         conn.execute('BEGIN IMMEDIATE')
@@ -732,7 +733,7 @@ def register(app, db, access, require, render, client_access, now, actor):
                                WHERE booking_id=?""",(bid,)).fetchone()
 
     def can_update_booking(external):
-        return bool(g.client_rights & {booking_right('add'),booking_right('edit')}) if external else g.user['role']=='admin'
+        return bool(g.client_rights & {booking_right('add'),booking_right('edit')}) if external else can_manage_binflow(g.user)
 
     def pending_change(bid):
         return db().execute('SELECT * FROM bf_interstate_date_changes WHERE booking_id=? AND decision IS NULL AND superseded_at IS NULL',
@@ -749,7 +750,7 @@ def register(app, db, access, require, render, client_access, now, actor):
         manifest_status = manifest['status'] if manifest else None
         status = booking_status(row, manifest_status, change)
         history = db().execute('SELECT action,reason,changed_at,changed_by FROM bf_load_changes WHERE booking_id=? ORDER BY id DESC',(bid,)).fetchall()
-        office = not external and g.user['role']=='admin'
+        office = not external and can_manage_binflow(g.user)
         invoice = transfer_invoices(db(), [bid]).get(bid) if office else None
         billed = invoice and invoice['status'] in ('sending','created','uncertain')
         handoff = dispatch.last(db(),bid) if office else None
@@ -881,7 +882,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.post('/transfers/<int:bid>/purchase-order', endpoint='po')
     @app.post('/binflow/interstate-transfers/<int:bid>/purchase-order')
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_po(bid):
         return save_po(bid,False)
 
@@ -925,7 +926,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.post('/transfers/<int:bid>/dispatch-recipient', endpoint='dispatch_recipient')
     @app.post('/binflow/interstate-transfers/<int:bid>/dispatch-recipient')
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_dispatch_recipient(bid):
         conn=db()
         conn.execute('BEGIN IMMEDIATE')
@@ -963,7 +964,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.post('/transfers/<int:bid>/lock', endpoint='lock')
     @app.post('/binflow/interstate-transfers/<int:bid>/lock')
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_lock(bid):
         db().execute('BEGIN IMMEDIATE')
         row = booking(bid)
@@ -1008,7 +1009,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @sbtx_office.post('/transfers/<int:bid>/email', endpoint='email')
     @app.post('/binflow/interstate-transfers/<int:bid>/email')
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_email(bid):
         row = booking(bid)
         if not row['origin']:
@@ -1040,7 +1041,7 @@ def register(app, db, access, require, render, client_access, now, actor):
 
     @app.route('/sbtx/customers',endpoint='sbtx_accounts',methods=['GET','POST'])
     @app.route('/binflow/interstate-transfers/access',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_accounts():
         sbtx_setup = request.endpoint == 'sbtx_accounts'
         error = None
@@ -1063,6 +1064,8 @@ def register(app, db, access, require, render, client_access, now, actor):
                         ON i.account_id=a.id WHERE a.id=?""",(aid,)).fetchone()
                     if not old:
                         abort(404)
+                    if not portal.can_edit_credentials(conn, aid):
+                        abort(403)
                     conn.execute("""UPDATE bf_client_accounts SET name=?,username=?,active=?,password_hash=?,
                         auth_version=auth_version+1,updated_at=?,updated_by=? WHERE id=?""",
                         (name,username,active,generate_password_hash(password) if password else old['password_hash'],now(),actor(),aid))
@@ -1093,7 +1096,11 @@ def register(app, db, access, require, render, client_access, now, actor):
             create_rights=set(request.form.getlist('permission'))
             if request.form.get('pod_scope')=='national':
                 create_rights.add('pods.all')
-        values = dict(policies=policies, modules=portal.MODULES, create_rights=create_rights, revision=portal.revision,
+        modules = portal.MODULES
+        if g.user['role'] != 'admin':
+            modules = [module for module in modules if module[0] != 'sbtx']
+            accounts = [a for a in accounts if not policies[a['id']] or policies[a['id']] - portal.SBTX_RIGHTS]
+        values = dict(policies=policies, modules=modules, create_rights=create_rights, revision=portal.revision,
                       accounts=accounts, error=error, attempted=attempted)
         status = 400 if error else 200
         if sbtx_setup:
@@ -1102,7 +1109,7 @@ def register(app, db, access, require, render, client_access, now, actor):
         return render('interstate_access',section='interstate',**values), status
 
     @app.post('/binflow/interstate-transfers/access/<int:aid>/permissions')
-    @require('admin')
+    @require('binflow_office')
     def bf_client_save_permissions(aid):
         conn=db()
         conn.execute('BEGIN IMMEDIATE')

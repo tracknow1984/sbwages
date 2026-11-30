@@ -85,7 +85,7 @@ def form_values(size):
 
 def register(app, db, require, render, now, actor):
     @app.route('/binflow/setup/bin-sizes/<int:size_id>/edit', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_edit_size(size_id):
         if request.method == 'POST':
             db().execute('BEGIN IMMEDIATE')

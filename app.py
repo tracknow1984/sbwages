@@ -26,7 +26,7 @@ from employee_induction import EDITION, enforce_employee_induction, needs_signat
 from entry_recording import migrate_recording, stamp_entry, recording_details, recording_datetime
 from work_weeks import WORK_WEEKS, profile_end, profile_start, saved_period
 from binflow_workday import active_entry
-from binflow_permissions import (is_driver, is_manager, is_warehouse, has_binflow_access, assigned_roles,
+from binflow_permissions import (is_driver, is_manager, is_warehouse, has_binflow_access, can_manage_binflow, assigned_roles,
     role_fields, workspaces, current_workspace, BUSINESS_ROLES, WORKING_STATES)
 from prestart_config import ASSETS, DECLARATION, TRUCK_CHECKS, checklist
 from prestart_media import signature_png, photo_jpeg, truck_inspection
@@ -369,10 +369,17 @@ def create_app(test_config=None):
             @wraps(fn)
             def wrapped(*args, **kwargs):
                 if not g.user:
+                    if role == 'binflow_office' and (request.endpoint or '').startswith('bf_'):
+                        if request.method == 'GET':
+                            session['binflow_next'] = request.path
+                        return redirect(url_for('bf_signin'))
                     if request.endpoint == 'employee_induction':
                         return redirect(url_for('login', audience=role, handbook=1))
-                    return redirect(url_for('login', audience=role))
-                if g.user['role'] != role:
+                    return redirect(url_for('login', audience='admin' if role == 'binflow_office' else role))
+                if role == 'binflow_office':
+                    if not can_manage_binflow(g.user):
+                        abort(403)
+                elif g.user['role'] != role:
                     abort(403)
                 return fn(*args, **kwargs)
             return wrapped
@@ -397,7 +404,7 @@ def create_app(test_config=None):
                                 recording_datetime=recording_datetime)
     app.context_processor(lambda: dict(csrf_token=csrf_token, current_user=g.user, today=today(), mail_ready=mail_ready(), work_weeks=WORK_WEEKS,
                                        business_roles=BUSINESS_ROLES, working_states=WORKING_STATES, assigned_roles=assigned_roles,
-                                       staff_workspaces=workspaces(g.user), active_workspace=current_workspace(g.user)))
+                                       binflow_office=can_manage_binflow(g.user), staff_workspaces=workspaces(g.user), active_workspace=current_workspace(g.user)))
 
     def mail_ready():
         return bool(app.config['SMTP_HOST'] and app.config['SMTP_FROM'] and app.config['APP_URL'].startswith('https://'))

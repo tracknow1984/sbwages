@@ -1,4 +1,4 @@
-"""Server-recorded driver stage timings and admin-only operational reporting."""
+"""Server-recorded driver stage timings and office operational reporting."""
 import csv
 import io
 from collections import Counter
@@ -114,7 +114,7 @@ def register_reports(app, db, require, render, now):
     app.jinja_env.filters['bf_duration'] = duration
 
     @app.get('/binflow/reports')
-    @require('admin')
+    @require('binflow_office')
     def bf_reports():
         today = date.fromisoformat(now()[:10])
         try:

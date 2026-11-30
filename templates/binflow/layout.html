@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow.css') }}">
 <script src="{{ url_for('static',filename='binflow.js') }}" defer></script>
-{% set office_menu = not binflow_driver and not binflow_warehouse and not driver_demo and not (bale_mode and (binflow_manager or binflow_warehouse)) %}
+{% set office_menu = binflow_office and not driver_demo %}
 {% if office_menu %}<script src="{{ url_for('static',filename='binflow-sidebar.js') }}" defer></script>{% endif %}
 <div class="bf{{ ' bf-phone-focused' if phone_flow or bale_mode }}{{ ' bf-office-shell' if office_menu }}{{ ' bf-profile-page' if section in ('profiles','suppliers') }}">
 {% if office_menu %}{% include 'binflow/office_sidebar.html' %}<div class="bf-office-content">{% endif %}

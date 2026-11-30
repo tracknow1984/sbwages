@@ -117,12 +117,12 @@ def register_suppliers(app, db, require, render, now, actor, client_access):
         return supplier_page('supplier_profiles', True, **context)
 
     @app.get('/binflow/supplier-profiles')
-    @require('admin')
+    @require('binflow_office')
     def bf_supplier_register():
         return redirect(url_for('bf_supplier_profiles', category='decommission-partners'))
 
     @app.get('/binflow/supplier-profiles/<category>')
-    @require('admin')
+    @require('binflow_office')
     def bf_supplier_profiles(category):
         context = register_context(db(), category, request.args)
         counts = {r['category']: r['n'] for r in db().execute(
@@ -130,7 +130,7 @@ def register_suppliers(app, db, require, render, now, actor, client_access):
         return render('supplier_profiles', section='suppliers', categories=CATEGORIES, counts=counts, **context)
 
     @app.route('/binflow/supplier-profiles/<category>/new', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_new_supplier_profile(category):
         return new_profile(category, external=False)
 
@@ -169,7 +169,7 @@ def register_suppliers(app, db, require, render, now, actor, client_access):
                       profile=None, values=values, creating=True, error=error), 400 if error else 200
 
     @app.route('/binflow/supplier-profiles/site/<int:profile_id>', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_supplier_profile(profile_id):
         return edit_profile(profile_id, external=False)
 

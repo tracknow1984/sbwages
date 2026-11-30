@@ -93,9 +93,9 @@ class CalendarEditTests(unittest.TestCase):
         result=self.calendar_save([self.move(kind='item',item_id='new-visit',target='2026-10-27')])
         self.assertEqual(result.status_code,400,result.json);self.assertEqual(before,self.rows('SELECT * FROM bf_schedule_weeks'))
 
-    def test_admin_only_data_and_mutation_and_csrf(self):
+    def test_calendar_data_and_mutation_require_an_office_workspace_and_csrf(self):
         p=self.visit_plan();self.save(p)
-        for role in ('driver','contractor','manager','labour'):
+        for role in ('driver','contractor','labour'):
             self.as_user(self.user(role,role=role))
             self.assertEqual(self.data().status_code,403)
             self.assertEqual(self.calendar_save([self.move()],{}).status_code,403)
@@ -126,7 +126,7 @@ class CalendarEditTests(unittest.TestCase):
         page=self.client.get(result.location).data
         self.assertNotIn(b'My weekly schedule',page);self.assertNotIn(b'My week</a>',page)
 
-    def test_main_calendar_exposes_direct_edit_controls_only_to_admin(self):
+    def test_main_calendar_exposes_direct_edit_controls_to_managers_and_admins(self):
         with self.connection() as conn:conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','2026-10-23')",(RESET_ID,'2026-10-26'))
         self.save(self.visit_plan())
         page=self.client.get('/binflow/collection-calendar?date=2026-10-26&state=QLD').data
@@ -134,7 +134,7 @@ class CalendarEditTests(unittest.TestCase):
         self.assertIn(b'data-drag-date="2026-10-26"',page);self.assertIn(b'Save changes',page)
         self.as_user(self.user('Manager',role='manager'))
         page=self.client.get('/binflow/collection-calendar?date=2026-10-26&state=QLD').data
-        self.assertNotIn(b'data-calendar-editor',page);self.assertNotIn(b'calendar-expanded-day',page)
+        self.assertIn(b'data-calendar-editor',page);self.assertIn(b'calendar-expanded-day',page)
 
 
 if __name__=='__main__':unittest.main()

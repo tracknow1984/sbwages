@@ -40,6 +40,27 @@ class PortalPermissionTests(unittest.TestCase):
         self.assertEqual(result.status_code,200,result.text[:80])
         return self.rows('SELECT id FROM bf_client_accounts WHERE username=?',(name,))[0]['id']
 
+    def test_manager_can_manage_binflow_client_rights_and_preserves_sbtx_access(self):
+        aid = self.account('shared-client', custom_permissions='yes', permission=['bookings.view','sbtx.view'])
+        with sqlite3.connect(self.path) as conn:
+            uid = conn.execute("""INSERT INTO users(role,first_name,email,username,business_role,working_state)
+                VALUES('employee','Manager','manager@example.com','manager','manager','QLD')""").lastrowid
+            version = conn.execute('SELECT auth_version FROM users WHERE id=?', (uid,)).fetchone()[0]
+        with self.client.session_transaction() as session:
+            session.update(uid=uid, version=version)
+        page = self.client.get(CAL+'/access')
+        self.assertIn('shared-client', page.text)
+        self.assertNotIn('value="sbtx.view"', page.text)
+        path = f'{CAL}/access/{aid}/permissions'
+        rights = {'bookings.view', 'sbtx.view'}
+        form = dict(permission=['pods.view'],version=revision(rights))
+        self.assertEqual(self.post(path, dict(form, permission=['sbtx.edit'])).status_code, 403)
+        self.assertEqual(self.post(path, form, follow=False).status_code, 303)
+        saved = self.rows('SELECT rights FROM bf_client_permissions WHERE account_id=?',(aid,))[0]
+        self.assertEqual(set(json.loads(saved['rights'])), {'pods.view','sbtx.view'})
+        change = dict(account_id=aid, username='shared-client', name='Shared client', active='yes', password='sample-new-password')
+        self.assertEqual(self.post(CAL+'/access',change).status_code,403)
+
     def visit(self,name):
         client=self.app.test_client()
         client.get('/binflow/client/login')
@@ -517,7 +538,7 @@ class PortalPermissionTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT * FROM bf_interstate_rates ORDER BY account_id,origin,destination,vehicle'),before)
         denied=self.visit('blocktexx1').get(route)
         self.assertEqual(denied.status_code,302)
-        self.assertIn('/admin/login',denied.location)
+        self.assertIn('/binflow/sign-in',denied.location)
 
     def test_rate_card_snapshot_client_isolation_and_bulk_vehicle_rules(self):
         aid=self.account('freight-client',custom_permissions='yes',permission=['bookings.add','bookings.edit'])

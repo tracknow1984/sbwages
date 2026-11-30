@@ -73,7 +73,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
         if request.method=='GET' and is_driver(db(),g.user):
             return redirect(url_for('bf_workday'))
         if request.method == 'POST':
-            if g.user['role'] != 'admin':
+            if not is_office(g.user):
                 abort(403)
             try:
                 name, state = text_field('name', 80), text_field('state')
@@ -107,7 +107,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
             selected_state=state,pending=pending,**schedule_cards(db(),state,run_date,now()[:10],g.user))
 
     @app.post('/binflow/pickups/<int:job_id>/truck')
-    @require('admin')
+    @require('binflow_office')
     def bf_assign_truck(job_id):
         try:
             db().execute('BEGIN IMMEDIATE')

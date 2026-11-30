@@ -18,7 +18,7 @@ def register(app,db,require,success,failure,event):
     app.context_processor(lambda:dict(bin_conditions=CONDITIONS))
 
     @app.post('/binflow/bins/<int:bin_id>/condition')
-    @require('admin')
+    @require('binflow_office')
     def bf_bin_condition(bin_id):
         filters={key:request.form.get(key,'')[:100] for key in ('q','state','status','client','size','condition') if request.form.get(key)}
         try:

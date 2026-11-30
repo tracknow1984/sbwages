@@ -47,7 +47,7 @@ class WeeklyScheduleTests(unittest.TestCase):
         plan['days'][0]['items']=[dict(id='new-visit',kind='visit',profile_id=1,time='07:00',notes='Front gate')]
         return plan
 
-    def test_admin_only_mutation_and_drafts_hidden_from_drivers(self):
+    def test_office_can_edit_and_drafts_are_hidden_from_drivers(self):
         driver=self.user();manager=self.user('Manager',role='manager');plan=self.visit_plan()
         self.assertFalse(self.rows('SELECT * FROM bf_schedule_weeks'))
         saved=self.save(plan);self.assertEqual(saved.status_code,200,saved.json)
@@ -64,8 +64,8 @@ class WeeklyScheduleTests(unittest.TestCase):
         self.as_user(manager)
         page=self.client.get('/binflow/collection-calendar?date=2026-10-26&state=QLD').data
         self.assertIn(b'Alpha QLD',page);self.assertNotIn(b'data-calendar-editor',page)
-        self.assertEqual(self.save(plan,1).status_code,403)
-        self.assertEqual(self.post('/binflow/pickups/1/cancel',{'reason':'test'},follow=False).status_code,403)
+        self.assertEqual(self.save(plan,1).status_code,200)
+        self.assertEqual(self.post('/binflow/pickups/1/cancel',{'reason':'test'},follow=False).status_code,404)
         self.as_user(1)
         self.assertEqual(self.client.post('/binflow/schedule/save',data={'state':'QLD'}).status_code,400)
 

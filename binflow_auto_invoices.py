@@ -255,7 +255,7 @@ def register(app,db,require,render,now,actor):
         return cfg,link,account,tax
 
     @app.route('/binflow/setup/invoice-billing',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_billing_setup():
         from app import valid_email
         from binflow_invoices import contacts, categories
@@ -324,7 +324,7 @@ def register(app,db,require,render,now,actor):
             ORDER BY c.name""").fetchall(),emails=conn.execute('SELECT e.email,a.name FROM bf_billing_emails e JOIN bf_client_accounts a ON a.id=e.account_id').fetchall())
 
     @app.post('/binflow/interstate-transfers/<int:bid>/invoice-draft')
-    @require('admin')
+    @require('binflow_office')
     def bf_transfer_invoice_draft(bid):
         conn = db()
         def existing_or_eligible():
@@ -382,7 +382,7 @@ def register(app,db,require,render,now,actor):
                     account=account,tax=tax,saved=saved,revision=revision,tenant=tenant)
 
     @app.post('/binflow/invoices/review/<did>/billing-profile')
-    @require('admin')
+    @require('binflow_office')
     def bf_draft_billing_profile(did):
         conn = db()
         d = row(did)
@@ -438,7 +438,7 @@ def register(app,db,require,render,now,actor):
         return submit_invoice(did,True,updated['version'],tenant,from_booking=True,expected_settings=profile_settings)
 
     @app.get('/binflow/invoices/review/<did>')
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_review(did):
         conn=db();refresh(conn,now(),True);d=row(did)
         lines=json.loads(d['lines']);net,tax=totals(lines)
@@ -491,7 +491,7 @@ def register(app,db,require,render,now,actor):
 
     @app.post('/binflow/invoices/review/<did>/xero-draft',endpoint='bf_auto_xero_draft')
     @app.post('/binflow/invoices/review/<did>/approve')
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_approve(did):
         save_draft = request.endpoint=='bf_auto_xero_draft'
         d = row(did)
@@ -569,7 +569,7 @@ def register(app,db,require,render,now,actor):
         return redirect(url_for('bf_auto_review',did=did))
 
     @app.post('/binflow/invoices/review/<did>/check')
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_check(did):
         conn=db();d=row(did)
         if d['state'] not in ('sending','drafted'): abort(409)
@@ -603,7 +603,7 @@ def register(app,db,require,render,now,actor):
         return output.getvalue()
 
     @app.get('/binflow/invoices/review/<did>/batch.zip')
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_download(did):
         d=row(did)
         try: data=package(d)
@@ -611,7 +611,7 @@ def register(app,db,require,render,now,actor):
         return send_file(io.BytesIO(data),mimetype='application/zip',as_attachment=True,download_name=f"POD-invoice-{d['start']}-{d['end']}.zip")
 
     @app.post('/binflow/invoices/review/<did>/email')
-    @require('admin')
+    @require('binflow_office')
     def bf_auto_email(did):
         import smtplib
         conn=db();d=row(did)

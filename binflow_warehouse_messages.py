@@ -7,7 +7,7 @@ import secrets
 from flask import abort, g, redirect, render_template, request, send_file, url_for
 
 from document_uploads import read_document
-from binflow_permissions import assigned_roles, is_manager, is_warehouse
+from binflow_permissions import assigned_roles, is_office, is_warehouse
 
 
 WAREHOUSES = {
@@ -66,16 +66,16 @@ def staff_states(conn):
     user = g.user
     if not user or g.get('bf_demo_token') or g.get('live_cycle'):
         return ()
-    if user['role'] == 'admin':
+    if is_office(user):
         return tuple(WAREHOUSES)
     state = user['working_state']
-    if state not in WAREHOUSES or not (is_manager(user) or is_warehouse(user)):
+    if state not in WAREHOUSES or not is_warehouse(user):
         return ()
     assignment = conn.execute("""SELECT l.state FROM bf_bale_managers m
         JOIN bf_locations l ON l.id=m.warehouse_id WHERE m.user_id=?""", (user['id'],)).fetchone()
     if assignment:
         return (state,) if assignment['state'] == state else ()
-    return (state,) if is_manager(user) or 'warehouse' in assigned_roles(user) else ()
+    return (state,) if 'warehouse' in assigned_roles(user) else ()
 
 
 def enquiry(conn, state, aid, mid):

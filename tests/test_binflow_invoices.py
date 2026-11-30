@@ -72,7 +72,7 @@ class ClientInvoiceTests(TestCase):
         self.assertEqual(self.client.get(preview+'?download=1').headers['X-Frame-Options'],'DENY')
         denied=client.get(preview)
         self.assertEqual(denied.status_code,302)
-        self.assertIn('/admin/login',denied.location)
+        self.assertIn('/binflow/sign-in',denied.location)
         self.assertEqual(self.client.get(f'{BASE}/missing/pods/file/{file_id}/preview.pdf').status_code,404)
         route=f'{PORTAL}/{key}/pods/file/{file_id}'
         remote=dict(InvoiceID=billing.INVOICE,InvoiceNumber='INV-POD',Type='ACCREC',Status='AUTHORISED',

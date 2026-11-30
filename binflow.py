@@ -373,8 +373,6 @@ def register_binflow(app, db, require):
     @app.get('/admin/bin-management')
     @access
     def bf_dashboard():
-        if is_manager(g.user) and len(workspaces(g.user)) == 1 and db().execute('SELECT 1 FROM bf_bale_managers WHERE user_id=?',(g.user['id'],)).fetchone():
-            return redirect(url_for('bf_bales'))
         state = request.args.get('state', '')
         if state and state not in STATES:
             abort(400)
@@ -406,7 +404,7 @@ def register_binflow(app, db, require):
     register_road_routes(app, db, require, render, success, failure, now, actor)
 
     @app.route('/binflow/setup', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_setup():
         if request.method == 'POST':
             try:
@@ -449,7 +447,7 @@ def register_binflow(app, db, require):
                       staff=db().execute("SELECT u.*,a.user_id AS access FROM users u LEFT JOIN bf_access a ON a.user_id=u.id WHERE u.role='employee' AND u.status='active' ORDER BY first_name,last_name").fetchall())
 
     @app.route('/binflow/locations/<int:location_id>/edit', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_edit_location(location_id):
         if request.method == 'POST':
             db().execute('BEGIN IMMEDIATE')
@@ -486,7 +484,7 @@ def register_binflow(app, db, require):
     @access
     def bf_inventory():
         if request.method == 'POST':
-            if g.user['role'] != 'admin':
+            if not is_office(g.user):
                 abort(403)
             try:
                 key = text_field('request_key', 80)
@@ -587,7 +585,7 @@ def register_binflow(app, db, require):
         return render('bin', section='bins', b=stock[0], history=history, current_item=current_item)
 
     @app.route('/binflow/bins/<int:bin_id>/edit', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_edit_bin(bin_id):
         if request.method == 'POST':
             db().execute('BEGIN IMMEDIATE')
@@ -625,7 +623,7 @@ def register_binflow(app, db, require):
                 db().execute('UPDATE bf_bins SET location_id=?,status=? WHERE id=?', (target['id'], status, bin_id))
                 audit = f'{STATUSES[b["status"]]} → {STATUSES[status]}. {note}'.strip()
                 if b['status'] == 'at_client' and target['kind'] == 'warehouse':
-                    audit += ' Administrator confirmed the bin is empty.'
+                    audit += ' Office confirmed the bin is empty.'
                 event(bin_id, 'Location updated in physical bin register', origin=b['location_id'], target=target['id'], notes=audit)
                 return success('Bin location updated.', 'bf_bin', bin_id=bin_id)
             except ValueError as exc:
@@ -731,7 +729,7 @@ def register_binflow(app, db, require):
             abort(400, 'Choose either an empty-bin delivery or a collection request.')
         if request.method == 'POST':
             approve_schedule=request.form.get('approve_schedule')=='yes'
-            if approve_schedule and g.user['role']!='admin': abort(403)
+            if approve_schedule and not is_office(g.user): abort(403)
             try:
                 if approve_schedule and not request.form.get('collection_request',type=int):
                     raise ValueError('Choose a collection request before approving its schedule.')
@@ -837,7 +835,7 @@ def register_binflow(app, db, require):
                 if approve_schedule:
                     app.extensions['bf_review_allocation'](jid,'approve')
                     return success('Collection schedule approved. Choose a truck to add it to a driver run.','bf_job',job_id=jid)
-                return success('Job saved as an allocation awaiting approval. Bins are reserved until an administrator approves or rejects it.', 'bf_job', job_id=jid)
+                return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''))
         try:
@@ -895,7 +893,7 @@ def register_binflow(app, db, require):
                       source_profiles=source_profiles(db(), site['id']) if site else [])
 
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')
-    @require('admin')
+    @require('binflow_office')
     def bf_rollout_by_size(job_id):
         from binflow_rollout_stock import planned, convertible, schedule_slots
         try:
@@ -935,7 +933,7 @@ def register_binflow(app, db, require):
         if not is_office(g.user) or getattr(g,'bf_demo_token',None):
             return render('driver_job', section='pods' if j['collected_at'] else 'calendar',
                           job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=sum(i['net_g'] or 0 for i in rows))
-        return render('job', section='pickups', can_switch_rollout=g.user['role']=='admin' and convertible(db(),j), job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=sum(i['net_g'] or 0 for i in rows), remaining=sum(i['direction']=='collect' and i['weighed_at'] is None for i in rows),
+        return render('job', section='pickups', can_switch_rollout=is_office(g.user) and convertible(db(),j), job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=sum(i['net_g'] or 0 for i in rows), remaining=sum(i['direction']=='collect' and i['weighed_at'] is None for i in rows),
                       approval_history=db().execute('SELECT * FROM bf_allocation_history WHERE job_id=? ORDER BY id',(job_id,)).fetchall(),
                       trucks=db().execute('SELECT * FROM bf_trucks WHERE (archived_at IS NULL AND state=?) OR id=? ORDER BY name', (j['state'],j['truck_id'])).fetchall(), loading=json.loads(j['bin_plan']),
                       scan_ready=not rollout_pending and all(i['delivered_at'] if i['direction']=='deliver' else i['picked_up_at'] for i in rows),
@@ -944,8 +942,8 @@ def register_binflow(app, db, require):
     @app.post('/binflow/pickups/<int:job_id>/<action>')
     @access
     def bf_job_action(job_id, action):
-        if action == 'cancel' and g.user['role'] != 'admin':
-            abort(403, 'Only an administrator can cancel scheduled work.')
+        if action == 'cancel' and not is_office(g.user):
+            abort(403, 'A manager or administrator must cancel scheduled work.')
         if action not in ('exchange','receive','cancel'):
             abort(404)
         if not is_office(g.user):
@@ -1211,7 +1209,7 @@ def register_binflow(app, db, require):
             stock = visible
         from binflow_bales import warehouse_locations
         depots = warehouse_locations(db())
-        regions = STATES if g.user['role']=='admin' else [s for s in STATES if any(w['state']==s for w in depots)]
+        regions = STATES if is_office(g.user) else [s for s in STATES if any(w['state']==s for w in depots)]
         if not regions and g.user['working_state']:
             regions = [g.user['working_state']]
         depot_ids = tuple(w['id'] for w in depots)
@@ -1259,7 +1257,7 @@ def register_binflow(app, db, require):
         rows = items(job_id)
         billing = None
         if (j['pod_signed_at'] and any(i['direction']=='collect' for i in rows)
-                and (g.user['role']=='admin' or g.get('live_cycle') or getattr(g,'bf_demo_token',None))):
+                and (is_office(g.user) or g.get('live_cycle') or getattr(g,'bf_demo_token',None))):
             from binflow_auto_invoices import pod_billing
             billing = pod_billing(db(), job_id, now())
         return render('pod_preview' if preview else 'pod', section='pods', job=j, items=rows,

@@ -94,7 +94,7 @@ class BaleTests(unittest.TestCase):
         self.post(path,dict(version=version,reason='In transit'))
         self.assertEqual(self.rows('SELECT status FROM bf_bales')[0]['status'],'transit')
         self.create()
-        qld=self.manager_user('QLD','delete-qld');nsw=self.manager_user('NSW','delete-nsw')
+        qld=self.warehouse_user('QLD','delete-qld');nsw=self.warehouse_user('NSW','delete-nsw')
         self.post('/logout');self.login('employee','delete-qld')
         self.assertEqual(self.post('/binflow/bales/2/delete',dict(version=1,reason='Wrong depot'),follow=False).status_code,403)
         self.post('/logout');self.login('employee','delete-nsw')
@@ -404,13 +404,13 @@ class BaleTests(unittest.TestCase):
         self.assertEqual(self.client.get('/binflow/bales/1/label').status_code,410)
         self.assertEqual(len(self.rows("SELECT * FROM bf_bale_pickups WHERE status='ready'")),0)
 
-    def manager_user(self,state,username):
+    def warehouse_user(self,state,username):
         with sqlite3.connect(self.path) as c:
-            return c.execute("INSERT INTO users(role,first_name,last_name,email,username,password_hash,business_role,working_state) VALUES('employee',?,'Manager',?,?,?,'manager',?)",(state,username+'@example.com',username,generate_password_hash('test-admin-password'),state)).lastrowid
+            return c.execute("INSERT INTO users(role,first_name,last_name,email,username,password_hash,extra_business_roles,working_state) VALUES('employee',?,'Warehouse',?,?,?,'warehouse',?)",(state,username+'@example.com',username,generate_password_hash('test-admin-password'),state)).lastrowid
 
-    def test_manager_state_warehouse_and_transfer_side_permissions(self):
+    def test_warehouse_state_and_transfer_side_permissions(self):
         self.prepare();self.create();self.transfer();self.scan('BA0000001');self.action('depart',confirm='yes')
-        nsw=self.manager_user('NSW','nsw');qld=self.manager_user('QLD','qld')
+        nsw=self.warehouse_user('NSW','nsw');qld=self.warehouse_user('QLD','qld')
         self.post('/binflow/bales/managers',dict(user_id=nsw,warehouse_id=2))
         self.post('/logout');self.login('employee','nsw')
         self.assertEqual(self.client.get('/admin/bin-management').status_code,302)
@@ -445,7 +445,7 @@ class BaleTests(unittest.TestCase):
         ready=self.rows("SELECT * FROM bf_bale_pickups WHERE status='ready'")
         self.assertEqual(len(ready),1);self.assertIn('weight threshold',ready[0]['reason'])
         self.post('/binflow/setup',dict(action='warehouse',name='Other NSW warehouse',state='NSW',address='Other depot'))
-        uid=self.manager_user('NSW','bound-manager')
+        uid=self.warehouse_user('NSW','bound-manager')
         self.post('/binflow/bales/managers',dict(user_id=uid,warehouse_id=2))
         other=self.rows("SELECT id FROM bf_locations WHERE name='Other NSW warehouse'")[0]['id']
         self.post('/logout');self.login('employee','bound-manager')

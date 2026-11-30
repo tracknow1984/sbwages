@@ -355,7 +355,7 @@ def register_profiles(app, db, require, render, now, actor):
     app.jinja_env.globals.update(schedule_form_state=schedules.form_state, schedule_options=schedules.OPTIONS,
                                  schedule_weekdays=schedules.DAYS, profile_schedule=schedules.stored)
     @app.get('/binflow/client-profiles')
-    @require('admin')
+    @require('binflow_office')
     def bf_client_profiles():
         seed_locations(db(), now())
         db().commit()
@@ -376,7 +376,7 @@ def register_profiles(app, db, require, render, now, actor):
                       supplier_registers=overview(db()))
 
     @app.route('/binflow/client-profiles/new', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_new_client_profile():
         values = {k:'' for k in KEYS}
         values.update(asic_required='unknown', contact_verified='no', client_id='new', client_name='')
@@ -405,7 +405,7 @@ def register_profiles(app, db, require, render, now, actor):
                       fields=FIELDS, clients=clients, locations=[], error=error), 400 if error else 200
 
     @app.route('/binflow/client-profiles/<int:profile_id>', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_client_profile(profile_id):
         if request.method == 'POST':
             db().execute('BEGIN IMMEDIATE')

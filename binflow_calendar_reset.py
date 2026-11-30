@@ -77,7 +77,7 @@ def apply_reset(conn, summary, stamp, uid, actor):
 
 def register(app,db,require,render,success,now,actor):
     @app.route('/binflow/collection-calendar/clear-planning',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_clear_planning_calendar():
         conn=db();error=None;status=200
         if request.method=='POST':

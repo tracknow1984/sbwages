@@ -435,7 +435,7 @@ def register(app, db, require, render, now, actor):
         return dict(row)
 
     @app.get('/binflow/settings/xero')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_settings():
         cfg = config(db())
         error, orgs, callback = None, [], ''
@@ -452,7 +452,7 @@ def register(app, db, require, render, now, actor):
                       tested=cfg['last_test_at'], organisations=orgs, callback=callback, error=error)
 
     @app.post('/binflow/xero/credentials')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_credentials():
         cid, secret = request.form.get('client_id', '').strip(), request.form.get('client_secret', '').strip()
         if not re.fullmatch(r'[A-Za-z0-9._-]{8,128}', cid) or not 8 <= len(secret) <= 512 or any(c in secret for c in '\r\n'):
@@ -471,7 +471,7 @@ def register(app, db, require, render, now, actor):
         return go_settings()
 
     @app.post('/binflow/xero/connect')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_connect():
         cfg = config(db())
         try:
@@ -495,7 +495,7 @@ def register(app, db, require, render, now, actor):
         return render('xero_connect', section='setup', authorisation_url=authorisation_url)
 
     @app.get('/binflow/xero/callback')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_callback():
         state = request.args.get('state', '')
         if not state or not secrets.compare_digest(state, session.get('xero_state', '')):
@@ -529,7 +529,7 @@ def register(app, db, require, render, now, actor):
         return go_settings()
 
     @app.post('/binflow/xero/organisation')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_organisation():
         try:
             selected = next((r for r in connections(app, db()) if r['id'] == request.form.get('tenant_id')), None)
@@ -547,7 +547,7 @@ def register(app, db, require, render, now, actor):
         return go_settings()
 
     @app.post('/binflow/xero/test')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_test():
         try:
             organisation(app, db())
@@ -559,7 +559,7 @@ def register(app, db, require, render, now, actor):
         return go_settings()
 
     @app.post('/binflow/xero/disconnect')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_disconnect():
         db().execute("""UPDATE bf_xero_config SET token_cipher=NULL,expires_at=0,tenant_id='',tenant_name='',
             choices_json='{}',choices_at=0,last_test_at='',revision=revision+1 WHERE id=1""")
@@ -570,7 +570,7 @@ def register(app, db, require, render, now, actor):
         return go_settings()
 
     @app.get('/binflow/rental-invoices')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoices():
         cfg = config(db())
         opts, error = directory_for_page(app,db(),cfg,request.args.get('refresh')=='yes')
@@ -596,7 +596,7 @@ def register(app, db, require, render, now, actor):
                       billable=report(db())['totals']['billable_count'])
 
     @app.post('/binflow/rental-invoices/preview')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoice_preview():
         try:
             tenant = verify_draft_connection(app, db(), request.form.get('tenant'))
@@ -627,7 +627,7 @@ def register(app, db, require, render, now, actor):
             return redirect(url_for('bf_rental_invoices'))
 
     @app.get('/binflow/rental-invoices/<identifier>')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoice(identifier):
         if db().execute('SELECT 1 FROM bf_auto_drafts WHERE id=?',(identifier,)).fetchone():
             return redirect(url_for('bf_auto_review',did=identifier))
@@ -640,7 +640,7 @@ def register(app, db, require, render, now, actor):
                       total=snapshot['subtotal'] + snapshot['gst'])
 
     @app.post('/binflow/rental-invoices/<identifier>/create')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoice_create(identifier):
         item = saved_invoice(identifier)
         try:
@@ -685,7 +685,7 @@ def register(app, db, require, render, now, actor):
         return redirect(url_for('bf_rental_invoice', identifier=identifier))
 
     @app.post('/binflow/rental-invoices/<identifier>/check')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoice_check(identifier):
         item = saved_invoice(identifier)
         try:
@@ -703,7 +703,7 @@ def register(app, db, require, render, now, actor):
         return redirect(url_for('bf_rental_invoice', identifier=identifier))
 
     @app.post('/binflow/rental-invoices/<identifier>/cancel')
-    @require('admin')
+    @require('binflow_office')
     def bf_rental_invoice_cancel(identifier):
         saved_invoice(identifier)
         changed = db().execute("UPDATE bf_rental_invoices SET status='cancelled' WHERE id=? AND status='preview'", (identifier,)).rowcount
@@ -712,7 +712,7 @@ def register(app, db, require, render, now, actor):
         return redirect(url_for('bf_rental_invoice', identifier=identifier))
 
     @app.post('/binflow/rental-invoices/<identifier>/purchase-order-reference')
-    @require('admin')
+    @require('binflow_office')
     def bf_xero_update_po(identifier):
         item = saved_invoice(identifier)
         if item['status']!='created' or item['xero_status']!='DRAFT' or not item['invoice_id']:

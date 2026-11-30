@@ -8,7 +8,7 @@
   {% else %}<path d="M4 11a8 8 0 1 1 1.5 7M4 5v6h6"/>{% endif %}
 </svg>
 {%- endmacro %}
-{% if current_user.role=='admin' %}
+{% if binflow_office %}
 <details class="bf-condition-menu">
   <summary class="bf-condition-label {{ state }}" aria-label="Change bin status for {{ b.code }}, currently {{ bin_conditions[state] }}">{{ icon(state) }} {{ bin_conditions[state] }} ▾</summary>
   <div class="bf-condition-options">

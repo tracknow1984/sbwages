@@ -89,7 +89,7 @@ def rates_for(conn, account_id):
 
 def register(app, db, require, render, client_access, now, actor):
     @app.get('/binflow/freight-pricing')
-    @require('admin')
+    @require('binflow_office')
     def bf_freight_pricing():
         if request.args.get('client'):
             aid=request.args.get('client',type=int)
@@ -105,7 +105,7 @@ def register(app, db, require, render, client_access, now, actor):
         return render('freight_pricing',section='freight_pricing',accounts=accounts,selected=selected)
 
     @app.route('/binflow/interstate-transfers/access/fuel', methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_weekly_fuel():
         conn = db()
         if request.method == 'POST':
@@ -143,12 +143,12 @@ def register(app, db, require, render, client_access, now, actor):
                                minimum=MIN_RIGID_HOURS, hourly=hourly, billed=billed, price=price)
 
     @app.route('/binflow/interstate-transfers/access/<int:aid>/rates',methods=['GET','POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_interstate_rates(aid):
         return edit_rate_card(aid, supplier=False)
 
     @app.route('/binflow/supplier-profiles/site/<int:profile_id>/rates', methods=['GET', 'POST'])
-    @require('admin')
+    @require('binflow_office')
     def bf_supplier_rates(profile_id):
         return edit_rate_card(profile_id, supplier=True)
 

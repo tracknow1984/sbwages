@@ -207,7 +207,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
         'SELECT * FROM bf_material_classes ORDER BY active DESC,name').fetchall()) if request.endpoint in ('bf_setup','bf_job','bf_pod','bf_run','bf_qr_driver') else {})
 
     @app.post('/binflow/setup/materials')
-    @require('admin')
+    @require('binflow_office')
     def bf_material_save():
         try:
             name=request.form.get('name','').strip()
