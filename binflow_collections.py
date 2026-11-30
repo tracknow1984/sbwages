@@ -299,7 +299,12 @@ def register_collections(app,db,access,require,render,success,now,actor):
         test_closed={}
         for (region,day),info in closeouts(db(),start.isoformat(),end.isoformat(),data['selected'],test=True).items():
             test_closed.setdefault(day,{})[region]=info
-        return render(template, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
+        dropoffs={}
+        for row in db().execute("""SELECT state,day,arrival,stock FROM bf_dropoffs WHERE status='Approved'
+                AND day BETWEEN ? AND ? AND (?='' OR state=?) ORDER BY arrival,id""",
+                (start.isoformat(),end.isoformat(),data['selected'],data['selected'])):
+            dropoffs.setdefault(row['day'],[]).append(row)
+        return render(template, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])
     @require('admin')

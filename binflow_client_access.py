@@ -28,7 +28,7 @@ ENDPOINTS = {
     'bf_client_decomm_partners':'decomm.view', 'bf_client_decomm_new':'decomm.add',
     'bf_client_decomm_edit':'decomm.edit',
     'bf_client_communications':'communications.view', 'bf_client_message_attachment':'warehouses.view',
-    'bf_client_warehouses':'warehouses.view', 'bf_client_warehouse_chat':'warehouses.view',
+    'bf_client_dropoffs':'warehouses.view', 'bf_client_warehouses':'warehouses.view', 'bf_client_warehouse_chat':'warehouses.view',
     'bf_client_booking_details':'bookings.edit','bf_client_interstate_cancel':'bookings.edit',
     'bf_client_interstate_reschedule':'bookings.view',
     'bf_client_rigid_quote':'bookings.view', 'bf_client_interstate':'bookings.view', 'bf_client_interstate_detail':'bookings.view',
