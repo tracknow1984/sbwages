@@ -871,7 +871,7 @@ def register_binflow(app, db, require):
         allocation_geo={}
         if calendar_allocation:
             from binflow_allocation_planning import ordered_sites, day_estimate
-            sites,allocation_geo,depot_key=ordered_sites(db(),sites,warehouse)
+            sites,allocation_geo,depot_key=ordered_sites(db(),sites,warehouse,closest_first=empty_delivery and plan_date=='2026-12-02')
             site=next((s for s in sites if s['id']==site_id),None)
             allocation_estimate=day_estimate(db(),allocation_state,plan_date,sites,warehouse,site,allocation_geo,depot_key)
 
