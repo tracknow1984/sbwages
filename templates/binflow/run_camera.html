@@ -1,0 +1,12 @@
+<div class="bf-camera-controls bf-run-cameras">
+  {% if action == 'deliver' %}
+  <button class="primary bf-next" type="button" data-camera-photo>Scan drop-off bin with phone camera</button>
+  <button class="secondary bf-next" type="button" data-camera-start>Scan continuously</button>
+  {% else %}
+  <button class="primary bf-next" type="button" data-camera-start>Scan {{ 'empty bin' if action in ('load', 'return_empty') else 'full bin' }}</button>
+  <button class="secondary bf-next" type="button" data-camera-photo>Use phone camera for one QR</button>
+  {% endif %}
+  <input type="file" accept="image/*" capture="environment" data-qr-photo hidden>
+  <button class="secondary bf-next" type="button" data-camera-stop hidden>Close live camera</button>
+</div>
+<video class="bf-camera" data-camera autoplay playsinline muted hidden aria-label="Bin QR scanner"></video>

@@ -19,8 +19,10 @@
     <form hidden class="bf-form" id="offline-form">
       <label hidden id="materials">Material in this bin <select name="material_id" disabled></select></label>
       <button type="button" class="primary" data-camera-start>Scan QR with camera</button>
+      <button type="button" class="secondary" data-camera-photo>Use phone camera for one QR</button>
+      <input type="file" accept="image/*" capture="environment" data-qr-photo hidden>
       <button type="button" class="secondary" data-camera-stop hidden>Stop camera</button>
-      <video data-camera playsinline muted hidden></video>
+      <video data-camera autoplay playsinline muted hidden></video>
       <label>Bin ID <input name="code" data-scan-code required maxlength="1000" autocomplete="off"></label>
       <button class="secondary" type="submit">Save scan</button>
       <p data-scan-feedback role="status"></p>

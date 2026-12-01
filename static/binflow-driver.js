@@ -26,6 +26,8 @@
   const video = form.querySelector('[data-camera]');
   const start = form.querySelector('[data-camera-start]');
   const stop = form.querySelector('[data-camera-stop]');
+  const photoButton = form.querySelector('[data-camera-photo]');
+  const photoInput = form.querySelector('[data-qr-photo]');
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', {willReadFrequently: true});
   let stream = null, timer = null, lastCode = '', lastAt = 0, opening = false, cameraGeneration = 0;
@@ -123,15 +125,65 @@
     feedbackSound?.enable();
     scan(input?.value);
   });
+  function readQR(source, width, height, maxSide) {
+    const scale = Math.min(1, maxSide / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return window.jsQR(pixels.data, pixels.width, pixels.height, {inversionAttempts: 'dontInvert'});
+  }
+  async function openPhoto(file) {
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(file); } catch (_) { /* Try the browser's image decoder. */ }
+    }
+    // The scanner also runs offline. Decode the label on this device.
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function takePhoto() {
+    if (busy || (material && !material.reportValidity())) return;
+    if (!window.jsQR || !ctx) {
+      say('The QR reader could not load. Enter the bin ID, or reopen this page when connected.', true);
+      return;
+    }
+    feedbackSound?.enable();
+    stopCamera();
+    photoInput.click();
+  }
+  photoButton?.addEventListener('click', takePhoto);
+  photoInput?.addEventListener('change', async () => {
+    const file = photoInput.files[0];
+    photoInput.value = '';
+    if (!file || busy) return;
+    photoButton.disabled = start.disabled = true;
+    let image;
+    try {
+      say('Reading bin QR…');
+      image = await openPhoto(file);
+      const code = readQR(image, image.width, image.height, 1800);
+      if (code) await scan(code.data);
+      else say('No QR found. Take another photo with one whole bin QR label in focus.', true);
+    } catch (_) {
+      say('Could not read that photo. Take a new QR photo or enter the bin ID.', true);
+    } finally {
+      image?.close?.();
+      photoButton.disabled = start.disabled = false;
+    }
+  });
   function frame() {
     if (!stream) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
-      const scale = Math.min(1, 720 / video.videoWidth);
-      canvas.width = Math.round(video.videoWidth * scale);
-      canvas.height = Math.round(video.videoHeight * scale);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = window.jsQR(pixels.data, pixels.width, pixels.height, {inversionAttempts: 'dontInvert'});
+      const code = readQR(video, video.videoWidth, video.videoHeight, 900);
       if (code && (code.data !== lastCode || Date.now() - lastAt > 5000)) {
         lastCode = code.data;
         lastAt = Date.now();
@@ -141,34 +193,45 @@
     timer = window.setTimeout(frame, 250);
   }
   start?.addEventListener('click', async () => {
-    feedbackSound?.enable();
-    if (opening || stream) return;
+    if (opening || stream || busy) return;
     if (material && !material.reportValidity()) return;
-    if (!navigator.mediaDevices?.getUserMedia || !window.jsQR) {
-      say('Camera scanning is unavailable here. Use a handheld scanner or enter the bin ID below.', true);
+    if (!navigator.mediaDevices?.getUserMedia && photoInput) {
+      takePhoto();
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia || !window.jsQR || !ctx) {
+      say('Camera scanning is unavailable here. Enter the bin ID below.', true);
+      return;
+    }
+    feedbackSound?.enable();
     opening = true;
     const generation = cameraGeneration;
+    say('Opening live camera… Allow camera access if prompted.');
     try {
       const camera = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}}, audio: false});
       if (generation !== cameraGeneration || document.hidden) {
         camera.getTracks().forEach(track => track.stop());
+        if (generation === cameraGeneration) say('Tap the camera button again when you return to the run.');
         return;
       }
       stream = camera;
-      video.srcObject = stream;
       video.hidden = stop.hidden = false;
       start.hidden = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
       await video.play();
-      say('Point the camera at a bin QR label. Keep this movement selected as you scan the next bin.');
+      if (generation !== cameraGeneration) return;
+      say('Point the camera at one bin QR label at a time.');
       frame();
-    } catch (_) {
+    } catch (error) {
+      if (generation !== cameraGeneration) return;
       stopCamera();
-      say('Could not open the camera. Allow camera access in your browser, or enter the bin ID below.', true);
+      const message = error.name === 'NotAllowedError' ? 'Live camera access is blocked.' : 'Could not open the live camera.';
+      say(message + (photoInput ? ' Use the phone camera button to scan one QR.' : ' Allow camera access or enter the bin ID below.'), true);
     } finally { opening = false; }
   });
   stop?.addEventListener('click', stopCamera);
   window.addEventListener('pagehide', stopCamera);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); else refreshStock(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stream) stopCamera(); } else refreshStock(); });
 })();

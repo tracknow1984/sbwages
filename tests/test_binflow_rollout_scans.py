@@ -63,6 +63,11 @@ class RolloutScanTests(unittest.TestCase):
         self.assertEqual(self.scan('deliver','BF000006').status_code,409)
         self.action('depart')
         self.action('client-arrival',job_id=3)
+        page = self.client.get('/binflow/driver/1/day?date='+RUN_DATE).text
+        self.assertIn('Scan drop-off bin with phone camera', page)
+        self.assertIn('capture="environment" data-qr-photo', page)
+        self.assertLess(page.index('data-camera-photo'), page.index('Add drop-off photo (optional)'))
+        self.assertNotIn('data-pickup-material', page)
         self.assertTrue(self.scan('deliver','BF000006').json['ok'])
         self.assertEqual(self.scan('deliver','BF000005').status_code,409)
         self.assertEqual(self.stage(),'deliver')
