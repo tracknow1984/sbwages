@@ -37,7 +37,7 @@ def point(conn, location, geo, suburb=''):
     return None,'Location to confirm'
 
 
-def ordered_sites(conn, sites, warehouse, closest_first=False):
+def ordered_sites(conn, sites, warehouse, closest_first=False, *, estimate_missing_routes=False):
     geo=dict(points=dict(geography()['points']))
     people={p['id']:p for p in clients(conn) if p['id']}
     sites=[dict(s) for s in sites]
@@ -61,9 +61,9 @@ def ordered_sites(conn, sites, warehouse, closest_first=False):
         item=dict(row);profile=people.get(row['id'])
         key,basis=point(conn,row,geo,profile['suburb'] if profile else '')
         direction=compass_direction(geo,compass_origin,key)
-        distance=leg(geo,row['state'],depot_key,key) if depot_key and key else None
+        distance=leg(geo,row['state'],compass_origin,key) if compass_origin and key else None
         route=road_values.get(row['id'])
-        if geo['road_enabled']:
+        if route or (geo['road_enabled'] and not estimate_missing_routes):
             distance=(route['drive_minutes'],route['distance_km']) if route else None
             key='location:'+str(row['id']) if route else None
         item.update(distance_km=distance[1] if distance else None,drive_minutes=distance[0] if distance else None,

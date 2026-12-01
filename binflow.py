@@ -725,6 +725,7 @@ def register_binflow(app, db, require):
         if allocation_state not in ('',*STATES):abort(400,'Choose a valid state.')
         purpose = request.values.get('purpose','')
         empty_delivery = purpose == 'empty_delivery'
+        rollout_register = binflow_rollout.booking_return(db()) if empty_delivery and is_office(g.user) else {}
         if empty_delivery and request.values.get('collection_request'):
             abort(400, 'Choose either an empty-bin delivery or a collection request.')
         if request.method == 'POST':
@@ -740,6 +741,8 @@ def register_binflow(app, db, require):
                 previous = db().execute('SELECT id FROM bf_jobs WHERE request_key=?', (key,)).fetchone()
                 if previous:
                     db().rollback()
+                    if rollout_register:
+                        return redirect(url_for('bf_collection_rollout', **rollout_register))
                     return redirect(url_for('bf_job', job_id=previous['id']))
                 site = location(integer('site_id'), 'client')
                 warehouse = location(integer('warehouse_id'), 'warehouse')
@@ -747,6 +750,11 @@ def register_binflow(app, db, require):
                     raise ValueError('Choose a client and depot in the selected calendar state.')
                 if site['state'] != warehouse['state']:
                     raise ValueError('Choose a warehouse in the same state as the client site. Bin pools stay within their state.')
+                if rollout_register:
+                    existing = binflow_rollout.booked_rollouts(db(), site['id']).fetchone()
+                    if existing:
+                        return failure(f"{site['name']} is already booked on {existing['code']}.",
+                                       'bf_collection_rollout', **rollout_register)
                 scheduled = date.fromisoformat(text_field('scheduled_date'))
                 from binflow_calendar_limits import ensure_collection_day
                 ensure_collection_day(scheduled.isoformat())
@@ -823,6 +831,9 @@ def register_binflow(app, db, require):
                     schedule_slots(db(),jid,selected_deliveries)
                     from binflow_calendar_limits import check_booking
                     check_booking(db(),site['state'],scheduled.isoformat(),jid,capacity_baseline)
+                    if rollout_register:
+                        return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval.",
+                                       'bf_collection_rollout', **rollout_register)
                     return success('Empty-bin delivery scheduled, awaiting approval. The driver assigns the bins at the client site.', 'bf_job', job_id=jid)
                 for direction,b in selected:
                     db().execute('INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g) VALUES(?,?,?,?,?,?)', (jid,b['id'],direction,b['code'],b['size_name'],b['tare_g']))
@@ -837,7 +848,8 @@ def register_binflow(app, db, require):
                     return success('Collection schedule approved. Choose a truck to add it to a driver run.','bf_job',job_id=jid)
                 return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
-                return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''))
+                return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
+                               **{'register_'+k: v for k,v in rollout_register.items()})
         try:
             plan_date = date.fromisoformat(request.args.get('date') or now()[:10]).isoformat()
         except ValueError:
@@ -861,11 +873,17 @@ def register_binflow(app, db, require):
         if collection_request:
             site_id=collection_request['site_id']
         site = next((s for s in sites if s['id'] == site_id), None)
+        if rollout_register and site:
+            warehouse_ids = {w['id'] for w in planning_resources(db()).get(site['state'], {}).get('warehouses', [])}
+            warehouses = [w for w in warehouses if w['id'] in warehouse_ids]
         warehouse = next((w for w in warehouses if w['id'] == warehouse_id), None)
         if calendar_allocation:
             if (site_id and not site) or (warehouse_id and not warehouse):abort(400,'Client or depot is outside the selected state.')
             if not warehouse and len(warehouses)==1:warehouse=warehouses[0]
-        if site and not warehouse and not calendar_allocation:
+        if site and not warehouse and rollout_register:
+            assigned = db().execute('SELECT warehouse_id FROM bf_collection_profiles WHERE location_id=?', (site_id,)).fetchone()
+            warehouse = binflow_rollout.starting_warehouse(warehouses, assigned['warehouse_id'] if assigned else None)
+        elif site and not warehouse and not calendar_allocation:
             warehouse = next((w for w in warehouses if w['state'] == site['state']), None)
         allocation_estimate=None
         allocation_geo={}
@@ -889,7 +907,7 @@ def register_binflow(app, db, require):
             defaults['collect'].add(collection_request['bin_id'])
         from binflow_calendar_limits import preview
         capacity_preview=preview(db(),allocation_state or (site['state'] if site else ''),plan_date)
-        return render('new_job', section='pickups',capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
+        return render('new_job', section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
                       source_profiles=source_profiles(db(), site['id']) if site else [])
 
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')

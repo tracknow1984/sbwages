@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from flask import abort, g, request
 
-from binflow_collections import INTERVALS, STATES, dated, occurs, parse_frequency
+from binflow_collections import INTERVALS, STATES, dated, occurs, parse_frequency, planning_resources
 from binflow_client_profiles import register_rows, site_bins
 
 
@@ -35,6 +35,78 @@ def collection_pattern(schedule, first):
         return None  # Multiple visits with unspecified weekdays need confirmation.
     return dict(cadence=cadence, days=days or [first.weekday()], start_date=first.isoformat(),
                 monthly_rule='last_weekday' if cadence == 'monthly' and days else '')
+
+
+def booking_return(conn):
+    """Keep register navigation within the office rollout view, including old site links."""
+    if 'register_date' in request.values:
+        chosen = request.values['register_date']
+        state = request.values.get('register_state', '')
+        focus = request.values.get('register_focus', '')
+    elif request.args.get('site', type=int) and request.args.get('purpose') == 'empty_delivery' and not request.args.get('calendar'):
+        site = conn.execute("SELECT state FROM bf_locations WHERE kind='client' AND id=?",
+                            (request.args.get('site', type=int),)).fetchone()
+        if not site or not request.args.get('date'):
+            return {}
+        chosen, state, focus = request.args['date'], site['state'], ''
+    else:
+        return {}
+    if state not in ('', *STATES) or focus not in ('', 'bins', 'first', 'book', 'review'):
+        abort(400, 'Invalid rollout register selection.')
+    try:
+        return dict(date=dated(chosen).isoformat(), state=state, focus=focus)
+    except ValueError:
+        abort(400, 'Invalid rollout register date.')
+
+
+def booked_rollouts(conn, site_id=None):
+    """Pending and approved rollout dockets on the calendar, including older serial-based bookings."""
+    sql = """SELECT j.id,j.site_id,j.code,j.scheduled_date,j.schedule_live
+        FROM bf_jobs j WHERE j.status='scheduled' AND j.approval_status!='rejected'
+        AND (j.schedule_live=1 OR j.schedule_week_id IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id AND b.direction='collect')
+        AND (EXISTS (SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id)
+             OR EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id AND b.direction='deliver' AND b.active=1))"""
+    if site_id is not None:
+        sql += ' AND j.site_id=?'
+    return conn.execute(sql+' ORDER BY j.scheduled_date,j.id', (site_id,) if site_id is not None else ())
+
+
+def starting_warehouse(choices, assigned_id):
+    if len(choices) == 1:
+        return choices[0]
+    return next((w for w in choices if w['id'] == assigned_id), None)
+
+
+def order_register(conn, rows):
+    from binflow_allocation_planning import ordered_sites
+
+    depots = planning_resources(conn)
+    sites = {s['id']: s for s in conn.execute("""SELECT l.*,c.name AS client_name,p.warehouse_id
+        FROM bf_locations l JOIN bf_clients c ON c.id=l.client_id
+        LEFT JOIN bf_collection_profiles p ON p.location_id=l.id WHERE l.kind='client'""")}
+    batches = defaultdict(list)
+    for row in rows:
+        row.update(warehouse=None, distance_km=None)
+        site = sites.get(row['profile']['location_id'])
+        if not site:
+            continue
+        choices = depots.get(site['state'], {}).get('warehouses', [])
+        warehouse = starting_warehouse(choices, site['warehouse_id'])
+        if warehouse:
+            row['warehouse'] = dict(warehouse, state=site['state'])
+            batches[warehouse['id']].append((row, site))
+
+    for batch in batches.values():
+        warehouse = batch[0][0]['warehouse']
+        distances, _, _ = ordered_sites(conn, [site for _, site in batch], warehouse,
+                                         closest_first=True, estimate_missing_routes=True)
+        by_site = {site['id']: site for site in distances}
+        for row, site in batch:
+            measured = by_site[site['id']]
+            row.update(distance_km=measured['distance_km'], distance_basis=measured['distance_basis'])
+    return sorted(rows, key=lambda r: (r['distance_km'] is None, r['distance_km'] or 0,
+                                      r['profile']['customer_site'].casefold(), r['profile']['id']))
 
 
 def register_view(conn, first, state, starts):
@@ -80,6 +152,9 @@ def register_view(conn, first, state, starts):
         when = planned_dates.get(j['id']) if j['schedule_week_id'] else j['scheduled_date']
         if when:
             visits[j['site_id'], when].append(dict(j))
+    bookings = {}
+    for booking in booked_rollouts(conn):
+        bookings.setdefault(booking['site_id'], booking)
     result = []
     for p in profiles:
         pid, lid = p['id'], p['location_id']
@@ -118,7 +193,8 @@ def register_view(conn, first, state, starts):
             service = 'Pickup needs booking'
         else:
             service = 'Allocated this week' if due else 'No pickup due this week'
-        result.append(dict(profile=p, sizes=sizes, deliveries=deliveries[lid], stage=stage, ready=ready, service=service, due=due,
+        result.append(dict(profile=p, sizes=sizes, deliveries=deliveries[lid], booking=bookings.get(lid),
+                           stage=stage, ready=ready, service=service, due=due,
                            first_pickup=anchor['first_pickup'] if anchor else '',
                            can_set=ready and bool(pattern) and p['state'] in starts))
     return result
@@ -158,7 +234,8 @@ def register(app, db, require, render, success, failure, now):
             default_day = today if first <= today <= first+timedelta(days=6) else first
             saved = [dict(w) for w in conn.execute('''SELECT state,week_start,status FROM bf_schedule_weeks
                 WHERE week_start>=? AND (?='' OR state=?) ORDER BY week_start,state''', (first.isoformat(),state,state))]
-            return render('rollout', section='collection_calendar', rows=groups[focus], focus=focus,
+            return render('rollout', section='collection_calendar', rows=order_register(conn, groups[focus]), focus=focus,
+                          chosen=chosen.isoformat(),
                           total=len(rows), first_dates=len(groups['first']), default_day=default_day.isoformat(),
                           starts=starts, selected=state,
                           first=first.isoformat(), last=(first+timedelta(days=6)).isoformat(), saved=saved,

@@ -1,7 +1,11 @@
 import json
+import re
 import secrets
 import unittest
 from datetime import date
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
 import test_binflow_route_calendar as calendar_tests
 from binflow_rollout import register_view, state_starts
@@ -32,6 +36,65 @@ class ManualRolloutTests(unittest.TestCase):
         self.assertIn('Manual planning for QLD starts', response.text)
         self.assertIn('Needs empty bins', response.text)
 
+    def test_register_round_trip_and_duplicate_partial_booking(self):
+        self.prepare()
+        register = '/binflow/collection-calendar/rollout?state=QLD&date=2026-12-02&focus=bins'
+        html = self.client.get(register).text
+        link = unescape(re.search(r'href="([^"]+)">Plan empty-bin delivery</a>', html)[1])
+        form = self.client.get(link)
+        self.assertEqual(form.status_code, 200)
+        context = dict(re.findall(r'name="(register_[^"]+)" value="([^"]*)"', form.text))
+        self.assertEqual(context, dict(register_state='QLD', register_date='2026-12-02', register_focus='bins'))
+        data = dict(**context, purpose='empty_delivery', request_key=secrets.token_urlsafe(24),
+                    scheduled_date='2026-12-02', site_id=3, warehouse_id=1, rollout_qty_1=1)
+        saved = self.post(link, data, follow=False)
+        self.assertEqual(urlsplit(saved.location).path, urlsplit(register).path)
+        self.assertEqual(parse_qs(urlsplit(saved.location).query), parse_qs(urlsplit(register).query))
+        booked = self.client.get(saved.location).text
+        self.assertIn('>Booked</strong>', booked)
+        self.assertIn('More empties needed', booked)
+        self.assertNotIn('Plan empty-bin delivery', booked)
+        retry = self.post(link, data, follow=False)
+        self.assertEqual(retry.location, saved.location)
+        duplicate = self.post(link, dict(data, request_key=secrets.token_urlsafe(24)))
+        self.assertIn('already booked on BF-', duplicate.text)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')), 1)
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET status='cancelled'")
+        reopened = self.client.get(register).text
+        self.assertIn('Unbooked', reopened)
+        self.assertIn('Plan empty-bin delivery', reopened)
+        legacy = '/binflow/pickups/new?purpose=empty_delivery&site=3&date=2026-12-02'
+        bare_data = {k:v for k,v in data.items() if not k.startswith('register_')}
+        saved = self.post(legacy, dict(bare_data,request_key=secrets.token_urlsafe(24)),follow=False)
+        self.assertEqual(urlsplit(saved.location).path, urlsplit(register).path)
+        self.assertIn('state=QLD', saved.location)
+
+    def test_register_orders_sites_from_assigned_depot_with_unknowns_last(self):
+        self.prepare()
+        with self.connection() as conn:
+            conn.execute("INSERT INTO bf_locations(kind,name,state,address,created_at) VALUES('warehouse','Second depot','QLD','22 Dock Road','now')")
+            depot = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            conn.execute("""INSERT INTO bf_collection_profiles(location_id,version,cadence,updated_at,updated_by,warehouse_id)
+                VALUES(3,1,'weekly','now','Dispatch',?) ON CONFLICT(location_id) DO UPDATE SET warehouse_id=excluded.warehouse_id""", (depot,))
+            conn.execute("INSERT INTO bf_locations(kind,name,state,address,created_at) VALUES('warehouse','WA depot','WA','24 Depot Road','now')")
+        def routes(conn, warehouse, sites):
+            distances = {'Second depot': 22, 'WA depot': 5}
+            return {s['id']: dict(distance_km=distances[warehouse['name']], drive_minutes=10) for s in sites}, '', True
+        with patch('binflow_road_routes.distances', side_effect=routes):
+            html = self.client.get('/binflow/collection-calendar/rollout?date=2026-12-02').text
+        table = html.split('<th>Client site</th>')[1]
+        self.assertLess(table.index('5 km by road'), table.index('22 km by road'))
+        self.assertLess(table.index('22 km by road'), table.index('Distance unavailable'))
+        self.assertIn('Second depot',table)
+        self.assertIn('warehouse='+str(depot)+'&amp;', table)
+        with self.connection() as conn:
+            for lid, lat in ((depot, -27), (3, -27.1)):
+                conn.execute("INSERT INTO bf_geofences VALUES(?,?,153,100,'now','Dispatch')", (lid, lat))
+        with patch('binflow_road_routes.distances', return_value=({}, 'Road distance unavailable', True)):
+            html = self.client.get('/binflow/collection-calendar/rollout?state=QLD&date=2026-12-02').text
+        self.assertIn('15.6 km estimated', html)
+
     def test_preloads_stop_from_selected_week_only_and_saved_weeks_survive(self):
         self.start()
         with self.connection() as conn:
@@ -39,7 +102,9 @@ class ManualRolloutTests(unittest.TestCase):
             self.assertTrue(any(d['baling'] for d in old['days']))
             self.assertFalse(any(d['items'] for d in get_plan(conn,'QLD','2026-11-02')[1]['days']))
             self.assertTrue(any(d['items'] for d in get_plan(conn,'NSW','2026-11-02')[1]['days']))
-            self.assertFalse(any(d['items'] for d in get_plan(conn,'QLD','2027-01-04')[1]['days']))
+            future = get_plan(conn,'QLD','2027-01-04')[1]['days']
+            self.assertEqual([(day['date'], item['kind']) for day in future for item in day['items']],
+                             [('2027-01-06', 'baling')])
             self.assertEqual(len(register_view(conn,self.week,'',state_starts(conn))),3)
         response = self.client.get('/binflow/schedule/options?state=QLD&date=2026-11-02').json
         plan = response['plan']
