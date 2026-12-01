@@ -103,6 +103,17 @@ def check(conn, state, day, items):
     if not work or day<START:
         return
     ensure_collection_day(day)
+    # One-day stacked empty-bin rollout: only waive the planning footprint for
+    # delivery-only rollout slots, never for collections or other booking types.
+    if day == '2026-12-02':
+        def rollout_only(item):
+            if item['kind'] != 'job':
+                return False
+            jid = item['job_id']
+            return bool(conn.execute("""SELECT 1 FROM bf_rollout_slots WHERE job_id=?
+                AND NOT EXISTS (SELECT 1 FROM bf_job_bins WHERE job_id=? AND direction='collect')""",
+                (jid,jid)).fetchone())
+        items = [i for i in items if not rollout_only(i)]
     value = summary(conn,state,day,items)
     if value['over']:
         raise ValueError(f"Truck overload — {state} {day}: {value['used']:g} of {value['capacity']:g} bin positions booked "
