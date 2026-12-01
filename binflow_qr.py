@@ -8,7 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from binflow_permissions import is_office
-from flask import abort, flash, g, redirect, render_template, request, url_for
+from flask import abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from binflow_runs import valid_date, check_owner
 
@@ -205,7 +205,10 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
         if item and item['truck_id']: check_owner(db(),item['truck_id'],item['scheduled_date'],g.user)
         if request.method=='POST':
             if not selected or not item or not item['truck_id']:
-                return failure(ValueError('This bin needs a scheduled job and assigned truck before the driver can record it.'),'bf_qr_driver',token=token,movement=movement)
+                message = 'This bin needs a scheduled job and assigned truck before the driver can record it.'
+                if request.headers.get('Accept') == 'application/json':
+                    return jsonify(ok=False, message=message), 409
+                return failure(ValueError(message),'bf_qr_driver',token=token,movement=movement)
             return app.extensions['bf_scan'](item['truck_id'],guided_job=item['job_id'],guided_action=action,
                 scanned_code=b['token'],qr_token=token)
         stamp=item[{'load':'loaded_at','pickup':'picked_up_at','delivery':'delivered_at'}[movement]] if item else None

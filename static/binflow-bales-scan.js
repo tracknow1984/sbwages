@@ -16,6 +16,8 @@
   }
   window.setInterval(refreshStock, 20000);
   if (!form) return;
+  const feedbackSound = window.binflowScanFeedback;
+  form.addEventListener('keydown', () => feedbackSound?.enable());
   const input = form.querySelector('[data-scan-code]');
   const feedback = form.querySelector('[data-scan-feedback]');
   const context = form.querySelector('[data-scan-context]');
@@ -64,10 +66,16 @@
       if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       if (result.html) stock.innerHTML = result.html;
       document.querySelectorAll('[data-transfer-version]').forEach(input => { input.value = result.version; });
-      if (form.dataset.guided && (form.dataset.guided.includes(':') ? result.step_key : result.stage) !== form.dataset.guided) { stopCamera(); location.assign(result.redirect); return; }
+      const sound = result.duplicate ? null : feedbackSound?.saved();
+      const stepChanged = form.dataset.guided && (form.dataset.guided.includes(':') ? result.step_key : result.stage) !== form.dataset.guided;
+      if (stepChanged) {
+        stopCamera();
+        await sound;
+        location.assign(result.redirect);
+        return;
+      }
       say(result.message);
       input.value = '';
-      if (!result.duplicate && navigator.vibrate) navigator.vibrate(80);
     } catch (error) {
       say(error instanceof TypeError ? 'Connection lost. Check your connection and scan this bale again to confirm its location.' : error.message, true);
     } finally {
@@ -78,9 +86,16 @@
   }
   stock?.addEventListener('click', event => {
     const button=event.target.closest('[data-demo-code]');
-    if(button) scan(button.dataset.demoCode);
+    if (button) {
+      feedbackSound?.enable();
+      scan(button.dataset.demoCode);
+    }
   });
-  form.addEventListener('submit', event => { event.preventDefault(); scan(input.value); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    feedbackSound?.enable();
+    scan(input.value);
+  });
   function frame() {
     if (!stream) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
@@ -99,6 +114,7 @@
     timer = window.setTimeout(frame, 250);
   }
   start.addEventListener('click', async () => {
+    feedbackSound?.enable();
     if (opening || stream) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.jsQR) {
       say('Camera scanning is unavailable here. Use a handheld scanner or enter the bale ID below.', true);

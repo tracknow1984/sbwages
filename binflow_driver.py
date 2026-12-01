@@ -271,7 +271,10 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                     message = f'{b["code"]} — {label.lower()}.'
             db().commit()
             if qr_token:
-                return success(message,'bf_qr_driver',token=qr_token,movement={'load':'load','collect':'pickup','deliver':'delivery'}[action],job=j['id'])
+                target = dict(token=qr_token, movement={'load':'load','collect':'pickup','deliver':'delivery'}[action], job=j['id'])
+                if request.headers.get('Accept') == 'application/json':
+                    return jsonify(ok=True, message=message, duplicate=duplicate, redirect=url_for('bf_qr_driver', **target))
+                return success(message, 'bf_qr_driver', **target)
             if guided_job:
                 data=run_data(db(),truck_id,guided_date,g.user['id'],driver_today(db(),g.user,now()))
                 return jsonify(ok=True,message=message,duplicate=duplicate,stage=data['stage'],step_key=data['step_key'],remaining=data['remaining'],
@@ -282,7 +285,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
             return success(message, 'bf_truck', truck_id=truck_id, job=j['id'])
         except ValueError as error:
             db().rollback()
-            if qr_token:
+            if qr_token and request.headers.get('Accept') != 'application/json':
                 return failure(error,'bf_qr_driver',token=qr_token,movement={'load':'load','collect':'pickup','deliver':'delivery'}.get(guided_action,'delivery'),job=jid)
             if wants_json:
                 return jsonify(ok=False, message=str(error)), 409

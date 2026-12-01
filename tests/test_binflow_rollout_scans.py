@@ -78,6 +78,22 @@ class RolloutScanTests(unittest.TestCase):
         self.assertEqual(self.stage(),'navigate_depot')
         self.assertTrue(all(r['client_name'] is None for r in json.loads(self.rows('SELECT onboard_manifest FROM bf_runs WHERE truck_id=1')[0]['onboard_manifest'])))
 
+    def test_qr_scan_reports_whether_a_movement_was_saved_for_audio_feedback(self):
+        self.prepare_run()
+        with self.client.session_transaction() as session:
+            csrf = session['csrf']
+        token = self.rows('SELECT token FROM bf_bins WHERE id=7')[0]['token']
+        route = '/binflow/qr/' + token + '/driver/load'
+        headers = {'Accept': 'application/json'}
+        invalid = self.client.post(route, data={'csrf': csrf}, headers=headers)
+        self.assertEqual(invalid.status_code, 409)
+        self.assertFalse(invalid.json['ok'])
+        for duplicate in (False, True):
+            result = self.client.post(route, data={'csrf': csrf, 'job_id': 3}, headers=headers)
+            self.assertTrue(result.json['ok'])
+            self.assertIs(result.json['duplicate'], duplicate)
+            self.assertIn('Truck loading recorded', self.client.get(result.json['redirect']).text)
+
     def test_partial_delivery_then_cancel_leaves_unassigned_stock_for_next_site_or_depot(self):
         self.prepare_run()
         for code in ['BF000006','BF000007','BF000005']:

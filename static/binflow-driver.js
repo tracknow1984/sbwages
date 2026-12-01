@@ -16,6 +16,9 @@
   }
   window.setInterval(refreshStock, 20000);
   if (!form) return;
+  const feedbackSound = form.hasAttribute('data-lookup') ? null : window.binflowScanFeedback;
+  form.addEventListener('keydown', () => feedbackSound?.enable());
+  const confirmQR = form.hasAttribute('data-qr-confirm');
   const input = form.querySelector('[data-scan-code]');
   const material = form.querySelector('[data-pickup-material]');
   const feedback = form.querySelector('[data-scan-feedback]');
@@ -31,6 +34,7 @@
     feedback.classList.toggle('is-error', error);
   }
   function stopCamera() {
+    if (!video) return;
     cameraGeneration++;
     window.clearTimeout(timer);
     if (stream) stream.getTracks().forEach(track => track.stop());
@@ -46,16 +50,17 @@
     say('');
   }
   form.querySelectorAll('[data-scan-action]').forEach(radio => radio.addEventListener('change', setAction));
-  setAction();
+  if (context) setAction();
   async function scan(code) {
-    if (busy || !code.trim()) return;
+    if (busy || (!confirmQR && !code?.trim())) return;
     if (material && !material.value) {
       say('Select the pickup material.', true);
       material.focus();
       return;
     }
     busy = true;
-    input.value = code;
+    form.setAttribute('aria-busy', 'true');
+    if (input) input.value = code;
     const data = new FormData(form);
     const buttons = [...form.querySelectorAll('button[type="submit"],input[name="action"]')];
     buttons.forEach(b => { b.disabled = true; });
@@ -71,23 +76,37 @@
       if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       if (form.dataset.lookup && result.redirect) { stopCamera(); location.assign(result.redirect); return; }
       if (result.html && stock) stock.innerHTML = result.html;
-      if (form.dataset.guided && (form.dataset.guided.includes(':') ? result.step_key : result.stage) !== form.dataset.guided) { stopCamera(); location.assign(result.redirect); return; }
+      const sound = result.duplicate ? null : feedbackSound?.saved();
+      const stepChanged = form.dataset.guided && (form.dataset.guided.includes(':') ? result.step_key : result.stage) !== form.dataset.guided;
+      if (confirmQR || stepChanged) {
+        stopCamera();
+        await sound;
+        location.assign(result.redirect);
+        return;
+      }
       say(result.message);
       input.value = '';
-      if (!result.duplicate && navigator.vibrate) navigator.vibrate(80);
     } catch (error) {
       say(error instanceof TypeError ? 'Connection lost. Scan again to confirm.' : error.message, true);
     } finally {
       busy = false;
+      form.removeAttribute('aria-busy');
       buttons.forEach(b => { b.disabled = false; });
-      if (!stream && input.closest('details')?.open !== false) input.focus();
+      if (!stream && input && input.closest('details')?.open !== false) input.focus();
     }
   }
   stock?.addEventListener('click', event => {
     const button=event.target.closest('[data-demo-code]');
-    if(button) scan(button.dataset.demoCode);
+    if (button) {
+      feedbackSound?.enable();
+      scan(button.dataset.demoCode);
+    }
   });
-  form.addEventListener('submit', event => { event.preventDefault(); scan(input.value); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    feedbackSound?.enable();
+    scan(input?.value);
+  });
   function frame() {
     if (!stream) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
@@ -105,7 +124,8 @@
     }
     timer = window.setTimeout(frame, 250);
   }
-  start.addEventListener('click', async () => {
+  start?.addEventListener('click', async () => {
+    feedbackSound?.enable();
     if (opening || stream) return;
     if (material && !material.reportValidity()) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.jsQR) {
@@ -132,7 +152,7 @@
       say('Could not open the camera. Allow camera access in your browser, or enter the bin ID below.', true);
     } finally { opening = false; }
   });
-  stop.addEventListener('click', stopCamera);
+  stop?.addEventListener('click', stopCamera);
   window.addEventListener('pagehide', stopCamera);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); else refreshStock(); });
 })();

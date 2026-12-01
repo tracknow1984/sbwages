@@ -72,7 +72,8 @@
         const response=await getState(day.dataset.runState);
         if(response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const data=await response.json();
-          if(data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion)) location.reload();
+          const changed = data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion);
+          if (changed && !document.querySelector('[data-scan-form][aria-busy="true"]')) location.reload();
         }
       }
       if (gps) {
