@@ -51,19 +51,36 @@
   async function scan(code) {
     if (busy || !code.trim()) return;
     busy = true;
+    form.setAttribute('aria-busy','true');
     input.value = code;
     const data = new FormData(form);
     const buttons = [...form.querySelectorAll('button[type="submit"],input[name="action"]')];
     buttons.forEach(b => { b.disabled = true; });
     say('Saving scan…');
     try {
-      const response = await fetch(form.getAttribute('action'), {method: 'POST', body: data, headers: {Accept: 'application/json'}});
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        stopCamera();
-        throw new Error('Your session may have expired. Refresh and sign in, then scan this bale again.');
+      let result;
+      if (window.binflowDevice && !form.hasAttribute('data-lookup')) {
+        result = await window.binflowDevice.capture(data);
+        if (result.local) {
+          if (!result.duplicate) feedbackSound?.saved(true);
+          say(result.message);
+          if (input) input.value = '';
+          return;
+        }
+        if (result.replayed) {
+          say(result.message);
+          if (!window.binflowDevice.pending) location.reload();
+          return;
+        }
+      } else {
+        const response = await fetch(form.getAttribute('action'), {method: 'POST', body: data, headers: {Accept: 'application/json'}});
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          stopCamera();
+          throw new Error('Your session may have expired. Refresh and sign in, then scan this bale again.');
+        }
+        result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       }
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       if (result.html) stock.innerHTML = result.html;
       document.querySelectorAll('[data-transfer-version]').forEach(input => { input.value = result.version; });
       const sound = result.duplicate ? null : feedbackSound?.saved();
@@ -80,6 +97,7 @@
       say(error instanceof TypeError ? 'Connection lost. Check your connection and scan this bale again to confirm its location.' : error.message, true);
     } finally {
       busy = false;
+      form.removeAttribute('aria-busy');
       buttons.forEach(b => { b.disabled = false; });
       if (!stream && input.closest('details')?.open !== false) input.focus();
     }

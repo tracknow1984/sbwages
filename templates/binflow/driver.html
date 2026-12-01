@@ -10,7 +10,7 @@
 {% if job.status in ['scheduled','collected'] %}
 <section class="bf-panel bf-pad bf-driver-scanner" data-driver-scanner>
 <form method="post" action="{{ url_for('bf_truck_scan',truck_id=truck.id) }}" class="bf-form" data-scan-form>
-<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="job_id" value="{{ job.id }}">
+<input type="hidden" name="truck_id" value="{{ truck.id }}"><input type="hidden" name="date" value="{{ job.scheduled_date }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="job_id" value="{{ job.id }}">
 <h2>What are you doing?</h2>
 <div class="bf-scan-actions">{% for key,title,detail in [('load','1. Load empties','Warehouse → truck'),('deliver','2. Drop empties','Truck → client'),('collect','3. Pick up full bins','Client → truck'),('return','4. Return full bins','Truck → warehouse')] %}<label><input type="radio" name="action" value="{{ key }}" {{ 'checked' if action==key }} data-scan-action><span><strong>{{ title }}</strong><small>{{ detail }}</small></span></label>{% endfor %}</div>
 <p class="bf-scan-context" data-scan-context data-load="{{ job.warehouse_name }} → {{ truck.name }}" data-deliver="{{ truck.name }} → {{ job.client_name }} · {{ job.site_name }}" data-collect="{{ job.client_name }} · {{ job.site_name }} → {{ truck.name }}" data-return="{{ truck.name }} → {{ job.warehouse_name }}" data-unload="Unused empties: {{ truck.name }} → {{ job.warehouse_name }}"></p>

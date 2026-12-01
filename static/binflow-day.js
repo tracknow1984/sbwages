@@ -49,7 +49,7 @@
     finally {window.clearTimeout(timeout);}
   }
   async function poll() {
-    if (polling || document.hidden) return;
+    if (polling || document.hidden || window.binflowDevice?.pending) return;
     polling=true;
     try {
       if (plan && !plan.contains(document.activeElement) && !plan.querySelector('[data-dirty]')) {
@@ -73,7 +73,7 @@
         if(response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const data=await response.json();
           const changed = data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion);
-          if (changed && !document.querySelector('[data-scan-form][aria-busy="true"]')) location.reload();
+          if (changed && !window.binflowDevice?.pending && !document.querySelector('[data-scan-form][aria-busy="true"]')) location.reload();
         }
       }
       if (gps) {

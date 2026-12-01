@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import binflow_offline_scans as device_scans
 from datetime import date
 from urllib.parse import urlparse
 
@@ -447,6 +448,9 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
     @app.post('/binflow/driver/<int:truck_id>/day/scan-bin')
     @access
     def bf_run_scan(truck_id):
+        previous = device_scans.previous(db())
+        if previous is not None:
+            return previous
         # Resolve a bin to its allocated job; the driver never chooses a client or movement.
         try:
             run_date=valid_date(request.form.get('date',''))
@@ -462,7 +466,13 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 conn=db()
                 conn.execute('BEGIN IMMEDIATE')
                 try:
+                    previous = device_scans.previous(conn)
+                    if previous is not None:
+                        conn.rollback()
+                        return previous
                     data=data_for(truck_id,run_date)
+                    if request.form.get('device_scan_id') and request.form.get('scan_step') and request.form['scan_step'] != data['step_key']:
+                        raise ValueError('The depot or run step changed. Review this scan.')
                     empty=conn.execute("""SELECT u.item_id,u.returned_at FROM bf_unused_returns u
                         JOIN bf_job_bins i ON i.id=u.item_id JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id
                         WHERE j.truck_id=? AND j.scheduled_date=? AND (b.code=? COLLATE NOCASE OR b.token=?)
@@ -485,6 +495,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                         from binflow_stop_exceptions import receive_empty
                         receive_empty(conn,empty['item_id'],actor(),now(),event)
                         mark_returned(conn,truck_id,run_date,now())
+                    device_scans.record(conn, now())
                     conn.commit()
                 except ValueError:
                     conn.rollback()
@@ -502,6 +513,8 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             if data['stage']=='acceptance':
                 raise ValueError('Accept this schedule before scanning bins.')
             bid = request.form.get('stop_id',type=int)
+            if requested_action=='collect' and bid and (not row or row['job_id']!=bid):
+                raise ValueError('This bin is not allocated to the pickup stop where it was scanned.')
             if requested_action=='deliver' and bid:
                 # Keep camera retries on the stop the driver actually opened.
                 row = dict(job_id=bid)

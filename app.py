@@ -1825,6 +1825,13 @@ def create_app(test_config=None):
     from site_tour import register_site_tour
     register_site_tour(app, require)
     from binflow import register_binflow
+    @app.get('/binflow/driver/scan-session')
+    def bf_scan_session():
+        from binflow_permissions import has_binflow_access
+        if not has_binflow_access(g.user) or getattr(g, 'bf_demo_token', None):
+            abort(403)
+        return {'owner': str(g.user['id']), 'csrf': csrf_token()}, 200, {'Cache-Control': 'no-store'}
+
     register_binflow(app, db, require)
     import fleet_assets
     with app.app_context(), db() as fleet_conn:

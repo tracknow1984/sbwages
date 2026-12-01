@@ -1,4 +1,5 @@
 """Individual, transactional scans between warehouses, trucks and client sites."""
+import binflow_offline_scans as device_scans
 from urllib.parse import urlparse
 from binflow_runs import guard_movement, check_owner, mark_returned, run_data, valid_date
 import sqlite3
@@ -14,6 +15,7 @@ from flask import abort, g, jsonify, redirect, render_template, request, url_for
 
 
 def migrate_driver(conn):
+    device_scans.migrate(conn)
     # Additive migration: existing jobs and historical PODs keep their original workflow.
     conn.execute('''CREATE TABLE IF NOT EXISTS bf_trucks (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -173,11 +175,24 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
         wants_json = bool(guided_job) or request.headers.get('Accept') == 'application/json'
         try:
             db().execute('BEGIN IMMEDIATE')
+            previous = device_scans.previous(db())
+            if previous is not None:
+                db().rollback()
+                return previous
             t, j = truck(truck_id), job(jid or integer('job_id'))
+            if request.form.get('device_scan_id') and (
+                request.form.get('date') != j['scheduled_date']
+                or request.form.get('truck_id', type=int) != truck_id
+            ):
+                raise ValueError('The scheduled truck or run date changed. Review this scan.')
             ensure_approved(j)
             check_owner(db(),truck_id,j['scheduled_date'],g.user)
             if guided_date and guided_date != j['scheduled_date']:
                 raise ValueError('This stop is not on the selected run date.')
+            if guided_date and request.form.get('device_scan_id') and request.form.get('scan_step'):
+                current_run = run_data(db(),truck_id,guided_date,g.user['id'],driver_today(db(),g.user,now()))
+                if request.form['scan_step'] != current_run['step_key']:
+                    raise ValueError('The active stop or run step changed. Review this scan.')
             if j['truck_id'] != truck_id or not j['scan_mode']:
                 raise ValueError('This job is not assigned to this truck. Choose the correct job or truck.')
             if j['status'] == 'cancelled':
@@ -269,6 +284,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                         mark_returned(db(),truck_id,j['scheduled_date'],now())
                     finish_scan(db(),g.user,j,action,timing_stamp)
                     message = f'{b["code"]} — {label.lower()}.'
+            device_scans.record(db(), now())
             db().commit()
             if qr_token:
                 target = dict(token=qr_token, movement={'load':'load','collect':'pickup','deliver':'delivery'}[action], job=j['id'])

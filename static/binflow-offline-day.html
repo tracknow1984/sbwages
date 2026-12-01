@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en-AU" data-offline-day>
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BinFlow · Offline scanner</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/binflow.css">
+  <script defer src="/static/binflow-offline-day.js"></script>
+  <script defer src="/static/vendor/jsQR.min.js"></script>
+  <script defer src="/static/binflow-outbox.js"></script>
+  <script defer src="/static/binflow-sync.js"></script>
+  <script defer src="/static/binflow-scan-feedback.js"></script>
+  <script defer src="/static/binflow-driver.js"></script>
+</head>
+<body><main class="bf">
+  <section class="bf-panel bf-pad">
+    <h1>Offline scanner</h1>
+    <p id="instructions">Reconnect and open your current scan step to start scanning.</p>
+    <form hidden class="bf-form" id="offline-form">
+      <label hidden id="materials">Material in this bin <select name="material_id" disabled></select></label>
+      <button type="button" class="primary" data-camera-start>Scan QR with camera</button>
+      <button type="button" class="secondary" data-camera-stop hidden>Stop camera</button>
+      <video data-camera playsinline muted hidden></video>
+      <label>Bin ID <input name="code" data-scan-code required maxlength="1000" autocomplete="off"></label>
+      <button class="secondary" type="submit">Save scan</button>
+      <p data-scan-feedback role="status"></p>
+    </form>
+    <p><a href="">Reopen driver day</a></p>
+  </section>
+</main></body>
+</html>

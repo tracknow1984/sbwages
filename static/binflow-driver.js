@@ -66,14 +66,30 @@
     buttons.forEach(b => { b.disabled = true; });
     say('Saving scan…');
     try {
-      const response = await fetch(form.getAttribute('action'), {method: 'POST', body: data, headers: {Accept: 'application/json'}});
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        stopCamera();
-        throw new Error('Your session may have expired. Refresh and sign in, then scan this bin again.');
+      let result;
+      if (window.binflowDevice && !form.hasAttribute('data-lookup')) {
+        result = await window.binflowDevice.capture(data);
+        if (result.local) {
+          if (!result.duplicate) feedbackSound?.saved(true);
+          say(result.message);
+          if (input) input.value = '';
+          return;
+        }
+        if (result.replayed) {
+          say(result.message);
+          if (!window.binflowDevice.pending) location.reload();
+          return;
+        }
+      } else {
+        const response = await fetch(form.getAttribute('action'), {method: 'POST', body: data, headers: {Accept: 'application/json'}});
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          stopCamera();
+          throw new Error('Your session may have expired. Refresh and sign in, then scan this bin again.');
+        }
+        result = await response.json();
+        if (response.status===401 && result.login_url) {stopCamera(); location.assign(result.login_url); return;}
+        if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       }
-      const result = await response.json();
-      if (response.status===401 && result.login_url) {stopCamera(); location.assign(result.login_url); return;}
-      if (!response.ok || !result.ok) throw new Error(result.message || 'Scan could not be saved. Try again.');
       if (form.dataset.lookup && result.redirect) { stopCamera(); location.assign(result.redirect); return; }
       if (result.html && stock) stock.innerHTML = result.html;
       const sound = result.duplicate ? null : feedbackSound?.saved();

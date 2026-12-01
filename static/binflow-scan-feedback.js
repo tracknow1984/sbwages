@@ -13,7 +13,7 @@
     } catch (_) { /* Visual confirmation still works without audio. */ }
   }
 
-  async function saved() {
+  async function saved(onDevice = false) {
     try { navigator.vibrate?.(80); } catch (_) { /* Optional device feedback. */ }
     if (resuming && audio?.state !== 'running') {
       await Promise.race([resuming, new Promise(resolve => window.setTimeout(resolve, 200))]);
@@ -23,7 +23,7 @@
       const tone = audio.createOscillator();
       const gain = audio.createGain();
       const start = audio.currentTime;
-      tone.frequency.value = 880;
+      tone.frequency.value = onDevice ? 550 : 880;
       gain.gain.setValueAtTime(0.001, start);
       gain.gain.exponentialRampToValueAtTime(0.22, start + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);

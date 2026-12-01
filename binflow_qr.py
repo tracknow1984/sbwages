@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 import time
+import binflow_offline_scans as device_scans
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -188,6 +189,10 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
     @app.route('/binflow/qr/<token>/driver/<movement>',methods=['GET','POST'])
     @access
     def bf_qr_driver(token,movement):
+        if request.method == 'POST':
+            previous = device_scans.previous(db())
+            if previous is not None:
+                return previous
         from binflow_permissions import require_state
         if movement not in ('load','pickup','delivery'): abort(404)
         b=bin_record(token)

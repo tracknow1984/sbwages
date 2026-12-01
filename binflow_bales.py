@@ -4,6 +4,7 @@ import io
 import json
 import math
 import secrets
+import binflow_offline_scans as device_scans
 from decimal import Decimal, InvalidOperation
 from binflow_permissions import assigned_roles, is_office
 from urllib.parse import urlparse
@@ -686,7 +687,12 @@ def register(app,db,access,require,render,success,failure,now,actor):
     @warehouse_staff
     def bf_bale_scan(tid):
         try:
-            db().execute('BEGIN IMMEDIATE');t=transfer(tid)
+            db().execute('BEGIN IMMEDIATE')
+            previous = device_scans.previous(db())
+            if previous is not None:
+                db().rollback()
+                return previous
+            t=transfer(tid)
             action=request.form.get('action')
             if action not in ('load','receive'):raise ValueError('Choose load or receive.')
             allowed(t['origin_id'] if action=='load' else t['destination_id'])
@@ -723,6 +729,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
                     if not db().execute('SELECT 1 FROM bf_bale_transfer_items WHERE transfer_id=? AND received_at IS NULL',(tid,)).fetchone():
                         db().execute("UPDATE bf_bale_transfers SET status='received',received_at=? WHERE id=?",(now(),tid))
             if not duplicate:db().execute('UPDATE bf_bale_transfers SET version=version+1 WHERE id=?',(tid,))
+            device_scans.record(db(), now())
             db().commit();t=transfer(tid);rows=items(tid)
             return jsonify(ok=True,duplicate=duplicate,message=('Already recorded: ' if duplicate else 'Scan saved: ')+b['code'],version=t['version'],stage=t['status'],redirect=url_for('bf_bale_transfer',tid=tid),
               html=render_template('binflow/bale_manifest.html',transfer=t,items=rows,total=sum(i['net_g'] for i in rows)))

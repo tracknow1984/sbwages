@@ -19,6 +19,11 @@
     <script src="{{ url_for('static', filename='empire-nav.js') }}" defer></script>
   {% endif %}
   {% if binflow_driver %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-portal.css') }}">{% endif %}
+  {% if current_user and binflow_allowed and not driver_demo and not session.get('live_test_driver') and not session.get('testdriver_version') %}
+  <meta name="bf-scan-owner" content="{{ current_user.id }}">
+  <script defer src="{{ url_for('static', filename='binflow-outbox.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='binflow-sync.js') }}"></script>
+  {% endif %}
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 {% if not bale_mode %}<script src="{{ url_for('static',filename='client-wording.js') }}" defer></script>{% endif %}{% if bf_surface %}{% include 'binflow/ui_assets.html' %}<link rel="stylesheet" href="{{ url_for('static',filename='binflow-phone-work.css') }}">{% endif %}</head>
 <body class="{{ 'bf-field-worker ' if binflow_driver or binflow_warehouse or driver_demo }}{{ 'bf-ui ' if bf_surface }}{{ 'employee-app' if current_user and current_user.role == 'employee' else 'admin-app' }}{{ ' binflow-app' if current_user and tab == 'binflow' else '' }}{{ ' driver-mode' if driver_mode else '' }}{{ ' driver-journey' if journey_mode else '' }}{{ ' driver-account' if binflow_driver else '' }}">

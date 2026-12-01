@@ -94,6 +94,34 @@ class RolloutScanTests(unittest.TestCase):
             self.assertIs(result.json['duplicate'], duplicate)
             self.assertIn('Truck loading recorded', self.client.get(result.json['redirect']).text)
 
+    def test_device_receipt_survives_lost_confirmation_and_binds_user_and_movement(self):
+        from uuid import uuid4
+        self.prepare_run()
+        route = '/binflow/driver/1/day/scan-bin'
+        session = self.client.get('/binflow/driver/scan-session').get_json()
+        payload = dict(action='load', code='BF000005', date=RUN_DATE, truck_id='1',
+                       device_owner=session['owner'], device_scan_id=str(uuid4()),
+                       device_captured_at=RUN_DATE+'T00:30:00Z', csrf=session['csrf'])
+        def post(**changes):
+            return self.client.post(route, data=dict(payload, **changes), headers={'Accept': 'application/json'})
+        self.assertEqual(post(device_owner='wrong-user').status_code, 403)
+        self.assertEqual(post(truck_id='2').status_code, 409)
+        self.assertEqual(post(code='unknown').status_code, 409)
+        self.assertFalse(self.rows('SELECT * FROM bf_device_scans'))
+        self.assertFalse(post().json['duplicate'])
+        self.scan('load', 'BF000006')
+        self.scan('load', 'BF000007')
+        self.action('depart')
+        self.action('client-arrival', job_id=3)
+        self.assertTrue(post().json['replayed'])
+        self.assertEqual(post(code='BF000006').status_code, 409)
+        self.assertEqual(post(csrf='expired').status_code, 400)
+        self.assertEqual(self.rows('SELECT captured_at FROM bf_device_scans'),
+                         [dict(captured_at=payload['device_captured_at'])])
+        self.assertEqual(len(self.rows('SELECT id FROM bf_rollout_loads WHERE bin_id=5')), 1)
+        self.post('/logout')
+        self.assertEqual(post().status_code, 401)
+
     def test_partial_delivery_then_cancel_leaves_unassigned_stock_for_next_site_or_depot(self):
         self.prepare_run()
         for code in ['BF000006','BF000007','BF000005']:
