@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from itertools import groupby
 from datetime import date, timedelta
 
 from flask import g, jsonify, request
@@ -85,6 +86,55 @@ def apply_move(plans, operation):
             item['id'] = f'cal-{uid}-item'
         target['items'].insert(position, item)
     source['estimate_valid'] = target['estimate_valid'] = False
+
+
+def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp):
+    """A calendar permutation may change the sequence of live jobs, never their publication or custody."""
+    from binflow_acceptance import manifest
+    day = new_day['date']
+    old_ids = [i['job_id'] for i in old_day['items'] if i['kind'] == 'job']
+    new_ids = [i['job_id'] for i in new_day['items'] if i['kind'] == 'job']
+    jobs = conn.execute("""SELECT j.id,j.state,j.truck_id,j.run_order,j.status,j.driver_arrived_at,
+            EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND
+                (i.delivered_at IS NOT NULL OR i.picked_up_at IS NOT NULL)) AS site_scanned
+        FROM bf_jobs j WHERE j.scheduled_date=? AND j.schedule_live=1
+            AND j.approval_status='approved' AND j.status!='cancelled' AND (j.truck_id IS NOT NULL OR j.state=?)
+        ORDER BY j.truck_id,j.run_order,j.id""", (day, state)).fetchall()
+    visible = set(old_ids) & {j['id'] for j in jobs if j['state'] == state}
+    if not visible:
+        return False
+    for truck, group in groupby(jobs, key=lambda j: j['truck_id']):
+        route = list(group)
+        by_id = {j['id']: j for j in route}
+        members = visible.intersection(by_id)
+        desired = [jid for jid in new_ids if jid in members]
+        if desired == [jid for jid in old_ids if jid in members]:
+            continue
+        # Other states' stops on the same truck retain their positions.
+        replacements = iter(desired)
+        ordered = [by_id[next(replacements)] if j['id'] in members else j for j in route]
+        if ordered == route:
+            continue
+        pinned = max((n+1 for n,j in enumerate(route)
+                      if j['status'] != 'scheduled' or j['driver_arrived_at'] or j['site_scanned']), default=0)
+        if ordered[:pinned] != route[:pinned]:
+            raise ValueError('Move remaining stops after the last completed or arrived stop.')
+        run = conn.execute('SELECT * FROM bf_runs WHERE truck_id=? AND run_date=?', (truck,day)).fetchone()
+        if run and run['returned_at']:
+            raise ValueError('This truck has returned to the depot and its run is closed.')
+        accepted = run and run['accepted_at'] and run['accepted_manifest'] == manifest(conn,truck,day)[2]
+        rank = route[pinned-1]['run_order'] if pinned else -1
+        for slot, job in zip(route[pinned:], ordered[pinned:]):
+            # Older bookings may have identical run_order values. Give the remaining stops distinct ranks.
+            rank = max(rank+1, slot['run_order'])
+            if rank != job['run_order']:
+                conn.execute('UPDATE bf_jobs SET run_order=? WHERE id=?', (rank,job['id']))
+        if accepted:
+            _, snapshot, version = manifest(conn,truck,day)
+            conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?', (version,truck,day))
+            conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,created_at)
+                VALUES(?,?,'Stop order changed by admin',?,?,?,?)""", (truck,day,uid,actor,snapshot,stamp))
+    return True
 
 
 def calendar_progress_response(conn):
@@ -211,15 +261,27 @@ def register_calendar_edit(app, db, require, now, actor):
                     changed_runs.add((job['truck_id'], job['scheduled_date']))
                 conn.execute('UPDATE bf_jobs SET schedule_week_id=NULL WHERE id=?', (jid,))
 
+            order_weeks = set()
+            stamp, uid = now(), g.user['id']
+            order_only = g.user['role'] == 'admin' and all(
+                op['kind'] == 'item' and op['source'] == op['target'] for op in operations)
             for identity in sorted(affected):
                 state, start = identity.split(':')
                 row = rows[identity]
+                if order_only:
+                    moved_days = {op['source'] for op in operations if key(op['state'], op['source']) == identity}
+                    for old_day, day in zip(original[identity]['days'], plans[identity]['days']):
+                        if day['date'] in moved_days and reorder_approved_day(conn,state,old_day,day,uid,actor(),stamp):
+                            order_weeks.add(identity)
+                    if identity in order_weeks:
+                        # apply_move permuted existing server-side items. Keep independently released jobs live,
+                        # including when the surrounding week is a draft or has never been saved.
+                        continue
                 plans[identity] = clean_plan(conn, plans[identity], original[identity], state, start,
                                              row['id'] if row else None)
                 if row and row['status'] == 'published' and row['driver_id'] not in {u['id'] for u in drivers(conn, state)}:
                     raise ValueError(f'Open Calendar options in the calendar to update the assigned {state} driver before saving.')
 
-            stamp, uid = now(), g.user['id']
             for identity in sorted(affected):
                 state, start = identity.split(':')
                 row, plan = rows[identity], plans[identity]
@@ -234,15 +296,18 @@ def register_calendar_edit(app, db, require, now, actor):
                 for jid in set(job_positions(previous)) | set(job_positions(plan)):
                     records.setdefault(jid, conn.execute('SELECT * FROM bf_jobs WHERE id=?', (jid,)).fetchone())
                 publish = row['status'] == 'published'
-                sync_jobs(conn, previous, plan, row, row['driver_id'], publish, uid, actor(), stamp,
-                          app.extensions['bf_review_allocation'], deferred_runs=changed_runs)
+                if identity not in order_weeks:
+                    sync_jobs(conn, previous, plan, row, row['driver_id'], publish, uid, actor(), stamp,
+                              app.extensions['bf_review_allocation'], deferred_runs=changed_runs)
                 revision = row['revision'] + 1
                 conn.execute('''UPDATE bf_schedule_weeks SET revision=?,plan_json=?,updated_at=?,updated_by=? WHERE id=?''',
                              (revision, json.dumps(plan), stamp, uid, row['id']))
                 snapshot = dict(plan=plan, state=state, week=start, driver_id=row['driver_id'], status=row['status'])
+                label = 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft'
+                if identity in order_weeks:
+                    label = 'Same-day stop order saved by admin'
                 conn.execute('''INSERT INTO bf_schedule_history(week_id,revision,action,actor_id,created_at,snapshot)
-                    VALUES(?,?,?,?,?,?)''', (row['id'], revision, 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft',
-                                            uid, stamp, json.dumps(snapshot)))
+                    VALUES(?,?,?,?,?,?)''', (row['id'],revision,label,uid,stamp,json.dumps(snapshot)))
             for item, op in cancellations:
                 if item.get('job_id'):
                     conn.execute("UPDATE bf_jobs SET schedule_live=0,driver_id=NULL,truck_id=NULL,vehicle='' WHERE id=?", (item['job_id'],))
@@ -252,6 +317,8 @@ def register_calendar_edit(app, db, require, now, actor):
             # Check destination truck assignments only after every transfer is in place.
             refresh_runs(conn, changed_runs, records, uid, actor(), stamp)
             conn.commit()
+            if order_weeks == affected:
+                return jsonify(message='Stop order saved. Drivers see the updated order on their run.')
             return jsonify(message='Calendar changes saved. Published weeks updated; draft weeks still need approval.')
         except (ValueError, TypeError, sqlite3.IntegrityError) as exc:
             db().rollback()

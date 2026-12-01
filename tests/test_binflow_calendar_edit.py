@@ -93,6 +93,84 @@ class CalendarEditTests(unittest.TestCase):
         result=self.calendar_save([self.move(kind='item',item_id='new-visit',target='2026-10-27')])
         self.assertEqual(result.status_code,400,result.json);self.assertEqual(before,self.rows('SELECT * FROM bf_schedule_weeks'))
 
+    def active_route(self, published):
+        from binflow_acceptance import manifest
+        driver = self.user()
+        day = '2026-10-27'
+        plan = self.prepare_job()
+        for jid in (2,3):
+            self.job(deliver=[jid], site=4 if jid==2 else 3, legacy=False)
+            self.post(f'/binflow/pickups/{jid}/truck', dict(truck_id=1))
+            plan['days'][1]['items'].append(dict(id=f'job-{jid}',kind='job',job_id=jid,time='',notes=''))
+        if published:
+            saved = self.save(plan,action='approve',driver=driver)
+            self.assertEqual(saved.status_code,200,saved.json)
+        with self.connection() as conn:
+            if not published:
+                conn.execute("UPDATE bf_jobs SET scheduled_date=?,driver_id=?,run_order=0 WHERE truck_id=1", (day,driver))
+            conn.execute('INSERT OR IGNORE INTO bf_runs(truck_id,run_date,driver_id) VALUES(1,?,?)',(day,driver))
+            signature = manifest(conn,1,day)[2]
+            conn.execute("""UPDATE bf_runs SET accepted_at=?,accepted_by=?,accepted_manifest=?,departed_at=?
+                WHERE truck_id=1 AND run_date=?""",(day,driver,signature,day,day))
+            conn.execute('UPDATE bf_job_bins SET loaded_at=?',(day,))
+        return day,driver
+
+    def test_admin_reorders_loaded_published_stops_and_driver_keeps_acceptance(self):
+        from binflow_acceptance import manifest
+        day,driver = self.active_route(published=True)
+        with self.connection() as conn:
+            conn.execute('UPDATE bf_jobs SET driver_arrived_at=? WHERE id=1',(day,))
+        scans = self.rows('SELECT * FROM bf_job_bins')
+        slots = self.rows('SELECT * FROM bf_rollout_slots')
+        op = self.move(day,day,'item',item_id='job-3',before='job-2')
+        saved = self.calendar_save([op])
+        self.assertEqual(saved.status_code,200,saved.json)
+        with self.connection() as conn:
+            route,_,signature = manifest(conn,1,day)
+            self.assertEqual([j['id'] for j in route],[1,3,2])
+            run = conn.execute('SELECT * FROM bf_runs WHERE truck_id=1 AND run_date=?',(day,)).fetchone()
+            self.assertEqual((run['accepted_at'],run['accepted_by'],run['accepted_manifest']),(day,driver,signature))
+        self.assertEqual(scans,self.rows('SELECT * FROM bf_job_bins'))
+        self.assertEqual(slots,self.rows('SELECT * FROM bf_rollout_slots'))
+        self.assertEqual(self.rows('SELECT DISTINCT approval_status,schedule_live,driver_id,truck_id FROM bf_jobs'),
+                         [dict(approval_status='approved',schedule_live=1,driver_id=driver,truck_id=1)])
+        blocked = self.calendar_save([self.move(day,day,'item',item_id='job-2',before='job-1')])
+        self.assertEqual(blocked.status_code,400,blocked.json)
+        self.assertEqual([r['id'] for r in self.rows('SELECT id FROM bf_jobs ORDER BY run_order,id')],[1,3,2])
+        self.assertEqual(self.rows("SELECT revision,status FROM bf_schedule_weeks"),[dict(revision=2,status='published')])
+        self.assertEqual(len(self.rows("SELECT id FROM bf_run_acceptance_history WHERE action='Stop order changed by admin'")),1)
+
+    def test_admin_can_change_next_stop_on_an_independently_approved_run(self):
+        from binflow_acceptance import manifest
+        day,driver = self.active_route(published=False)
+        op = self.move(day,day,'item',item_id='job-3',before='job-1')
+        tokens = {week['key']:week['token'] for week in self.data().json['weeks']}
+        before = self.rows('SELECT * FROM bf_bins')
+        saved = self.calendar_save([op],tokens)
+        self.assertEqual(saved.status_code,200,saved.json)
+        self.assertEqual(self.calendar_save([op],tokens).status_code,409)
+        with self.connection() as conn:
+            route,_,signature = manifest(conn,1,day)
+            self.assertEqual([j['id'] for j in route],[3,1,2])
+            self.assertEqual(signature,conn.execute('SELECT accepted_manifest FROM bf_runs WHERE run_date=?',(day,)).fetchone()[0])
+        self.assertEqual(before,self.rows('SELECT * FROM bf_bins'))
+        self.assertEqual(self.rows('SELECT DISTINCT driver_id,schedule_week_id,schedule_live FROM bf_jobs'),
+                         [dict(driver_id=driver,schedule_week_id=None,schedule_live=1)])
+        self.as_user(driver)
+        self.assertEqual(self.client.get('/binflow/driver/1/day/state?date='+day).json['current'],3)
+
+    def test_reorder_cannot_displace_partial_scans_or_approve_an_unaccepted_manifest(self):
+        day,_ = self.active_route(published=True)
+        with self.connection() as conn:
+            conn.execute('UPDATE bf_job_bins SET delivered_at=? WHERE job_id=1',(day,))
+            conn.execute("UPDATE bf_runs SET accepted_manifest='stale' WHERE run_date=?",(day,))
+        blocked = self.calendar_save([self.move(day,day,'item',item_id='job-2',before='job-1')])
+        self.assertEqual(blocked.status_code,400,blocked.json)
+        allowed = self.calendar_save([self.move(day,day,'item',item_id='job-3',before='job-2')])
+        self.assertEqual(allowed.status_code,200,allowed.json)
+        self.assertEqual(self.rows('SELECT accepted_manifest FROM bf_runs WHERE run_date=?',(day,)),
+                         [dict(accepted_manifest='stale')])
+
     def test_calendar_data_and_mutation_require_an_office_workspace_and_csrf(self):
         p=self.visit_plan();self.save(p)
         for role in ('driver','contractor','labour'):

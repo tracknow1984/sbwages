@@ -112,7 +112,10 @@
       const wed=d=>dayAt(op.state,d)?.baling_reserved;
       const sourceItem=dayAt(op.state,op.source).items.find(i=>i.id===op.item_id);
       if(op.source!==op.target && ((op.kind==='day' && (wed(op.source)||wed(op.target))) || (sourceItem?.kind==='baling' && wed(op.source)) || wed(op.target))) throw Error('Wednesday is reserved for mandatory Warehouse baling day. Choose another date.');
-      apply(op); validateDay(dayAt(op.state,op.source)); validateDay(dayAt(op.state,op.target));
+      apply(op);
+      if (op.source !== op.target) {
+        validateDay(dayAt(op.state,op.source)); validateDay(dayAt(op.state,op.target));
+      }
       moves.push(op);draw();
       say(moves.length+' unsaved '+(moves.length===1?'move':'moves')+'. Review the dates, then Save changes.');
       return true;
@@ -207,6 +210,13 @@
     const item=dayAt(state,source)?.items.find(i=>i.id===item_id);if(!item)return;
     movingStop={state,source,item_id};moveDialog.querySelector('[data-move-title]').textContent=item.title;
     moveDialog.querySelector('[data-stop-target]').value=source;
+    const items=dayAt(state,source).items;
+    const others=items.filter(stop=>stop.id!==item_id);
+    const positions=moveDialog.querySelector('[data-stop-position]');
+    positions.replaceChildren(...others.map((stop,n)=>new Option((n+1)+' · Before '+stop.title,stop.id)),
+      new Option(items.length+' · Last stop',''));
+    positions.selectedIndex=items.indexOf(item);
+    moveDialog.querySelector('[data-position-label]').hidden=false;
     moveDialog.querySelector('[data-move-error]').textContent='';moveDialog.showModal();
   }
   function requestAction(action,item) {
@@ -277,10 +287,17 @@
     const op={kind:'day',state:expanded.state,source:expanded.day,target};
     if(await stage(op)){expanded.day=target;drawPanel();}
   });
+  moveDialog.querySelector('[data-stop-target]').addEventListener('input',event=>{
+    moveDialog.querySelector('[data-position-label]').hidden=event.target.value!==movingStop?.source;
+  });
   moveDialog.querySelector('[data-stop-move-form]').addEventListener('submit',async event=>{
     event.preventDefault();const target=moveDialog.querySelector('[data-stop-target]').value;
-    if(target===movingStop.source){moveDialog.querySelector('[data-move-error]').textContent='Choose another date, or use the arrows to reorder this day.';return;}
-    if(await stage({...movingStop,kind:'item',target}))moveDialog.close();
+    const position=moveDialog.querySelector('[data-stop-position]');
+    const sameDay=target===movingStop.source;
+    if(sameDay && dayAt(movingStop.state,target).items[position.selectedIndex]?.id===movingStop.item_id){
+      moveDialog.querySelector('[data-move-error]').textContent='Choose a different stop position.';return;
+    }
+    if(await stage({...movingStop,kind:'item',target,before:sameDay ? position.value || null : null}))moveDialog.close();
     else moveDialog.querySelector('[data-move-error]').textContent=message.textContent;
   });
   root.querySelector('[data-calendar-undo]').addEventListener('click',()=>{
