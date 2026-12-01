@@ -20,6 +20,7 @@
     const node = el('button', text, css); node.type = 'button';
     node.addEventListener('click', action); return node;
   };
+  const stopTitle = item => [item.calendar_label || item.title, item.calendar_reference].filter(Boolean).join(' · ');
   const iso = date => date.toISOString().slice(0, 10);
   const shift = (day, count) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + count); return iso(d); };
   const monday = day => { const d = new Date(day + 'T12:00:00Z'); return shift(day, -((d.getUTCDay() + 6) % 7)); };
@@ -126,7 +127,7 @@
     const node=button(item?'⠿ Drag stop':'⠿ Move '+state+' day',()=>item?openMove(state,day,item.id):openDay(state,day),item?'bf-stop-grip':'bf-day-grip');
     node.draggable=true;node.dataset.dragState=state;node.dataset.dragDate=day;
     if(item)node.dataset.dragItem=item.id;
-    node.setAttribute('aria-label',item?'Move '+item.title:'Move whole '+state+' day '+day);
+    node.setAttribute('aria-label',item?'Move '+stopTitle(item):'Move whole '+state+' day '+day);
     return node;
   }
   function draw() {
@@ -144,7 +145,14 @@
       card.classList.toggle('bf-calendar-dirty',dirtyDates.has(week.state+':'+day.date));
       const top=el('span',undefined,'bf-cal-event-top');top.append(el('strong',week.state),el('span',dirtyDates.has(week.state+':'+day.date)?'Unsaved':week.status==='published'?'Published':'Draft','bf-cal-event-hours'));
       card.append(top,el('span',day.items.length+' scheduled '+(day.items.length===1?'item':'items'),'bf-cal-event-title'));
-      card.append(el('span',day.items.slice(0,3).map(i=>i.title).join(' · ')+(day.items.length>3?' +'+(day.items.length-3)+' more':''),'bf-calendar-items-preview'));
+      const preview = el('span', undefined, 'bf-calendar-items-preview');
+      preview.dataset.recordText = '';
+      for (const [index, item] of day.items.slice(0, 3).entries()) {
+        preview.append(document.createTextNode(item.calendar_label || item.title));
+        if (index + 1 < day.items.length) preview.append(el('br'));
+      }
+      if (day.items.length > 3) preview.append(el('small', '+' + (day.items.length - 3) + ' more'));
+      card.append(preview);
       if(pending.length){card.classList.add('needs-attention');card.append(el('span',pending.length+' fixed visits need arrangement','bf-cal-event-warning'));}
       if(editable && day.items.length && !day.baling_reserved && !week.closed?.[day.date])list.append(grip(week.state,day.date));list.append(card);
     }
@@ -179,19 +187,19 @@
     panel.querySelector('[data-expanded-notes]').textContent=day.notes||'';
     const list=panel.querySelector('[data-expanded-stops]');list.replaceChildren();
     day.items.forEach((item,n)=>{
-      const card=el('article',undefined,'bf-expanded-stop');card.dataset.stopId=item.id;
+      const card=el('article',undefined,'bf-expanded-stop');card.dataset.stopId=item.id;card.dataset.recordText='';
       if (editable && !locked && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
-      card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',item.title),el('p',item.address),el('p',item.detail));
+      card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',stopTitle(item)),el('p',item.address),el('p',item.detail));
       if(item.notes)card.append(el('p',item.notes));
       list.append(card);
       if (!editable || locked || (day.baling_reserved && item.kind==='baling')) return;
       const actions=el('div',undefined,'bf-expanded-stop-actions');
       const up=button('↑',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n-1]?.id}));
-      up.disabled=n===0;up.setAttribute('aria-label','Move '+item.title+' earlier');
+      up.disabled=n===0;up.setAttribute('aria-label','Move '+stopTitle(item)+' earlier');
       const down=button('↓',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n+2]?.id||null}));
-      down.disabled=n===day.items.length-1;down.setAttribute('aria-label','Move '+item.title+' later');
+      down.disabled=n===day.items.length-1;down.setAttribute('aria-label','Move '+stopTitle(item)+' later');
       actions.append(up,down,button('Move…',()=>openMove(state,date,item.id)),button('Edit',()=>requestAction('edit',item.id)));actions.append(button('Cancel item',()=>{
-        const reason=window.prompt('Cancel '+item.title+' on '+date+'? Enter a reason, then Save changes.');
+        const reason=window.prompt('Cancel '+stopTitle(item)+' on '+date+'? Enter a reason, then Save changes.');
         if(reason===null)return;
         if(!reason.trim() || reason.trim().length>500){say('Enter a reason of 1–500 characters.',true);return;}
         stage({kind:'cancel',state,source:date,target:date,item_id:item.id,reason:reason.trim()});
@@ -208,12 +216,12 @@
   function openMove(state,source,item_id) {
     if(saving||actionPending)return;
     const item=dayAt(state,source)?.items.find(i=>i.id===item_id);if(!item)return;
-    movingStop={state,source,item_id};moveDialog.querySelector('[data-move-title]').textContent=item.title;
+    movingStop={state,source,item_id};moveDialog.querySelector('[data-move-title]').textContent=stopTitle(item);
     moveDialog.querySelector('[data-stop-target]').value=source;
     const items=dayAt(state,source).items;
     const others=items.filter(stop=>stop.id!==item_id);
     const positions=moveDialog.querySelector('[data-stop-position]');
-    positions.replaceChildren(...others.map((stop,n)=>new Option((n+1)+' · Before '+stop.title,stop.id)),
+    positions.replaceChildren(...others.map((stop,n)=>new Option((n+1)+' · Before '+stopTitle(stop),stop.id)),
       new Option(items.length+' · Last stop',''));
     positions.selectedIndex=items.indexOf(item);
     moveDialog.querySelector('[data-position-label]').hidden=false;

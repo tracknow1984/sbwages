@@ -11,6 +11,7 @@
     if(input.tagName==='INPUT')input.type=type;
     input.setAttribute('aria-label',label);input.value=value;wrap.append(input);body.append(wrap);return input;
   };
+  const stopTitle = item => [item.calendar_label || item.title, item.calendar_reference].filter(Boolean).join(' · ');
   const choices=(select,rows)=>{select.replaceChildren(...rows.map(([value,label])=>{const o=node('option',label);o.value=value;return o;}));};
   const note=text=>body.append(node('p',text));
   async function api(path,data) {
@@ -61,7 +62,7 @@
         const selection=choice.value;loaded=null;submit.disabled=true;preview.replaceChildren();error.textContent='';if(!selection)return;
         try{const [kind,id]=selection.split(':');const result=await api('load?'+new URLSearchParams({state:options.state,week:options.start,[kind]:id}));
           if(current!==sequence||selection!==choice.value||!dialog.open)return;
-          loaded=result.plan;for(const day of loaded.days)preview.append(node('p',day.date+': '+(day.items.map(i=>i.title).join(' · ')||'No work scheduled')));submit.disabled=false;
+          loaded=result.plan;for(const day of loaded.days)preview.append(node('p',day.date+': '+(day.items.map(stopTitle).join(' · ')||'No work scheduled')));submit.disabled=false;
         }catch(e){if(current===sequence)error.textContent=e.message;}
       };
       submit.textContent='Apply schedule';submit.disabled=true;commit=()=>{if(!loaded)throw Error('Choose and preview a saved schedule.');return save({plan:JSON.stringify(loaded)});};
@@ -87,14 +88,14 @@
       commit=()=>{day.notes=notes.value;return save();};
     }else if(context.action==='edit'){
       const item=day.items.find(i=>i.id===context.item);if(!item)throw Error('This stop changed. Reload the calendar.');
-      note(item.title);const time=field('Arrival time','time',item.time||'');time.min='06:30';time.max='15:30';
+      note(stopTitle(item));const time=field('Arrival time','time',item.time||'');time.min='06:30';time.max='15:30';
       const notes=field('Instructions','textarea',item.notes||'');notes.maxLength=1000;
       const remove=field('Remove this stop from the day','checkbox');submit.textContent='Save stop';
       commit=()=>{if(remove.checked)day.items=day.items.filter(i=>i.id!==item.id);else{item.time=time.value;item.notes=notes.value;}return save();};
     }else{
       const kind=field('Work type','select');choices(kind,[['visit','Client visit'],['job','Existing job / bin allocation'],['baling','Baling & depot work']]);
       const choice=field('Work','select');let candidates=[];
-      function update(){candidates=kind.value==='visit'?options.sites:options.jobs;choice.parentElement.hidden=kind.value==='baling';choices(choice,[['','Choose work'],...candidates.map((i,n)=>[n,i.title])]);choice.required=kind.value!=='baling';}
+      function update(){candidates=kind.value==='visit'?options.sites:options.jobs;choice.parentElement.hidden=kind.value==='baling';choices(choice,[['','Choose work'],...candidates.map((i,n)=>[n,stopTitle(i)])]);choice.required=kind.value!=='baling';}
       kind.onchange=update;update();submit.textContent='Add work';
       commit=()=>{const item=kind.value==='baling'?{kind:'baling',time:'06:30',notes:''}:structuredClone(candidates[Number(choice.value)]);
         if(!item||kind.value!=='baling'&&choice.value==='')throw Error('Choose work to add.');

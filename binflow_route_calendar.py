@@ -486,12 +486,18 @@ def view_data(conn, start, end, state):
                 saved_status=saved['status'] if saved else 'draft', driver_name=saved['driver_name'] if saved else None, saved_start=week['start'].isoformat())
             week['states'] = [g for g in week['states'] if g['state']!=region] + [group]
     filtered = [p for p in people if not state or p['state']==state]
+    from binflow_calendar_labels import add_stop_labels
+    calendar_items = []
     events = defaultdict(list)
     backlog = []
     for week in weeks:
         awaiting = []
         for group in week['states']:
             for day in group['days']:
+                for job in day['jobs']:
+                    job['job_id'] = job['id']
+                day['calendar_stops'] = [*day.get('saved_items', []), *day['profiles'], *day['jobs']]
+                calendar_items.extend(day['calendar_stops'])
                 fixed = [item for item in day['exceptions'] if item['fixed']]
                 awaiting.extend(dict(item, state=group['state']) for item in day['exceptions'] if not item['fixed'])
                 if day.get('saved_items') or day['trips'] or day['baling'] or day['jobs'] or fixed:
@@ -499,6 +505,7 @@ def view_data(conn, start, end, state):
                         dialog_id='route-'+group['state']+'-'+day['date']))
         if awaiting:
             backlog.append(dict(start=week['start'], items=awaiting))
+    add_stop_labels(conn, calendar_items)
     grid = [[start+timedelta(days=n+d) for d in range(7)] for n in range(0,(end-start).days+1,7)]
     return dict(route_weeks=weeks, route_clients=filtered, route_start=START,
                 calendar_weeks=grid, calendar_events=events, calendar_backlog=backlog, client_cycles=cycles,

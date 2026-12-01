@@ -247,6 +247,12 @@ def calendar_data(conn,start,end,state=''):
         elif j['moved']: colour,phase='blue','In progress';counts['approved']+=1
         else: colour,phase='scheduled','Approved · scheduled';counts['approved']+=1
         events[j['scheduled_date']].append(dict(profile=p,job=j,phase=phase,colour=colour))
+    from binflow_calendar_labels import add_stop_labels
+    for day in events.values():
+        for event in day:
+            event['site_id'] = event['profile']['id']
+            event['job_id'] = event['job']['id'] if event['job'] else None
+    add_stop_labels(conn, (event for day in events.values() for event in day))
     return dict(profiles=profiles,events=events,counts=counts,
                 undated=[p for p in profiles if not p['dated'] and p['cadence']!='paused'])
 

@@ -413,7 +413,10 @@ def register(app,db,access,require,render,now,actor):
             (row['id'],)).fetchall() if row else []
         templates=db().execute('''SELECT id,name,version,source_week,created_at FROM bf_schedule_templates
             WHERE state=? ORDER BY name,version DESC''',(state,)).fetchall()
-        return jsonify(state=state,start=start,plan=plan,plan_token=fingerprint(row,plan),revision=row['revision'] if row else 0,
+        from binflow_calendar_labels import add_stop_labels, plan_items
+        token = fingerprint(row, plan)
+        add_stop_labels(db(), [*plan_items(plan), *people, *candidates])
+        return jsonify(state=state,start=start,plan=plan,plan_token=token,revision=row['revision'] if row else 0,
             driver_id=row['driver_id'] if row else None,status=row['status'] if row else 'draft',
             sites=people,jobs=candidates,drivers=[dict(d) for d in drivers(db(),state)],
             history=[dict(h) for h in history],templates=[dict(t) for t in templates])
@@ -533,6 +536,8 @@ def register(app,db,access,require,render,now,actor):
             plan=clean_plan(db(),loaded,old,state,start,row['id'] if row else None)
             if request.args.get('template'):
                 for day in plan['days']: day['estimate_valid']=False
+            from binflow_calendar_labels import add_stop_labels, plan_items
+            add_stop_labels(db(), plan_items(plan))
             return jsonify(plan=plan,message=label+' loaded for review. Save or approve to apply it to this week.')
         except ValueError as exc:
             return jsonify(error=str(exc)),400

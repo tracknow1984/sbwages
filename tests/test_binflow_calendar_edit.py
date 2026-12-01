@@ -20,6 +20,43 @@ class CalendarEditTests(unittest.TestCase):
         if tokens is None:tokens={w['key']:w['token'] for w in self.data().json['weeks']}
         return self.post('/binflow/schedule/calendar-save',dict(moves=json.dumps(moves),tokens=json.dumps(tokens)),follow=False)
 
+    def test_saved_stop_uses_linked_company_and_suburb_across_calendar_views(self):
+        plan = self.prepare_job()
+        self.assertEqual(self.save(plan, action='approve', driver=self.user()).status_code, 200)
+        with self.connection() as conn:
+            conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','now')", (RESET_ID, '2026-10-26'))
+            conn.execute("UPDATE bf_client_site_profiles SET customer_site='Regional branch', group_name='Tier 3',suburb='Eagle Farm' WHERE location_id=3")
+        before = self.rows('SELECT * FROM bf_schedule_weeks')
+        week = self.data().json['weeks'][0]
+        stop = week['plan']['days'][1]['items'][0]
+        expected = 'Client Alpha · Eagle Farm · Regional branch'
+        self.assertEqual(stop['calendar_label'], expected)
+        self.assertIn('BF-', stop['calendar_reference'])
+        for view in ('week', 'month'):
+            page = self.client.get('/binflow/collection-calendar?date=2026-10-27&state=QLD&view=' + view)
+            self.assertIn(expected, page.text)
+        progress = self.client.get('/binflow/schedule/calendar-progress?first=2026-10-27&last=2026-10-27&state=QLD')
+        self.assertEqual(progress.json['days']['QLD:2026-10-27']['entries'][0]['calendar_label'], expected)
+        self.assertEqual(self.plan()['plan_token'], week['token'])
+        self.assertEqual(before, self.rows('SELECT * FROM bf_schedule_weeks'))
+
+    def test_tier_is_not_a_company_and_suburb_can_come_from_the_job_address(self):
+        from binflow_calendar_labels import add_stop_labels
+        self.job(deliver=[1])
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_client_site_profiles SET group_name='Tier 2', suburb='',address='8 Depot Road' WHERE location_id=3")
+            conn.execute("UPDATE bf_jobs SET site_address='8 Depot Road, EAGLE FARM QLD 4009' WHERE id=1")
+            job = {'job_id': 1}
+            visit = {'profile_id': 1}
+            depot = {'kind': 'baling', 'title': 'Depot'}
+            add_stop_labels(conn, [job, visit, depot])
+            self.assertEqual(job['calendar_label'], 'Client Alpha · Eagle Farm · Alpha QLD')
+            self.assertEqual(visit['calendar_label'], 'Client Alpha · Suburb not recorded · Alpha QLD')
+            self.assertEqual(depot, {'kind': 'baling', 'title': 'Depot'})
+            conn.execute("UPDATE bf_client_site_profiles SET group_name='Textiles Co',suburb='Eagle Farm' WHERE location_id=3")
+            add_stop_labels(conn, [visit])
+            self.assertEqual(visit['calendar_label'], 'Textiles Co · Eagle Farm · Alpha QLD')
+
     def test_day_swap_moves_notes_and_keeps_destination_work(self):
         p=self.visit_plan();p['days'][0]['notes']='Monday instruction'
         p['days'][4]['items']=[dict(id='baling-friday',kind='baling',time='06:30',notes='Depot')]

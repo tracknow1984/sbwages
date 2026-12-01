@@ -183,6 +183,8 @@ def calendar_weeks_response(conn, editable=False):
                     weeks[-1]['closed']={day:info for (_,day),info in closeouts(conn,start,(first+timedelta(days=6)).isoformat(),state).items()}
                     weeks[-1]['token'] = fingerprint(row,plan)
             first += timedelta(days=7)
+        from binflow_calendar_labels import add_stop_labels, plan_items
+        add_stop_labels(conn, (item for week in weeks for item in plan_items(week['plan'])))
         return jsonify(weeks=weeks)
     except (ValueError, TypeError) as exc:
         return jsonify(error=str(exc)), 400

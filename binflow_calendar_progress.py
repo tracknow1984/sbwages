@@ -45,6 +45,7 @@ def progress(conn, first, last, state=''):
                 for item in days.get(key,{}).get('items',[]):
                     if item['kind']=='visit' and item.get('site_id') not in sites:
                         entries.append(dict(id=item['id'],title=item['title'],status='booked',job_id=None,
+                                            site_id=item.get('site_id'),profile_id=item.get('profile_id'),
                                             note='Planned visit; bin allocation required'))
                 for job in sorted(rows,key=lambda j:(j['run_order'],j['id'])):
                     if job['status']=='cancelled' or job['approval_status']=='rejected':
@@ -62,4 +63,6 @@ def progress(conn, first, last, state=''):
                     result[region+':'+key]=dict(state=region,date=key,entries=entries,
                         counts={s:sum(e['status']==s for e in entries) for s in ('booked','on_route','completed','cancelled')})
         start+=timedelta(days=7)
+    from binflow_calendar_labels import add_stop_labels
+    add_stop_labels(conn, (entry for day in result.values() for entry in day['entries']))
     return result
