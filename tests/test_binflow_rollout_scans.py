@@ -61,20 +61,36 @@ class RolloutScanTests(unittest.TestCase):
         self.assertFalse(self.rows('SELECT * FROM bf_job_bins WHERE job_id IN (3,4)'))
         self.assertEqual(len(self.rows("SELECT * FROM bf_events WHERE event='Empty bin scanned onto truck' AND job_id IS NULL")),3)
         self.assertEqual(self.scan('deliver','BF000006').status_code,409)
+        day_url = '/binflow/driver/1/day?date=' + RUN_DATE
+        expected = {r['id']: r['name'] for r in self.rows('SELECT id,name FROM bf_sizes')}
+        def size_row(size_id, booked, left):
+            return f'<th scope="row">{expected[size_id]}</th><td>{booked}</td><td><strong>{left}</strong>'
         self.action('depart')
+        preview = self.client.get(day_url).text
+        self.assertIn(size_row(1, 1, 1), preview)
+        self.assertIn(size_row(3, 1, 1), preview)
         self.action('client-arrival',job_id=3)
         page = self.client.get('/binflow/driver/1/day?date='+RUN_DATE).text
+        self.assertIn(size_row(1, 1, 1), page)
+        self.assertIn(size_row(3, 1, 1), page)
+        self.assertLess(page.index('Bins to drop at this stop'), page.index('data-camera-photo'))
         self.assertIn('Scan drop-off bin with phone camera', page)
         self.assertIn('capture="environment" data-qr-photo', page)
         self.assertLess(page.index('data-camera-photo'), page.index('Add drop-off photo (optional)'))
         self.assertNotIn('data-pickup-material', page)
-        self.assertTrue(self.scan('deliver','BF000006').json['ok'])
+        scanned = self.scan('deliver','BF000006').json
+        self.assertTrue(scanned['ok'])
+        self.assertIn(size_row(1, 1, 0), scanned['html'])
+        self.assertIn(size_row(3, 1, 1), scanned['html'])
         self.assertEqual(self.scan('deliver','BF000005').status_code,409)
         self.assertEqual(self.stage(),'deliver')
         self.assertTrue(self.scan('deliver','BF000006').json['duplicate'])
         self.assertIn('Record delivery now',self.client.get('/binflow/qr/'+token+'/driver/delivery').text)
         self.assertIn('Delivery recorded',self.post('/binflow/qr/'+token+'/driver/delivery',dict(job_id=3)).text)
         self.assertEqual(self.stage(),'navigate')
+        next_stop = self.client.get(day_url).text
+        self.assertIn(size_row(1, 1, 1), next_stop)
+        self.assertNotIn(size_row(3, 1, 1), next_stop)
         self.action('client-arrival',job_id=4)
         self.assertTrue(self.scan('deliver','BF000005').json['ok'])
         self.assertEqual(self.rows('SELECT bin_id,job_id FROM bf_job_bins WHERE job_id IN (3,4) ORDER BY bin_id'),

@@ -64,3 +64,10 @@
 .bf-journey [data-scan-form] [data-driver-stock] .bf-next {margin:0}
 
 .bf-journey .bf-run-cameras {display:grid;gap:.6rem}
+
+.bf .bf-dropoff-plan {width:100%;min-width:0;white-space:normal;table-layout:fixed;margin:.7rem 0}
+.bf-dropoff-plan caption {text-align:left;font-size:1rem;font-weight:700;color:#173653;padding-bottom:.35rem}
+.bf .bf-dropoff-plan :is(th,td) {padding:.45rem .55rem;overflow-wrap:anywhere}
+.bf .bf-dropoff-plan th:first-child {text-align:left}
+.bf .bf-dropoff-plan :is(th,td):nth-child(n+2) {text-align:center;font-variant-numeric:tabular-nums}
+.bf .bf-dropoff-plan tbody :is(th,td) {font-size:1rem}

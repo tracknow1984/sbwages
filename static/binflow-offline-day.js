@@ -3,8 +3,22 @@
   let step;
   try { step = JSON.parse(sessionStorage.getItem('binflow.activeScan')); } catch (_) {}
   if (!step || step.page !== location.pathname + location.search ||
-      !/^\/binflow\/driver\/\d+\/day$/.test(location.pathname) ||
-      step.path !== location.pathname + '/scan-bin') return;
+      !/^\/binflow\/driver\/\d+\/day$/.test(location.pathname)) return;
+  if (step.dropoffPlan?.length) {
+    const plan = document.querySelector('#offline-dropoff-plan');
+    for (const [size, booked] of step.dropoffPlan) {
+      const row = document.createElement('li');
+      row.textContent = booked + ' × ' + size;
+      plan.querySelector('ul').append(row);
+    }
+    plan.hidden = false;
+  }
+  if (step.arrivalPending) {
+    document.querySelector('#instructions').textContent = 'Reconnect to confirm arrival and start scanning this stop.';
+    window.addEventListener('online', () => location.reload());
+    return;
+  }
+  if (step.path !== location.pathname + '/scan-bin') return;
   const form = document.querySelector('#offline-form');
   const meta = document.createElement('meta');
   meta.name = 'bf-scan-owner';

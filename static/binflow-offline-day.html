@@ -16,6 +16,10 @@
   <section class="bf-panel bf-pad">
     <h1>Offline scanner</h1>
     <p id="instructions">Reconnect and open your current scan step to start scanning.</p>
+    <section id="offline-dropoff-plan" hidden>
+      <h2>Bins booked for this stop</h2>
+      <ul></ul>
+    </section>
     <form hidden class="bf-form" id="offline-form">
       <label hidden id="materials">Material in this bin <select name="material_id" disabled></select></label>
       <button type="button" class="primary" data-camera-start>Scan QR with camera</button>

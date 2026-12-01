@@ -70,7 +70,9 @@ class DriverJourneyTests(unittest.TestCase):
         self.action('client-arrival',job_id=2)
         self.assertEqual(self.stage(),'deliver')
         self.assertEqual(self.scan('collect','BF000001').status_code,409)
-        self.scan('deliver','BF000003');self.scan('deliver','BF000004')
+        partial = self.scan('deliver','BF000003').json['html']
+        self.assertIn('<th scope="row">240 L</th><td>2</td><td><strong>1</strong>',partial)
+        self.scan('deliver','BF000004')
         self.assertEqual(self.stage(),'collect')
         rejected = self.post('/binflow/driver/1/day/scan-bin',dict(date=RUN_DATE,action='collect',code='BF000001'),follow=False)
         self.assertEqual(rejected.status_code,409)

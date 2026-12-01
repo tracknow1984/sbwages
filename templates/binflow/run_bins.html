@@ -1,4 +1,5 @@
 {% from 'binflow/icons.html' import icon %}
+{% if action == 'deliver' %}{% include 'binflow/stop_dropoff_plan.html' %}{% endif %}
 {% if (driver_demo or g.live_cycle) and scan_rows %}{% set next_bin=scan_rows[0] %}
 <button type="button" class="primary bf-next" data-demo-code="{{ next_bin.bin_code }}">Scan {{ next_bin.bin_code }}{% if driver_demo and action=='collect' %} · {{ g.bf_demo_practice[next_bin.bin_code][0] }}{% endif %}</button>
 {% endif %}

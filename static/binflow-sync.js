@@ -14,7 +14,13 @@
   // Keep only this tab's active scanning context, never its session token or client address.
   if (!offlineDay) {
     try { sessionStorage.removeItem('binflow.activeScan'); } catch (_) {}
-    if (form && /^\/binflow\/driver\/\d+\/day$/.test(location.pathname)) {
+    const driverDay = /^\/binflow\/driver\/\d+\/day$/.test(location.pathname);
+    const dropoffPlan = Array.from(document.querySelectorAll('[data-dropoff-plan] tbody tr'),
+      row => [row.cells[0].textContent, row.cells[1].textContent]);
+    const remember = step => {
+      try { sessionStorage.setItem('binflow.activeScan', JSON.stringify(step)); } catch (_) {}
+    };
+    if (driverDay && form) {
       const saveStep = () => {
         const fields = {};
         for (const key of ['truck_id', 'action', 'stop_id', 'date', 'scan_step']) {
@@ -24,12 +30,15 @@
         const material = form.querySelector('[data-pickup-material]');
         const step = {page: source, path: form.getAttribute('action'), owner, guided, fields,
           title: document.querySelector('.bf-action-card h1')?.textContent || fields.action,
+          dropoffPlan: fields.action === 'deliver' ? dropoffPlan : [],
           materials: material && Array.from(material.options, opt => [opt.value, opt.text]),
           material: material?.value};
-        try { sessionStorage.setItem('binflow.activeScan', JSON.stringify(step)); } catch (_) {}
+        remember(step);
       };
       saveStep();
       form.addEventListener('change', saveStep);
+    } else if (driverDay && dropoffPlan.length && document.querySelector('[data-run-stage="navigate"]')) {
+      remember({page: source, owner, arrivalPending: true, dropoffPlan});
     }
     document.addEventListener('submit', e => {
       if (e.target.getAttribute('action') === '/logout') {
@@ -184,7 +193,7 @@
     }).catch(reportStorage);
   });
   window.setInterval(resume, 15000);
-  if (form && 'serviceWorker' in navigator) {
+  if ((form || document.querySelector('[data-dropoff-plan]')) && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/binflow/driver/lunch-worker.js').catch(() => {});
   }
   resume();

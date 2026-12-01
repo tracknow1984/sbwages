@@ -1,0 +1,12 @@
+{% set deliveries = current_rows|selectattr('direction', 'equalto', 'deliver')|groupby('size_name') %}
+{% if deliveries %}
+<table class="bf-dropoff-plan" data-dropoff-plan>
+  <caption>Bins to drop at this stop</caption>
+  <thead><tr><th scope="col">Bin size</th><th scope="col">Booked</th><th scope="col">Left to confirm</th></tr></thead>
+  <tbody>
+    {% for size, bins in deliveries %}
+    <tr><th scope="row">{{ size }}</th><td>{{ bins|length }}</td><td><strong>{{ bins|rejectattr('delivered_at')|list|length }}</strong></td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
