@@ -43,7 +43,8 @@
     form.elements.shown_rate.disabled = false;
   }
   function estimate(routeChanged = false) {
-    const days = isLocal() ? 0 : lanes[[origin.value, destination.value].sort().join('-')];
+    const localRoute = isLocal() || (vehicle.value === 'SEMI TRAILER' && origin.value && origin.value === destination.value);
+    const days = localRoute ? 0 : lanes[[origin.value, destination.value].sort().join('-')];
     const other = anchor === pickup ? delivery : pickup;
     if (days == null) {
       if (routeChanged && suggested) suggested.value = '';
@@ -51,7 +52,7 @@
       hint.textContent = origin.value && destination.value ? 'Enter both dates for this route.' : 'Select a route to see its transit time.';
       return;
     }
-    hint.textContent = isLocal() ? 'Local delivery defaults to the pickup date.' : days + ' calendar days in either direction. You can adjust the estimated date.';
+    hint.textContent = localRoute ? 'Local delivery defaults to the pickup date.' : days + ' calendar days in either direction. You can adjust the estimated date.';
     if (anchor.valueAsDate && (routeChanged || !other.value || suggested === other)) {
       const date = anchor.valueAsDate;
       date.setUTCDate(date.getUTCDate() + (anchor === pickup ? days : -days));
@@ -79,7 +80,7 @@
     updatePrice();
   }
   vehicle.addEventListener('change', () => {
-    if (!isLocal() && origin.value === destination.value) destination.value = '';
+    if (!isLocal() && vehicle.value !== 'SEMI TRAILER' && origin.value === destination.value) destination.value = '';
     setVehicle();
     estimate(true);
   });
