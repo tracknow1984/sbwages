@@ -1,0 +1,2 @@
+{% set pictures=delivery_photos(job.id) %}{% if pictures %}<section class="bf-panel bf-pad"><h2>Drop-off photos</h2>
+{% for photo in pictures %}<figure><img class="bf-pod-photo" width="260" loading="lazy" src="{{ url_for('bf_delivery_photo',job_id=job.id,pid=photo.id) if current_user else url_for('bf_client_delivery_photo',token=job.pod_token,pid=photo.id) }}" alt="Drop-off at {{ job.site_name }}, photo {{ loop.index }}"><figcaption>{{ photo.created_at|display_datetime }}</figcaption></figure>{% endfor %}</section>{% endif %}

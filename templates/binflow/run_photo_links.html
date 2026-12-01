@@ -1,0 +1,3 @@
+{% if not driver_demo and (stage=='deliver' or last_dropoff) %}<div class="bf-panel bf-pad">
+{% if stage=='deliver' and current %}<a class="button secondary" href="{{ url_for('bf_delivery_photos',job_id=current.id) }}">Add drop-off photo (optional) · {{ current.site_name }}</a>{% endif %}
+{% if last_dropoff and (stage!='deliver' or not current or current.id!=last_dropoff.id) %}<a class="button secondary" href="{{ url_for('bf_delivery_photos',job_id=last_dropoff.id) }}">Last drop-off photos · {{ last_dropoff.site_name }}</a>{% endif %}</div>{% endif %}

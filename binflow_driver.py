@@ -308,3 +308,21 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
             return failure(error, 'bf_truck', truck_id=truck_id, job=jid)
 
     app.extensions['bf_scan'] = bf_truck_scan
+
+
+def booking_trucks(conn, state, day):
+    active = conn.execute('SELECT id,name,state FROM bf_trucks WHERE archived_at IS NULL ORDER BY name')
+    return [t for t in active if run_operating_state(conn,t['id'],day,t['state'])==state]
+
+
+def booking_truck(conn, tid, state, day, driver):
+    truck = next((t for t in booking_trucks(conn,state,day) if str(t['id'])==str(tid)), None)
+    if not truck: raise ValueError('Choose an active truck operating in the site’s state.')
+    ensure_run_unstarted(conn,truck['id'],day)
+    owners = {r[0] for r in conn.execute("""SELECT driver_id FROM bf_runs WHERE truck_id=?1 AND run_date=?2
+        UNION SELECT user_id FROM bf_workdays WHERE truck_id=?1 AND work_date=?2 AND finished_at IS NULL
+        UNION SELECT driver_id FROM bf_jobs WHERE truck_id=?1 AND scheduled_date=?2 AND status!='cancelled'
+        AND approval_status IN ('approved','pending')""",(truck['id'],day)) if r[0]}
+    if len(owners)>1 or (owners and driver and str(driver) not in {str(uid) for uid in owners}):
+        raise ValueError('That truck already has another driver on this date. Choose its assigned driver or a different truck.')
+    return truck, driver or next(iter(owners),None)

@@ -1,0 +1,4 @@
+<section class="bf-panel owner-card bf-driver-board" id="driver-status" data-driver-board="{{ url_for('bf_driver_board',state=state|default('')) }}">
+  <header><h2>Driver status today</h2><small data-board-fresh>Updates every 20 seconds</small></header>
+  <div data-board-rows>{% include 'binflow/driver_board_rows.html' %}</div>
+</section>

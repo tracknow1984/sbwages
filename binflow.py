@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from flask import abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
 from prestart_media import photo_jpeg, signature_png
-from binflow_driver import migrate_driver, register_driver
+from binflow_driver import migrate_driver, register_driver, booking_trucks, booking_truck
 import binflow_rollout
 import binflow_pickup_pricing
 import binflow_site_requests
@@ -112,6 +112,8 @@ def grams(raw, label='Weight'):
 
 
 def register_binflow(app, db, require):
+    import binflow_driver_board as driver_board
+    import binflow_delivery_photos as dropoff
     from binflow_demo import install_demo_database
     from binflow_resume import install_resume
     install_resume(app, db)
@@ -129,6 +131,8 @@ def register_binflow(app, db, require):
         migrate_runs(db())
         migrate_acceptance(db())
         migrate_workdays(db())
+        driver_board.migrate(db())
+        dropoff.migrate(db())
         migrate_gps(db())
         migrate_portal(db())
         binflow_pickup_pricing.migrate(db())
@@ -393,11 +397,13 @@ def register_binflow(app, db, require):
                     warehouse_full=sum(b['status'] in ('received','weighed') for b in group)))
         by_size = [dict(name=s['name'], total=sum(b['size_id'] == s['id'] for b in stock), available=sum(b['size_id'] == s['id'] and b['status'] == 'empty' and not b['reserved_job'] for b in stock), at_client=sum(b['size_id'] == s['id'] and b['status'] in ('at_client','full') for b in stock)) for s in sizes]
         net = db().execute('SELECT COALESCE(SUM(i.net_g),0) FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id WHERE i.weighed_at IS NOT NULL' + (' AND j.state=?' if state else ''), args).fetchone()[0]
-        return render('dashboard', section='overview', state=state, stock=stock, counts=counts, state_rows=state_rows, by_size=by_size, net=net,
+        return render('dashboard', section='overview', driver_board=driver_board.board(db(),now(),state), state=state, stock=stock, counts=counts, state_rows=state_rows, by_size=by_size, net=net,
                       pending_transfers=awaiting_confirmation(db(), state),
                       request_dashboard=True,**request_queue(db(),state,request.args.get('requests','all'),limit=12),
                       client_count=db().execute('SELECT COUNT(*) FROM bf_clients').fetchone()[0], warehouse_count=db().execute("SELECT COUNT(*) FROM bf_locations WHERE kind='warehouse'").fetchone()[0])
 
+    driver_board.register(app,db,require,now)
+    dropoff.register(app,db,access,render,job,success,failure,now)
     binflow_site_requests.register(app, db, access, render, now, actor)
     binflow_pickup_pricing.register(app, db, require, render, success, failure, now, actor)
     from binflow_road_routes import register as register_road_routes
@@ -766,7 +772,10 @@ def register_binflow(app, db, require):
                 from binflow_stop_exceptions import ensure_day_open
                 ensure_day_open(db(),site['state'],scheduled.isoformat())
                 driver = request.form.get('driver_id', '')
-                if driver and not eligible_driver(db(), driver, site['state']):
+                selected_truck = None
+                if empty_delivery and request.form.get('truck_id'):
+                    selected_truck, driver = booking_truck(db(),request.form['truck_id'],site['state'],scheduled.isoformat(),driver)
+                if driver and not eligible_driver(db(),driver,site['state']):
                     raise ValueError('Choose an active driver or contractor allocated to this state, or a manager.')
                 if purpose == 'scheduled_pickup' and not request.form.getlist('collect'):
                     raise ValueError('Select at least one bin to collect for this scheduled pickup.')
@@ -830,6 +839,9 @@ def register_binflow(app, db, require):
                     row['shortfall'] = max(0,row['recommended']-row['selected'])
                 stamp=now()
                 db().execute("UPDATE bf_jobs SET scan_mode=1,bin_plan=?,pod_client_id=?,approval_status='pending',submitted_at=?,nested_rollout=? WHERE id=?", (json.dumps(loading),site['client_id'],stamp,nested_rollout,jid))
+                if selected_truck:
+                    db().execute('UPDATE bf_jobs SET truck_id=?,vehicle=? WHERE id=?',
+                                 (selected_truck['id'],selected_truck['name'],jid))
                 allocation_history(db(),jid,'Allocation submitted',actor(),g.user['id'],stamp)
                 if empty_delivery:
                     from binflow_rollout_stock import schedule_slots
@@ -854,6 +866,7 @@ def register_binflow(app, db, require):
                 return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
+                               truck_id=request.form.get('truck_id') if empty_delivery else None,driver_id=request.form.get('driver_id') if empty_delivery else None,
                                rollout_stacking='yes' if empty_delivery and 'yes' in request.form.getlist('rollout_stacking') else None,
                                **{'register_'+k: v for k,v in rollout_register.items()})
         try:
@@ -913,7 +926,7 @@ def register_binflow(app, db, require):
             defaults['collect'].add(collection_request['bin_id'])
         from binflow_calendar_limits import preview
         capacity_preview=preview(db(),allocation_state or (site['state'] if site else ''),plan_date)
-        return render('new_job', section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
+        return render('new_job', booking_trucks=booking_trucks(db(),site['state'],plan_date) if empty_delivery and site else [],section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
                       source_profiles=source_profiles(db(), site['id']) if site else [])
 
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')
@@ -1375,6 +1388,14 @@ def register_binflow(app, db, require):
             image = PILImage.open(io.BytesIO(j['photo'])); width,height=image.size
             scale = min(150*mm/width,80*mm/height)
             story += [Spacer(1,4*mm),p('Collection evidence','Heading3'),Image(io.BytesIO(j['photo']),width=width*scale,height=height*scale)]
+        if not example:
+            from PIL import Image as PILImage
+            for picture in db().execute('SELECT jpeg FROM bf_delivery_photos WHERE job_id=? ORDER BY id',(j['id'],)):
+                jpeg = picture['jpeg']
+                with PILImage.open(io.BytesIO(jpeg)) as photo:
+                    scale = min(150*mm/photo.width,80*mm/photo.height)
+                    story.append(KeepTogether([p('Drop-off photo','Heading3'),
+                        Image(io.BytesIO(jpeg),width=photo.width*scale,height=photo.height*scale)]))
         if j['notes']:
             story += [Spacer(1,3*mm),p('Notes: ' + j['notes'])]
         story += [Spacer(1,5*mm),p('Times are recorded in Australia/Brisbane time. Net weight = gross weight less empty-bin tare. A driver-only confirmation is not a client signature.')]

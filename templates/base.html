@@ -6,6 +6,9 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block browser_title %}{{ "BinFlow · SB Empire" if bf_surface else "SB EMPIRE · Staff, Timesheets & Operations" }}{% endblock %}</title>
+  {% if request.endpoint in ('admin_dashboard','bf_dashboard') %}<link rel="stylesheet" href="{{ url_for('static',filename='binflow-driver-board.css') }}">{% endif %}
+  {% if current_user and ('driver' in staff_workspaces or driver_mode) and not driver_demo and not session.get('live_test_driver') %}<meta name="bf-driver-presence" content="{{ csrf_token() }}">{% endif %}
+  {% if request.endpoint in ('admin_dashboard','bf_dashboard') or current_user and ('driver' in staff_workspaces or driver_mode) %}<script defer src="{{ url_for('static',filename='binflow-driver-board.js') }}"></script>{% endif %}
   <meta name="description" content="{{ 'BinFlow bin management, collections, driver runs and warehouse operations.' if bf_surface else 'SB EMPIRE staff, timesheets and operations.' }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   {% if request.endpoint in ('admin_dashboard','bf_dashboard') %}<link rel="stylesheet" href="{{ url_for('static', filename='transfer-confirmations.css') }}">{% endif %}

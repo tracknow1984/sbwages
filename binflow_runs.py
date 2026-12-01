@@ -314,7 +314,12 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
         if data['run']['driver_id']: assigned.add(data['run']['driver_id'])
         can_accept=not assigned or assigned=={g.user['id']}
         last_inspection = db().execute('SELECT MAX(id) FROM bf_run_inspections WHERE truck_id=?',(truck_id,)).fetchone()[0] if session_key else None
-        return render('run',last_inspection=last_inspection or 0,journey_mode=data['simple_flow'],section='driver',driver_mode=True,run_date=run_date,today=today(),truck_checks=TRUCK_CHECKS,declaration=DECLARATION,
+        latest=db().execute("""SELECT j.id,j.site_name FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id
+            WHERE j.truck_id=? AND j.scheduled_date=? AND j.schedule_live=1 AND j.approval_status='approved'
+            AND j.status!='cancelled' AND j.pod_signed_at IS NULL AND j.pod_deleted_at IS NULL
+            AND i.direction='deliver' AND i.delivered_at IS NOT NULL
+            ORDER BY i.delivered_at DESC,j.run_order DESC,i.id DESC LIMIT 1""",(truck_id,run_date)).fetchone()
+        return render('run',last_dropoff=latest,last_inspection=last_inspection or 0,journey_mode=data['simple_flow'],section='driver',driver_mode=True,run_date=run_date,today=today(),truck_checks=TRUCK_CHECKS,declaration=DECLARATION,
                       submission_token=session_key,loading=load_plan(db(),truck_id,run_date),can_accept=can_accept,
                       manifest_version=manifest(db(),truck_id,run_date)[2],
                       acceptance_history=db().execute('SELECT * FROM bf_run_acceptance_history WHERE truck_id=? AND run_date=? ORDER BY id',(truck_id,run_date)).fetchall(),**data)
@@ -544,6 +549,9 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
     def bf_run_state(truck_id):
         try:
             data=data_for(truck_id,request.args.get('date',today()))
+            from binflow_driver_board import presence
+            presence(db(),g.user)
+            db().commit()
             return jsonify(stage=data['stage'],step_key=data['step_key'],remaining=data['remaining'],current=data['current']['id'] if data['current'] else None,
                            version=manifest(db(),truck_id,request.args.get('date',today()))[2])
         except ValueError as error:

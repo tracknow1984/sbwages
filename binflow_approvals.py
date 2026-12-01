@@ -59,6 +59,14 @@ def register_approvals(app,db,access,require,allowed,render,job,items,bins,event
         if (not rows and not planned(db(),job_id)) or any(i['loaded_at'] or i['delivered_at'] or i['picked_up_at'] or i['weighed_at'] for i in rows):
             raise ValueError('This allocation has unexpected movements. Review its docket before continuing.')
         if decision=='approve':
+            if j['truck_id'] and planned(db(),job_id):
+                from binflow_driver import booking_truck
+                from binflow_acceptance import schedule_changed
+                _,owner = booking_truck(db(),j['truck_id'],j['state'],j['scheduled_date'],j['driver_id'])
+                if owner and not j['driver_id']:
+                    db().execute('UPDATE bf_jobs SET driver_id=? WHERE id=?',(owner,job_id))
+                if j['schedule_live']:
+                    schedule_changed(db(),j['truck_id'],j['scheduled_date'],g.user['id'],actor(),now(),'Rollout approved: '+j['code'])
             from binflow_permissions import eligible_driver
             if j['driver_id'] and not eligible_driver(db(),j['driver_id'],j['state']):
                 raise ValueError('The proposed driver no longer has transport access for this state. Reject and revise this allocation.')
@@ -97,7 +105,7 @@ def register_approvals(app,db,access,require,allowed,render,job,items,bins,event
             db().execute('BEGIN IMMEDIATE')
             if not apply_review(job_id,decision,notes):
                 return success('This allocation has already been '+('approved' if decision=='approve' else 'rejected')+'.','bf_job',job_id=job_id)
-            return success('Allocation approved. Choose a truck to schedule the run.' if decision=='approve' else
+            return success(('Allocation approved. Truck assigned.' if job(job_id)['truck_id'] else 'Allocation approved. Choose a truck to schedule the run.') if decision=='approve' else
                 'Allocation rejected. Bins are available again; the reason is saved.','bf_job',job_id=job_id)
         except ValueError as error:
             return failure(error,'bf_job',job_id=job_id)

@@ -341,6 +341,13 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
         url=app.config['APP_URL'].rstrip('/')+url_for('bf_pod_record',token=token)
         return send_file(io.BytesIO(qr_bytes(url)),mimetype='image/png')
 
+    @app.get('/binflow/pod/<token>/drop-off/<int:pid>.jpg')
+    def bf_client_delivery_photo(token,pid):
+        from binflow_delivery_photos import image
+        j,account,ok=authorised(token)
+        if not ok: abort(403)
+        return image(db(),j['id'],pid)
+
     @app.get('/binflow/pod/<token>/signature.png')
     def bf_pod_signature(token):
         j,account,ok=authorised(token)

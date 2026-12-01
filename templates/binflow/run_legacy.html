@@ -40,6 +40,7 @@
 {% include 'binflow/run_warehouse_handover.html' %}
 {% elif stage=='planned' %}<section class="bf-panel bf-pad"><h2>Scheduled for {{ run_date|display_date }}</h2><p>Your prestart and scanning will be available on the day.</p></section>
 {% else %}<section class="bf-panel bf-pad"><h2>No stops scheduled</h2><p>Your prestart is saved. Ask the office to assign today’s jobs to this truck, then refresh.</p><a class="button secondary bf-next" href="{{ url_for('bf_run',truck_id=truck.id,date=run_date) }}">Refresh schedule</a></section>{% if workday %}<a href="{{ url_for('bf_workday',summary='1') }}">Day summary / finish work</a>{% endif %}{% endif %}
+{% include 'binflow/run_photo_links.html' %}
 {% if action %}
 <script src="{{ url_for('static',filename='vendor/jsQR.min.js') }}" defer></script><script src="{{ url_for('static',filename='binflow-scan-feedback.js') }}" defer></script><script src="{{ url_for('static',filename='binflow-driver.js') }}" defer></script>
 <section class="bf-panel bf-pad" id="driver-scanner" data-driver-scanner><form method="post" action="{{ url_for('bf_run_scan',truck_id=truck.id) }}" class="bf-form" data-scan-form data-guided="{{ stage }}">

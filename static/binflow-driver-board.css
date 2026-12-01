@@ -1,0 +1,8 @@
+.bf-driver-board {padding:1rem;margin:1rem 0}
+.bf-driver-board header {display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.bf-driver-board .bf-table-wrap {overflow-x:auto}
+.bf-driver-board table {width:100%;border-collapse:collapse}
+.bf-driver-board td,.bf-driver-board th {padding:.65rem;text-align:left;border-bottom:1px solid #d6e1e7}
+.bf-driver-board small {display:block;color:#485d70}
+.bf-driver-board .driver-online {color:#126944;font-weight:700}
+.bf-driver-board h3 {margin:1rem 0 .4rem}

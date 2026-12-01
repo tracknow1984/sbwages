@@ -1,4 +1,5 @@
 """Server-side Wialon Hosting connection and observed circular geofences."""
+import binflow_arrivals as arrivals
 import base64
 import hashlib
 import json
@@ -42,6 +43,7 @@ def migrate_gps(conn):
         inside INTEGER NOT NULL,position_time INTEGER NOT NULL,observed_at TEXT NOT NULL,
         UNIQUE(truck_id,location_id,position_time));
     ''')
+    arrivals.migrate(conn)
     if 'display_unit_ids' not in {row[1] for row in conn.execute('PRAGMA table_info(bf_gps_config)')}:
         conn.execute('ALTER TABLE bf_gps_config ADD COLUMN display_unit_ids TEXT')
 
@@ -127,8 +129,10 @@ def store_units(conn, units, stamp):
             old=conn.execute('SELECT * FROM bf_geofence_observations WHERE truck_id=? AND location_id=?',(truck['truck_id'],fence['location_id'])).fetchone()
             if old and old['position_time']>=truck['position_time']: continue
             if not old or old['inside']!=inside:
-                conn.execute('INSERT OR IGNORE INTO bf_geofence_events(truck_id,location_id,inside,position_time,observed_at) VALUES(?,?,?,?,?)',
+                inserted=conn.execute('INSERT OR IGNORE INTO bf_geofence_events(truck_id,location_id,inside,position_time,observed_at) VALUES(?,?,?,?,?)',
                              (truck['truck_id'],fence['location_id'],inside,truck['position_time'],stamp))
+                if inside and inserted.rowcount:
+                    arrivals.enqueue(conn,inserted.lastrowid,fence['location_id'])
             conn.execute('''INSERT INTO bf_geofence_observations(truck_id,location_id,inside,position_time) VALUES(?,?,?,?)
                 ON CONFLICT(truck_id,location_id) DO UPDATE SET inside=excluded.inside,position_time=excluded.position_time''',
                 (truck['truck_id'],fence['location_id'],inside,truck['position_time']))
@@ -236,23 +240,44 @@ def register_gps(app, db, access, require, render, success, failure, now, actor)
         if not location: abort(404)
         if request.method=='POST':
             try:
-                db().execute('BEGIN IMMEDIATE')
+                if request.form.get('action')=='connect_google':
+                    arrivals.connect(db(),location,request.form.get('api_key','').strip())
+                    return success('Google address lookup connected.','bf_geofence',location_id=location_id)
                 if request.form.get('action')=='remove':
-                    db().execute('DELETE FROM bf_geofences WHERE location_id=?',(location_id,))
+                    with db():
+                        db().execute('DELETE FROM bf_geofence_observations WHERE location_id=?',(location_id,))
+                        db().execute('DELETE FROM bf_geofences WHERE location_id=?',(location_id,))
                 else:
-                    lat=float(request.form.get('latitude',''));lon=float(request.form.get('longitude',''));radius=int(request.form.get('radius_m',''))
-                    if not math.isfinite(lat) or not math.isfinite(lon) or not -90<=lat<=90 or not -180<=lon<=180 or not 25<=radius<=5000:
-                        raise ValueError('Enter valid coordinates and a radius between 25 and 5,000 metres.')
-                    db().execute('''INSERT INTO bf_geofences(location_id,latitude,longitude,radius_m,updated_at,updated_by) VALUES(?,?,?,?,?,?)
-                        ON CONFLICT(location_id) DO UPDATE SET latitude=excluded.latitude,longitude=excluded.longitude,
-                        radius_m=excluded.radius_m,updated_at=excluded.updated_at,updated_by=excluded.updated_by''',
-                        (location_id,lat,lon,radius,now(),actor()))
-                db().execute('DELETE FROM bf_geofence_observations WHERE location_id=?',(location_id,))
+                    arrivals.save(db(),location,request.form,now(),actor())
                 return success('Site geofence updated.','bf_geofence',location_id=location_id)
-            except (ValueError,TypeError):
-                return failure(ValueError('Enter valid latitude, longitude and a radius of 25–5,000 metres.'),'bf_geofence',location_id=location_id)
+            except ValueError as error:
+                return failure(error,'bf_geofence',location_id=location_id)
         fence=db().execute('SELECT * FROM bf_geofences WHERE location_id=?',(location_id,)).fetchone()
-        return render('geofence',section='setup',location=location,fence=fence)
+        prefs=db().execute('SELECT * FROM bf_fence_settings WHERE location_id=?',(location_id,)).fetchone()
+        return render('geofence',section='setup',location=location,fence=fence,prefs=prefs,
+                      profile_email=arrivals.profile_email(db(),location_id),maps_ready=bool(arrivals.geocode_key(db())))
+
+    def monitor():
+        while True:
+            time.sleep(30)
+            try:
+                with app.app_context():
+                    if db().execute('SELECT 1 FROM bf_geofences LIMIT 1').fetchone():
+                        refresh()
+                    arrivals.send_due(db(),app.config)
+            except Exception:
+                app.logger.exception('BinFlow arrival monitor could not complete this poll')
+
+    if not app.testing:
+        with app.app_context():
+            google=bool(arrivals.geocode_key(db()))
+            fleet=bool(db().execute('SELECT 1 FROM bf_gps_config WHERE id=1').fetchone())
+            links=db().execute('SELECT COUNT(*) FROM bf_truck_gps').fetchone()[0]
+            smtp=bool(app.config['SMTP_HOST'] and app.config['SMTP_FROM'])
+            logger=app.logger.info if google and fleet and smtp else app.logger.warning
+            logger('BinFlow arrival connections: Google key=%s, Wialon=%s, linked trucks=%s, email configured=%s',
+                   google,fleet,links,smtp)
+        threading.Thread(target=monitor,name='binflow-arrivals',daemon=True).start()
 
     @app.get('/binflow/gps/status')
     @access

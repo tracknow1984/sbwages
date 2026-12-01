@@ -85,6 +85,8 @@ def register_portal(app, db, access, require, render, success, failure, now, act
             matched=check_password_hash(account['password_hash'] if account else app.config['DUMMY_HASH'],request.form.get('password','')[:200])
             if account and account['active'] and matched:
                 pod_next=session.get('binflow_next','')
+                from binflow_driver_board import presence
+                presence(db(),g.user,logout=True)
                 session.clear()
                 session.update(bf_client_uid=account['id'],bf_client_version=account['auth_version'],csrf=secrets.token_urlsafe(32))
                 session.permanent=True

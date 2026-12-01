@@ -30,6 +30,7 @@
 {% if job.status=='received' or (job.scan_mode and job.status=='collected') %}
 {% include 'binflow/docket_weigh_in.html' %}
 {% endif %}
+{% if not driver_demo %}{% if can_add_delivery_photos(job) %}<p><a class="button secondary" href="{{ url_for('bf_delivery_photos',job_id=job.id) }}">Add drop-off photo (optional)</a></p>{% endif %}{% include 'binflow/dropoff_gallery.html' %}{% endif %}
 {% include 'binflow/pod_finalisation.html' %}
 {% if job.status=='complete' %}<div class="bf-complete"><span>✓</span><div><h2>{{ "POD signed off" if pod_final(job) else "Weighing complete · sign-off required" }}</h2><p>{{ net|bfkg }} kg net recorded. {{ "Download the signed client POD above." if pod_final(job) else "Review the warehouse weights and sign off above to finalise the POD." }} Full bins remain in warehouse stock until their contents are processed.</p></div></div>{% endif %}
 {% if approval_history %}<details class="bf-panel bf-pad"><summary>Allocation history</summary><div class="bf-table-wrap"><table><thead><tr><th>Date & time</th><th>Action</th><th>Staff member</th><th>Notes</th></tr></thead><tbody>{% for h in approval_history %}<tr><td>{{ h.created_at|bfstamp }}</td><td>{{ h.action }}</td><td>{{ h.actor }}</td><td>{{ h.notes or '—' }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}

@@ -1,0 +1,9 @@
+{% extends 'binflow/layout.html' %}{% block title %}Drop-off photos{% endblock %}{% block subtitle %}{{ job.site_name }} · {{ job.code }}{% endblock %}{% block body %}
+{% if binflow_driver and job.truck_id %}<a class="button secondary" href="{{ url_for('bf_run',truck_id=job.truck_id,date=job.scheduled_date) }}">Continue driver day</a>{% else %}<a href="{{ url_for('bf_job',job_id=job.id) }}">Back to docket</a>{% endif %}
+{% if can_add_delivery_photos(job) %}<section class="bf-panel bf-pad"><h2>Add a drop-off photo</h2><p>Photos are optional and appear on this stop’s POD. You can add another after saving.</p>
+<form method="post" enctype="multipart/form-data" class="bf-form" data-dropoff-upload><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<label>Take a photo<input type="file" accept="image/*" capture="environment" name="camera"></label>
+<label>Or choose a saved photo<input type="file" accept="image/*" name="gallery"></label>
+<button class="primary">Save photo to POD</button><span role="status"></span></form></section>
+<script defer src="{{ url_for('static',filename='binflow-dropoff-photo.js') }}"></script>{% endif %}
+{% include 'binflow/dropoff_gallery.html' %}{% endblock %}

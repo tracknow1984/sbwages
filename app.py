@@ -271,6 +271,8 @@ def create_app(test_config=None):
             request.max_content_length = 4 * 1024 * 1024
         elif request.endpoint == 'save_public_blocktexx_questions':
             request.max_content_length = 512 * 1024
+        elif request.endpoint=='bf_delivery_photos':
+            request.max_content_length = 12 * 1024 * 1024
         elif request.endpoint in ('bf_job_action',):
             request.max_content_length = 8 * 1024 * 1024
         elif request.endpoint == 'tx_handling':
@@ -492,8 +494,11 @@ def create_app(test_config=None):
             matched = check_password_hash(hashed, request.form.get('password', ''))
             if user and matched and user['status'] == 'active':
                 binflow_next = session.get('binflow_next', '')
+                from binflow_driver_board import presence
+                presence(db(),g.user,logout=True)
                 session.clear()
                 session.update(uid=user['id'], version=user['auth_version'])
+                presence(db(),user)
                 session.permanent = True
                 db().execute('DELETE FROM login_attempts WHERE key IN (?,?)', (key, ipkey))
                 db().commit()
@@ -527,6 +532,9 @@ def create_app(test_config=None):
 
     @app.post('/logout')
     def logout():
+        from binflow_driver_board import presence
+        presence(db(),g.user,logout=True)
+        db().commit()
         session.clear()
         return redirect(url_for('index'))
 
@@ -1561,7 +1569,10 @@ def create_app(test_config=None):
         conn = db()
         with conn:
             conn.execute('BEGIN')
+            from binflow_driver_board import board
+            from binflow import now as binflow_now
             overview = owner_overview(conn, business_date, request.args.get('dispatch'))
+            overview['driver_board'] = board(conn,binflow_now())
             overview['fleet_notice_count'] = len(fleet_assets.due_notices(conn, business_date.isoformat()))
             documents = document_rows(limit=10)
             requests = leave_rows(pending=True, limit=10)

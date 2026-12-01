@@ -7,6 +7,7 @@ WORKING_STATES = ('QLD', 'NSW', 'VIC', 'SA', 'WA', 'ACT')
 # Supporting routes belong to Driver day or Daily PODs.
 # New operations routes remain office-only until explicitly reviewed here.
 DRIVER_ENDPOINTS = frozenset({
+    'bf_delivery_photos','bf_delivery_photo',
     'bf_live_restart','bf_live_labels','bf_live_label_qr','bf_week_schedule', 'bf_week_schedule_version',
     'bf_accept_overview', 'bf_overview_state', 'bf_workday_break', 'bf_clock_state', 'bf_test_prestart',
     'bf_demo_cycle', 'bf_demo_docket', 'bf_demo_start', 'bf_demo_labels', 'bf_demo_qr', 'bf_demo_inbound',
@@ -19,7 +20,7 @@ DRIVER_ENDPOINTS = frozenset({
 
 
 WAREHOUSE_ENDPOINTS = frozenset({
-    'bf_warehouse_messages', 'bf_warehouse_reply', 'bf_warehouse_disposition', 'bf_warehouse_message_attachment',
+    'bf_delivery_photos','bf_delivery_photo','bf_warehouse_messages', 'bf_warehouse_reply', 'bf_warehouse_disposition', 'bf_warehouse_message_attachment',
     'bf_live_restart','bf_live_labels','bf_live_label_qr','bf_warehouse', 'bf_receive_unused','bf_phone_weigh', 'bf_warehouse_scan', 'bf_bin_weigh', 'bf_job', 'bf_weigh', 'bf_pod', 'bf_pod_pdf',
     'bf_pod_materials', 'bf_pod_sign', 'bf_daily_pods', 'bf_pod_record', 'bf_pod_qr',
     'bf_pod_signature', 'bf_pod_journey', 'bf_evidence', 'bf_qr_image',
