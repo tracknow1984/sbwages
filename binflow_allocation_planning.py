@@ -37,7 +37,7 @@ def point(conn, location, geo, suburb=''):
     return None,'Location to confirm'
 
 
-def ordered_sites(conn, sites, warehouse):
+def ordered_sites(conn, sites, warehouse, closest_first=False):
     geo=dict(points=dict(geography()['points']))
     people={p['id']:p for p in clients(conn) if p['id']}
     sites=[dict(s) for s in sites]
@@ -73,7 +73,7 @@ def ordered_sites(conn, sites, warehouse):
                     geo_key=key,location_basis=basis,large=profile['large'] if profile else 0,small=profile['small'] if profile else 0,
                     other_sizes=[q['name'] for q in profile['quantities'] if q['litres'] not in (240,1100)] if profile else [])
         result.append(item)
-    result.sort(key=lambda r:(r['distance_km'] is None,-(r['distance_km'] or 0),r['client_name'].casefold(),r['name'].casefold()))
+    result.sort(key=lambda r:(r['distance_km'] is None,(1 if closest_first else -1)*(r['distance_km'] or 0),r['client_name'].casefold(),r['name'].casefold()))
     return result,geo,depot_key
 
 
