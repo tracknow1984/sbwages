@@ -215,9 +215,10 @@ def parse_booking(form, client=False, previous=None, billing_name=None):
     same_state = PLACES[origin][1] == PLACES[destination][1]
     if local and not same_state:
         raise ValueError('Local RIGID transfers require pickup and delivery in the same state.')
-    if not local and same_state:
+    local_semi = same_state and data['vehicle'] == 'SEMI TRAILER'
+    if not local and same_state and not local_semi:
         raise ValueError('Choose a pickup and delivery in different states.')
-    days = 0 if local else route_days(origin, destination)
+    days = 0 if local or local_semi else route_days(origin, destination)
     try:
         pickup = dated(data['pickup_date']) if data['pickup_date'] else None
         delivery = dated(data['delivery_date']) if data['delivery_date'] else None
