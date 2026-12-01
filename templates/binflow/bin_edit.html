@@ -1,7 +1,8 @@
 {% extends 'binflow/layout.html' %}
-{% block title %}Edit bin location{% endblock %}
+{% block title %}Edit bin record{% endblock %}
 {% block subtitle %}{{ b.code }} · {{ b.size_name }} · {{ b.state }} pool{% endblock %}
 {% block body %}
+  {% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
 <div class="bf-columns equal">
   <section class="bf-panel bf-pad">
     <h2>Current location</h2>
@@ -14,7 +15,6 @@
   </section>
   <section class="bf-panel bf-pad">
     <h2>Update location</h2>
-    {% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
     {% if blocked %}
       <p>This bin is reserved, in transit or awaiting weighing. Complete or cancel its active docket before editing its location.</p>
     {% else %}
@@ -41,4 +41,21 @@
     {% endif %}
   </section>
 </div>
+{% if sizes %}
+<section class="bf-panel bf-pad">
+  <h2>Correct bin size</h2>
+  <form method="post" class="bf-form">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="version" value="{{ version }}">
+    <input type="hidden" name="action" value="size">
+    <label>New bin size and standard empty tare
+      <select name="size_id" required>
+        <option value="">Choose a size</option>
+        {% for size in sizes if size.id != b.size_id %}<option value="{{ size.id }}">{{ size.name }} · {{ size.default_tare_g|bfkg }} kg</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="primary">Save bin size</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

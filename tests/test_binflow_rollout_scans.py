@@ -99,6 +99,38 @@ class RolloutScanTests(unittest.TestCase):
         self.assertEqual(self.stage(),'navigate_depot')
         self.assertTrue(all(r['client_name'] is None for r in json.loads(self.rows('SELECT onboard_manifest FROM bf_runs WHERE truck_id=1')[0]['onboard_manifest'])))
 
+    def test_office_corrects_size_of_a_pooled_empty_on_the_truck(self):
+        self.prepare_run()
+        for code in ('BF000005', 'BF000006', 'BF000007'):
+            self.assertTrue(self.scan('load', code).json['ok'])
+        self.action('depart')
+        self.action('client-arrival', job_id=3)
+        route = '/binflow/bins/5/edit'
+        self.assertEqual(self.client.get(route).status_code, 403)
+        driver = self.client
+        self.client = self.app.test_client()
+        self.login()
+        self.assertIn('Save bin size', self.client.get(route).text)
+        original = self.rows('SELECT * FROM bf_bins WHERE id=5')[0]
+        loads = self.rows('SELECT * FROM bf_rollout_loads')
+        slots = self.rows('SELECT * FROM bf_rollout_slots')
+        version = self.rows('SELECT MAX(id) AS id FROM bf_events WHERE bin_id=5')[0]['id']
+        form = dict(action='size', size_id=3, version=version)
+        self.assertEqual(self.post(route, dict(form, version=0)).status_code, 400)
+        self.assertEqual(self.post(route, dict(form, size_id=999)).status_code, 400)
+        self.assertIn('BF000005 updated to 1100 L.', self.post(route, form).text)
+        tare = self.rows('SELECT default_tare_g FROM bf_sizes WHERE id=3')[0]['default_tare_g']
+        self.assertEqual(self.rows('SELECT * FROM bf_bins WHERE id=5')[0],
+                         dict(original, size_id=3, tare_g=tare))
+        self.assertEqual(self.rows('SELECT * FROM bf_rollout_loads'), loads)
+        self.assertEqual(self.rows('SELECT * FROM bf_rollout_slots'), slots)
+        self.assertIn('already 1100 L', self.post(route, form).text)
+        self.assertEqual(len(self.rows("SELECT * FROM bf_events WHERE bin_id=5 AND event='Bin size corrected'")), 1)
+        self.client = driver
+        self.assertTrue(self.scan('deliver', 'BF000005').json['ok'])
+        self.assertEqual(self.rows('SELECT bin_code,size_name,tare_g FROM bf_job_bins WHERE bin_id=5'),
+                         [dict(bin_code='BF000005', size_name='1100 L', tare_g=tare)])
+
     def test_qr_scan_reports_whether_a_movement_was_saved_for_audio_feedback(self):
         self.prepare_run()
         with self.client.session_transaction() as session:

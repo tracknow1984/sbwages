@@ -601,11 +601,29 @@ def register_binflow(app, db, require):
         b = stock[0]
         version = db().execute('SELECT COALESCE(MAX(id),0) FROM bf_events WHERE bin_id=?', (bin_id,)).fetchone()[0]
         blocked = bool(b['reserved_job'] or b['status'] in ('transit', 'received'))
+        can_resize = not b['reserved_job'] and (b['status'] == 'empty' or
+            (b['status'] == 'transit' and b['truck_id'] and b['truck_load'] == 'empty'))
         selected = request.form.get('location_id', str(b['location_id'] or ''))
         notes = request.form.get('notes', '')
         error = None
         if request.method == 'POST':
             try:
+                if request.form.get('action') == 'size':
+                    if not can_resize:
+                        raise ValueError('Size corrections require an empty bin with no active docket.')
+                    size = db().execute('SELECT * FROM bf_sizes WHERE id=?', (integer('size_id'),)).fetchone()
+                    if not size:
+                        raise ValueError('Choose a size from the bin register.')
+                    if size['id'] == b['size_id']:
+                        return success(f"{b['code']} is already {size['name']}.", 'bf_bin', bin_id=bin_id)
+                    if request.form.get('version') != str(version):
+                        raise ValueError('This bin changed. Review the current details before saving its size.')
+                    db().execute('UPDATE bf_bins SET size_id=?,tare_g=? WHERE id=?',
+                                 (size['id'], size['default_tare_g'], bin_id))
+                    event(bin_id, 'Bin size corrected', notes=(
+                        f"{b['size_name']} → {size['name']}. Empty tare {kg(b['tare_g'])} kg → "
+                        f"{kg(size['default_tare_g'])} kg."))
+                    return success(f"{b['code']} updated to {size['name']}.", 'bf_bin', bin_id=bin_id)
                 if blocked:
                     raise ValueError('This bin is linked to an active movement. Complete or cancel its docket before editing its location.')
                 target = location(integer('location_id'))
@@ -638,6 +656,7 @@ def register_binflow(app, db, require):
         choices = db().execute('''SELECT l.*,c.name AS client_name FROM bf_locations l
             LEFT JOIN bf_clients c ON c.id=l.client_id WHERE l.state=? ORDER BY l.kind DESC,c.name,l.name''', (b['state'],)).fetchall()
         return render('bin_edit', section='bins', b=b, version=version, blocked=blocked,
+                      sizes=db().execute('SELECT * FROM bf_sizes ORDER BY litres,name').fetchall() if can_resize else [],
                       locations=choices, selected=selected, notes=notes, error=error), 400 if error else 200
 
     def qr_url(token):
