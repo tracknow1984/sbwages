@@ -46,6 +46,47 @@ class CalendarLimitsTests(unittest.TestCase):
         self.booking(site=4,bins=(3,),day='2026-12-01')
         self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')),2)
 
+    def test_nested_rollout_is_opt_in_and_collections_keep_their_space_checks(self):
+        self.prepare(capacity=1)
+        with self.connection() as conn:
+            conn.execute("""INSERT OR IGNORE INTO bf_site_profiles(location_id,version,updated_at,updated_by)
+                VALUES(3,1,'now','Office')""")
+        form = '/binflow/pickups/new?purpose=empty_delivery&site=3&date=2026-12-02'
+        page = self.client.get(form).text
+        checkbox = re.search(r'<input type="checkbox" name="rollout_stacking"[^>]*>', page)[0]
+        self.assertNotIn('checked', checkbox)
+        self.assertIn('/admin/prestart/assets', page)
+        self.assertNotIn('name="rollout_stacking"', self.client.get('/binflow/pickups/new?site=3').text)
+        delivery = dict(purpose='empty_delivery', **{'rollout_qty_'+str(self.large): '5'})
+        for day in ('2026-12-02', '2026-12-03'):
+            self.assertIn('Truck overload', self.booking(day=day,bins=(),rollout_stacking='no',**delivery).text)
+        saved = self.booking(day='2026-12-03', bins=(), rollout_stacking=['no','yes'], **delivery)
+        self.assertIn('Stacked empty bins selected', saved.text)
+        self.assertEqual(self.rows('SELECT nested_rollout FROM bf_jobs'), [dict(nested_rollout=1)])
+        self.assertEqual(len(self.rows('SELECT id FROM bf_rollout_slots')), 5)
+        self.assertIn('1 stacked empty-bin delivery', self.client.get(form.replace('12-02','12-03')).text)
+        mixed = self.booking(site=4,day='2026-12-03',rollout_stacking='yes')
+        self.assertIn('only be selected for an initial empty-bin delivery', mixed.text)
+        self.booking(site=4,day='2026-12-03',bins=(1,2))
+        self.assertIn('Truck overload', self.booking(site=4,day='2026-12-03',bins=(3,)).text)
+        self.assertEqual(len(self.rows('SELECT id FROM bf_jobs')), 2)
+
+    def test_migration_keeps_existing_wednesday_rollouts_and_later_unchecked_choices(self):
+        from binflow_rollout_stock import migrate
+        self.prepare()
+        with self.connection() as conn:
+            conn.execute("""INSERT OR IGNORE INTO bf_site_profiles(location_id,version,updated_at,updated_by)
+                VALUES(3,1,'now','Office')""")
+        self.booking(day='2026-12-02',bins=(),purpose='empty_delivery',**{'rollout_qty_'+str(self.large):'2'})
+        self.booking(site=4,day='2026-12-02',bins=(1,))
+        with self.connection() as conn:
+            conn.execute('ALTER TABLE bf_jobs DROP COLUMN nested_rollout')
+            migrate(conn)
+            self.assertEqual([r[0] for r in conn.execute('SELECT nested_rollout FROM bf_jobs ORDER BY id')],[1,0])
+            conn.execute('UPDATE bf_jobs SET nested_rollout=0')
+            migrate(conn)
+            self.assertFalse(conn.execute('SELECT 1 FROM bf_jobs WHERE nested_rollout=1').fetchone())
+
     def test_visits_mixed_sizes_and_drag_are_checked_atomically(self):
         self.prepare()
         with self.connection() as conn:

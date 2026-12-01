@@ -61,7 +61,7 @@ def booking_return(conn):
 
 def booked_rollouts(conn, site_id=None):
     """Pending and approved rollout dockets on the calendar, including older serial-based bookings."""
-    sql = """SELECT j.id,j.site_id,j.code,j.scheduled_date,j.schedule_live
+    sql = """SELECT j.id,j.site_id,j.code,j.scheduled_date,j.schedule_live,j.nested_rollout
         FROM bf_jobs j WHERE j.status='scheduled' AND j.approval_status!='rejected'
         AND (j.schedule_live=1 OR j.schedule_week_id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id AND b.direction='collect')

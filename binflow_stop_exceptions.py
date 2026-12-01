@@ -33,13 +33,13 @@ def copy_stop(conn, source, day, actor_id, stamp, cancelled=False):
     jid = conn.execute("SELECT COALESCE(MAX(id),0)+1 FROM bf_jobs").fetchone()[0]
     conn.execute("""INSERT INTO bf_jobs(id,code,request_key,site_id,warehouse_id,scheduled_date,status,
         client_name,site_name,site_address,warehouse_name,state,vehicle,notes,created_at,created_by,
-        truck_id,driver_id,scheduled_time,scan_mode,run_order,pod_client_id,schedule_live,approval_status,submitted_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        truck_id,driver_id,scheduled_time,scan_mode,run_order,pod_client_id,schedule_live,approval_status,submitted_at,nested_rollout)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (jid,f'BF-{jid:06d}',secrets.token_urlsafe(24),source['site_id'],source['warehouse_id'],day,
          'cancelled' if cancelled else 'scheduled',source['client_name'],source['site_name'],source['site_address'],
          source['warehouse_name'],source['state'],source['vehicle'] if cancelled else '',source['notes'],stamp,actor_id,
          source['truck_id'] if cancelled else None,source['driver_id'] if cancelled else None,source['scheduled_time'],
-         1,source['run_order'],source['pod_client_id'],int(cancelled),'approved' if cancelled else 'pending',stamp))
+         1,source['run_order'],source['pod_client_id'],int(cancelled),'approved' if cancelled else 'pending',stamp,source['nested_rollout']))
     return jid
 
 

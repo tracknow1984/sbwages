@@ -18,6 +18,15 @@ def migrate(conn):
             WHERE delivered_at IS NULL AND returned_at IS NULL;
         CREATE INDEX IF NOT EXISTS bf_rollout_run_loads ON bf_rollout_loads(truck_id,run_date);
     """)
+    # Keep bookings made under the 2 December rollout exception when upgrading.
+    with conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if 'nested_rollout' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_jobs)')}:
+            conn.execute('ALTER TABLE bf_jobs ADD COLUMN nested_rollout INTEGER NOT NULL DEFAULT 0 CHECK(nested_rollout IN (0,1))')
+            conn.execute("""UPDATE bf_jobs SET nested_rollout=1 WHERE scheduled_date='2026-12-02'
+                AND status='scheduled' AND approval_status!='rejected'
+                AND EXISTS (SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=bf_jobs.id)
+                AND NOT EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=bf_jobs.id AND b.direction='collect')""")
 
 
 def schedule_slots(conn, jid, counts):

@@ -30,6 +30,7 @@
 <small>{{ r.warehouse.name if r.warehouse else 'Depot to confirm' }}</small></td>
 <td>{% if r.booking %}<strong class="bf-status approved">Booked</strong>
 <small><a href="{{ url_for('bf_job',job_id=r.booking.id) }}">{{ r.booking.code }}</a> · {{ r.booking.scheduled_date|display_date if r.booking.schedule_live else 'Draft week' }}</small>
+{% if r.booking.nested_rollout %}<small>Stacked empty bins</small>{% endif %}
 {% elif r.ready %}On site{% elif r.deliveries|selectattr('label','equalto','Needs rescheduling')|list %}Needs rescheduling{% else %}Unbooked{% endif %}</td>
 <td><strong>{{ r.stage }}</strong>{% for s in r.sizes %}<small>{{ s.name }} · {{ s.at }} of {{ s.target }} on site{% if s.incoming %} · {{ s.incoming }} scheduled for delivery{% endif %}</small>{% endfor %}
 {% for job in r.deliveries %}<small><a href="{{ url_for('bf_job',job_id=job.id) }}">{{ job.code }}</a> · {{ job.label }}</small>{% endfor %}

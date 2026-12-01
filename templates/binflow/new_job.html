@@ -11,6 +11,10 @@
 {% if collection_request %}<p class="bf-note">Collection request QR-{{ "%06d"|format(collection_request.id) }} · {{ collection_request.bin_code }}. This bin must be included in the collection.</p>{% endif %}<form method="post" class="bf-job-form">{{ register_fields() }}{% if calendar_allocation %}<input type="hidden" name="calendar" value="1"><input type="hidden" name="state" value="{{ allocation_state }}">{% endif %}{% if purpose %}<input type="hidden" name="purpose" value="{{ purpose }}">{% endif %}{% if collection_request %}<input type="hidden" name="collection_request" value="{{ collection_request.id }}">{% endif %}<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="site_id" value="{{ site.id }}"><input type="hidden" name="warehouse_id" value="{{ warehouse.id }}"><input type="hidden" name="scheduled_date" value="{{ plan_date }}">
 {% if empty_delivery %}
 <section class="bf-panel bf-pad"><h2>2. Empty bins to deliver</h2>
+<input type="hidden" name="rollout_stacking" value="no">
+<label class="bf-check"><input type="checkbox" name="rollout_stacking" value="yes" aria-describedby="rollout-stacking-help" {{ 'checked' if request.args.get('rollout_stacking')=='yes' }}><strong>Stack empty bins inside one another</strong></label>
+<p id="rollout-stacking-help">Tick to book this delivery above the usual bin-position limit. The rollout planner does not calculate loaded vehicle or axle weights.
+{% if current_user.role=='admin' %}<a href="{{ url_for('fleet_assets') }}" target="_blank" rel="noopener">View vehicle GVM and tare</a>{% endif %}</p>
 {% if profile and profile.review_note %}<p>{{ profile.review_note }}</p>{% endif %}
 {% for r in loading if r.recommended %}<label>{{ r.name }} · quantity to deliver
 <input type="number" required name="rollout_qty_{{ r.size_id }}" min="0" max="{{ [r.recommended,200]|min }}" value="{{ [r.recommended,200]|min }}"></label>

@@ -756,6 +756,11 @@ def register_binflow(app, db, require):
                         return failure(f"{site['name']} is already booked on {existing['code']}.",
                                        'bf_collection_rollout', **rollout_register)
                 scheduled = date.fromisoformat(text_field('scheduled_date'))
+                stacking = request.form.getlist('rollout_stacking')
+                if 'yes' in stacking and not empty_delivery:
+                    raise ValueError('Stacked bins can only be selected for an initial empty-bin delivery.')
+                # Forms opened before the checkbox existed used the one-day rollout exception.
+                nested_rollout = empty_delivery and ('yes' in stacking or (not stacking and scheduled.isoformat()=='2026-12-02'))
                 from binflow_calendar_limits import ensure_collection_day
                 ensure_collection_day(scheduled.isoformat())
                 from binflow_stop_exceptions import ensure_day_open
@@ -824,7 +829,7 @@ def register_binflow(app, db, require):
                     row['selected'] = selected_deliveries.get(row['size_id'],0)
                     row['shortfall'] = max(0,row['recommended']-row['selected'])
                 stamp=now()
-                db().execute("UPDATE bf_jobs SET scan_mode=1,bin_plan=?,pod_client_id=?,approval_status='pending',submitted_at=? WHERE id=?", (json.dumps(loading),site['client_id'],stamp,jid))
+                db().execute("UPDATE bf_jobs SET scan_mode=1,bin_plan=?,pod_client_id=?,approval_status='pending',submitted_at=?,nested_rollout=? WHERE id=?", (json.dumps(loading),site['client_id'],stamp,nested_rollout,jid))
                 allocation_history(db(),jid,'Allocation submitted',actor(),g.user['id'],stamp)
                 if empty_delivery:
                     from binflow_rollout_stock import schedule_slots
@@ -849,6 +854,7 @@ def register_binflow(app, db, require):
                 return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
+                               rollout_stacking='yes' if empty_delivery and 'yes' in request.form.getlist('rollout_stacking') else None,
                                **{'register_'+k: v for k,v in rollout_register.items()})
         try:
             plan_date = date.fromisoformat(request.args.get('date') or now()[:10]).isoformat()

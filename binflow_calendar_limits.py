@@ -90,12 +90,17 @@ def item_space(conn, item, factors):
 
 def summary(conn, state, day, items):
     cap, factors, assumed = settings(conn,state)
-    live = {r['id'] for r in conn.execute("SELECT id FROM bf_jobs WHERE status!='cancelled' AND approval_status!='rejected'")}
-    job_sites = {i.get('site_id') for i in items if i['kind']=='job' and i.get('job_id') in live}
-    used = sum(item_space(conn,i,factors) for i in items
+    jobs = conn.execute("""SELECT j.id, j.nested_rollout=1
+        AND EXISTS (SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id)
+        AND NOT EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id AND b.direction='collect') AS nested
+        FROM bf_jobs j WHERE j.state=? AND j.status!='cancelled' AND j.approval_status!='rejected'""", (state,))
+    nested = {r['id']: bool(r['nested']) for r in jobs}
+    counted = [i for i in items if i['kind']!='job' or not nested.get(i['job_id'])]
+    job_sites = {i.get('site_id') for i in counted if i['kind']=='job' and i['job_id'] in nested}
+    used = sum(item_space(conn,i,factors) for i in counted
                if not (i['kind']=='visit' and i.get('site_id') in job_sites))
     return dict(capacity=cap,used=used,remaining=max(0,cap-used),assumed=assumed,
-                over=used>cap+1e-8,baling=baling_day(day))
+                over=used>cap+1e-8,baling=baling_day(day),nested_deliveries=len(items)-len(counted))
 
 
 def check(conn, state, day, items):
@@ -103,17 +108,6 @@ def check(conn, state, day, items):
     if not work or day<START:
         return
     ensure_collection_day(day)
-    # One-day stacked empty-bin rollout: only waive the planning footprint for
-    # delivery-only rollout slots, never for collections or other booking types.
-    if day == '2026-12-02':
-        def rollout_only(item):
-            if item['kind'] != 'job':
-                return False
-            jid = item['job_id']
-            return bool(conn.execute("""SELECT 1 FROM bf_rollout_slots WHERE job_id=?
-                AND NOT EXISTS (SELECT 1 FROM bf_job_bins WHERE job_id=? AND direction='collect')""",
-                (jid,jid)).fetchone())
-        items = [i for i in items if not rollout_only(i)]
     value = summary(conn,state,day,items)
     if value['over']:
         raise ValueError(f"Truck overload — {state} {day}: {value['used']:g} of {value['capacity']:g} bin positions booked "
