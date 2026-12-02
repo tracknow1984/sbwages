@@ -22,7 +22,7 @@
   {% else %}<p>Select a state to start its manual calendar.</p>{% endif %}
   {% if saved %}<details><summary>Review {{ saved|length }} existing saved weeks</summary><ul>{% for w in saved %}<li><a href="{{ url_for('bf_collection_calendar',state=w.state,date=w.week_start,view='week') }}">{{ w.state }} · {{ w.week_start|display_date }} · {{ w.status|capitalize }}</a></li>{% endfor %}</ul></details>{% endif %}
 </section>
-<section class="bf-panel"><div class="bf-panel-head"><h2>Site rollout register</h2></div>
+<section class="bf-panel"><div class="bf-panel-head"><div><h2>Site rollout register</h2><p>Drop-off locations are listed closest to furthest from their starting depot. Sites with no distance appear last.</p></div></div>
 <div class="bf-table-wrap"><table class="bf-collection-profiles"><thead><tr><th>Client site</th><th aria-sort="ascending">Distance from depot</th><th>Status</th><th>Empty-bin rollout</th><th>Collection cycle</th><th>Work this week</th></tr></thead><tbody>
 {% for r in rows %}{% set p=r.profile %}
 <tr><td><strong><a href="{{ url_for('bf_client_profile',profile_id=p.id) }}">{{ p.customer_site }}</a></strong><small>{{ p.group_name }} · {{ p.state or 'State needed' }} · {{ p.suburb }}</small></td>

@@ -79,7 +79,7 @@
       {% if current_user.role=='admin' %}<a class="button secondary" data-close-state-day href="{{ url_for('bf_manual_close_day',state=selected or 'QLD',date=chosen.isoformat()) }}">Close day</a>{% endif %}
       <button type="button" class="primary" data-day-optimise data-url="{{ url_for('bf_optimise_day') }}">Optimise</button>
       <label><input type="checkbox" data-keep-first> Keep first stop</label>
-      <small>Calculates and saves each truck’s stop order, including its return to the depot.</small>
+      <small>Calculates and saves each truck’s stop order, including its return to the depot. <a href="{{ url_for('bf_road_settings') }}">Google Maps settings</a></small>
     </div><p data-optimise-result role="status" aria-live="polite" hidden></p>
     <form data-whole-day-move class="bf-calendar-date-move"><label>Move / swap whole day with<input type="date" data-whole-day-target min="2026-10-26" max="2100-12-31" required></label><button class="secondary">Move day</button></form>
     <p class="bf-muted">Use Move… to choose a stop position, or use the arrows or drag. Select Save changes to apply the order.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}

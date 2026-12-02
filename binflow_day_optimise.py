@@ -285,6 +285,9 @@ def propose(items, segments, api_key, blocked):
         message = 'No stops could be reordered on this day.'
     if methods:
         message += ' Routing used ' + ' and '.join(sorted(methods)) + '.'
+    if 'geographic estimate' in methods:
+        message += (' Check Google Maps settings and stop addresses for road routing.' if api_key else
+                    ' Connect a Google Maps server key in Setup to optimise by road.')
     if missing:
         unit = 'stop' if missing == 1 else 'stops'
         message += f' Kept {missing} {unit} in place. Check the site and depot addresses or geofences.'

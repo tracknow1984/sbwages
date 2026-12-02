@@ -24,17 +24,28 @@ def cipher():
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def api_key(conn):
-    for name in ('BINFLOW_GOOGLE_ROUTES_API_KEY','GOOGLE_ROUTES_API_KEY','GOOGLE_MAPS_API_KEY'):
-        if os.environ.get(name):
-            return os.environ[name]
-    row = conn.execute('SELECT key_cipher FROM bf_road_routing WHERE id=1').fetchone()
+ROUTES_KEY_ENV = ('BINFLOW_GOOGLE_ROUTES_API_KEY', 'GOOGLE_ROUTES_API_KEY', 'GOOGLE_MAPS_API_KEY')
+
+
+def saved_key(row):
     if row and row[0]:
         try:
             return cipher().decrypt(row[0]).decode()
         except InvalidToken:
-            return ''
+            pass
     return ''
+
+
+def geocoding_credential(conn):
+    return os.environ.get('BINFLOW_GOOGLE_GEOCODING_API_KEY') or saved_key(
+        conn.execute('SELECT key_cipher FROM bf_geocode_config WHERE id=1').fetchone())
+
+
+def api_key(conn):
+    for name in ROUTES_KEY_ENV:
+        if os.environ.get(name):
+            return os.environ[name]
+    return saved_key(conn.execute('SELECT key_cipher FROM bf_road_routing WHERE id=1').fetchone()) or geocoding_credential(conn)
 
 
 def address(location):
@@ -66,7 +77,25 @@ def call(key, method, payload, fields):
             raise ValueError('Road service response was too large.')
         return json.loads(body)
     except HTTPError as error:
+        if error.code == 429:
+            raise ValueError('Google Routes quota reached. Check the project quota or try again later.') from None
         if error.code in (400,401,403):
+            # Only present known reasons. Google's raw error may contain credential details.
+            messages = {
+                'API_KEY_INVALID': 'Google rejected this API key. Check the key in Google Cloud.',
+                'SERVICE_DISABLED': 'Enable Routes API in the Google Cloud project for this key.',
+                'BILLING_DISABLED': 'Enable billing on the Google Cloud project for this key.',
+                'API_KEY_SERVICE_BLOCKED': 'Allow Routes API in this key’s API restrictions in Google Cloud.',
+                'API_KEY_HTTP_REFERRER_BLOCKED': 'Use a server key for BinFlow. Google rejected the website-restricted key.',
+                'API_KEY_IP_ADDRESS_BLOCKED': 'Google rejected the server IP. Check this key’s IP restrictions in Google Cloud.',
+            }
+            try:
+                details = json.loads(error.read(32768)).get('error', {}).get('details', [])
+            except (OSError, ValueError, TypeError, AttributeError):
+                details = []
+            for detail in details if isinstance(details, list) else ():
+                if isinstance(detail, dict) and detail.get('reason') in messages:
+                    raise ValueError(messages[detail['reason']]) from None
             raise ValueError('Google Routes connection needs checking in Setup (key, API access or billing).') from None
         raise ValueError('Road routing is temporarily unavailable. Try again shortly.') from None
     except (URLError,OSError,TimeoutError,json.JSONDecodeError):
@@ -157,31 +186,41 @@ def round_trip(key, origin, stops):
         return None
 
 
+def check_optimisation(key, *, check_distances=False):
+    # Public landmarks let a new installation check the key before importing any sites.
+    origin = 'Parramatta Town Hall, Parramatta NSW, Australia'
+    stops = ['Sydney Olympic Park Station, Sydney Olympic Park NSW, Australia',
+             'Strathfield Station, Strathfield NSW, Australia']
+    if check_distances and not matrix(key, origin, stops[:1]):
+        raise ValueError('Google did not return a road distance for the test route.')
+    depot = {'address': origin}
+    optimised_indices(key, depot, [{'address': stop} for stop in stops], depot)
+
+
 def register(app,db,require,render,success,failure,now,actor):
     @app.route('/binflow/setup/road-distances',methods=['GET','POST'])
     @require('binflow_office')
     def bf_road_settings():
         if request.method=='POST':
             try:
-                if any(os.environ.get(n) for n in ('BINFLOW_GOOGLE_ROUTES_API_KEY','GOOGLE_ROUTES_API_KEY','GOOGLE_MAPS_API_KEY')):
+                if request.form.get('action') == 'test_optimisation':
+                    key = api_key(db())
+                    if not key:
+                        raise ValueError('Save a Google Maps server key here to test route optimisation.')
+                    check_optimisation(key)
+                    return success('Google returned an optimised stop order for the Sydney test route.', 'bf_road_settings')
+                if any(os.environ.get(n) for n in ROUTES_KEY_ENV):
                     raise ValueError('Road routing is configured on the server; update that connection through your administrator.')
                 key=request.form.get('api_key','').strip()
                 if not re.fullmatch(r'[A-Za-z0-9_-]{25,200}',key):
                     raise ValueError('Enter a Google Maps API key with Routes API enabled.')
-                depot=db().execute("SELECT * FROM bf_locations WHERE kind='warehouse' AND state IN ('QLD','NSW','VIC') ORDER BY id").fetchall()
-                origin=next((address(w) for w in depot if address(w)),None)
-                sites=db().execute("SELECT * FROM bf_locations WHERE kind='client' ORDER BY id").fetchall()
-                destination=next((address(s) for s in sites if address(s)),None)
-                if not origin or not destination:
-                    raise ValueError('Save a depot and client street address before connecting road distances.')
-                if not matrix(key,origin,[destination]):
-                    raise ValueError('Google could not route between the saved addresses. Check the addresses before connecting.')
+                check_optimisation(key, check_distances=True)
                 with db():
                     db().execute('''INSERT INTO bf_road_routing VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET
                         key_cipher=excluded.key_cipher,updated_at=excluded.updated_at,updated_by=excluded.updated_by''',
                                  (cipher().encrypt(key.encode()),now(),actor()))
-                return success('Google road distances connected. Open Add allocation to calculate from the selected depot.','bf_road_settings')
+                return success('Google road distances and route optimisation connected. Select Optimise on a calendar day to order its stops.','bf_road_settings')
             except ValueError as error:
                 return failure(error,'bf_road_settings')
         return render('road_settings',section='setup',connected=bool(api_key(db())),
-                      environment_key=any(os.environ.get(n) for n in ('BINFLOW_GOOGLE_ROUTES_API_KEY','GOOGLE_ROUTES_API_KEY','GOOGLE_MAPS_API_KEY')))
+                      environment_key=any(os.environ.get(n) for n in ROUTES_KEY_ENV))

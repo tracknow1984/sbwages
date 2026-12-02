@@ -10,8 +10,7 @@ from urllib.parse import urlencode
 from urllib.request import build_opener
 from zoneinfo import ZoneInfo
 
-from cryptography.fernet import InvalidToken
-from binflow_road_routes import NoRedirect, address, api_key, cipher
+from binflow_road_routes import NoRedirect, address, api_key, cipher, geocoding_credential
 from binflow_pods import send_smtp
 
 
@@ -31,13 +30,7 @@ def migrate(conn):
 
 
 def geocode_key(conn):
-    key = os.environ.get('BINFLOW_GOOGLE_GEOCODING_API_KEY')
-    if key: return key
-    saved = conn.execute('SELECT key_cipher FROM bf_geocode_config WHERE id=1').fetchone()
-    if saved:
-        try: return cipher().decrypt(saved[0]).decode()
-        except InvalidToken: return ''
-    return api_key(conn)
+    return geocoding_credential(conn) or api_key(conn)
 
 
 def connect(conn, location, key):

@@ -74,7 +74,8 @@ class RoadRoutesTests(unittest.TestCase):
         key='AIza'+'x'*35
         path='/binflow/setup/road-distances'
         self.assertEqual(self.client.post(path,data={'api_key':key}).status_code,400)
-        with patch.object(roads,'matrix',return_value={0:dict(distance_km=5,drive_minutes=6)}):
+        with patch.object(roads,'matrix',return_value={0:dict(distance_km=5,drive_minutes=6)}), \
+                patch.object(roads,'optimised_indices',return_value=[1,0]):
             response=self.post(path,{'api_key':key})
         self.assertIn('connected',response.text.lower());self.assertNotIn(key,response.text)
         row=self.rows('SELECT key_cipher FROM bf_road_routing')[0]
@@ -86,6 +87,39 @@ class RoadRoutesTests(unittest.TestCase):
             response=self.post(path,{'api_key':'AIza'+'y'*35})
         self.assertIn('Connection unavailable',response.text)
         self.assertEqual(row,self.rows('SELECT key_cipher FROM bf_road_routing')[0])
+
+    def test_existing_maps_key_checks_stop_order_without_saving_or_exposing_it(self):
+        from binflow_arrivals import geocode_key
+        path = '/binflow/setup/road-distances'
+        key = 'test-geocoding-key'
+        with self.app.app_context(), sqlite3.connect(self.path) as conn:
+            conn.execute('INSERT INTO bf_geocode_config VALUES(1,?)', (roads.cipher().encrypt(key.encode()),))
+            conn.commit()
+            self.assertEqual(roads.api_key(conn), key)
+            with patch.dict(os.environ, BINFLOW_GOOGLE_ROUTES_API_KEY='route-specific-key'):
+                self.assertEqual(roads.api_key(conn), 'route-specific-key')
+                self.assertEqual(geocode_key(conn), key)
+        with patch.object(roads, 'call', return_value={'routes':[{'optimizedIntermediateWaypointIndex':[1,0]}]}) as call:
+            result = self.post(path, {'action':'test_optimisation'})
+        self.assertIn('Google returned an optimised stop order', result.text)
+        self.assertNotIn(key, result.text)
+        api_key, method, payload, fields = call.call_args.args
+        self.assertEqual((key, 'directions/v2:computeRoutes'), (api_key, method))
+        self.assertTrue(payload['optimizeWaypointOrder'])
+        self.assertEqual(payload['origin'], payload['destination'])
+        self.assertEqual(len(payload['intermediates']), 2)
+        self.assertEqual(fields, 'routes.optimizedIntermediateWaypointIndex')
+        self.assertFalse(self.rows('SELECT id FROM bf_road_routing'))
+        self.assertFalse(self.rows('SELECT id FROM bf_schedule_weeks'))
+
+    def test_failed_optimisation_does_not_save_unusable_key(self):
+        key = 'AIza' + 'x'*35
+        with patch.object(roads, 'matrix', return_value={0:{'distance_km':10}}), \
+                patch.object(roads, 'call', return_value={'routes':[]}):
+            result = self.post('/binflow/setup/road-distances', {'api_key':key})
+        self.assertIn('Google did not return an order', result.text)
+        self.assertNotIn(key, result.text)
+        self.assertFalse(self.rows('SELECT id FROM bf_road_routing'))
 
 
 if __name__=='__main__':unittest.main()

@@ -1,4 +1,5 @@
 {% if not portal_calendar and binflow_office %}
+<script src="{{ url_for('static',filename='binflow-rollout-date.js') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-allocation-popup.js') }}" defer></script>
 <dialog class="bf-allocation-dialog" data-allocation-dialog aria-labelledby="allocation-popup-title">
 <header><h2 id="allocation-popup-title">Add allocation</h2><button type="button" class="secondary" data-allocation-close aria-label="Close allocation">✕</button></header>
