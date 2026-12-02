@@ -20,6 +20,7 @@ from binflow_auto_invoices import transfer_invoices
 from binflow_collections import STATES, calendar_period, dated
 from binflow_pods import send_smtp
 from document_uploads import read_document
+import binflow_adhoc as adhoc
 import binflow_client_access as portal
 import binflow_freight_rates as freight
 import binflow_transfer_dispatch as dispatch
@@ -387,6 +388,12 @@ def register(app, db, access, require, render, client_access, now, actor):
                 LEFT JOIN bf_interstate_purchase_orders po ON po.booking_id=b.id
                 LEFT JOIN bf_transfer_pods pod ON pod.booking_id=b.id
                 LEFT JOIN bf_interstate_date_changes changes ON changes.booking_id=b.id AND changes.decision IS NULL AND changes.superseded_at IS NULL"""
+        def approved_collections(first, last, region=''):
+            if sbtx.is_sbtx():
+                return []
+            return adhoc.requests_for(db(), account_id=g.bf_client['id'] if external else None,
+                                      state=region,calendar_period=(first,last))
+
         if request.args.get('export') == 'month':
             from binflow_transfer_export import monthly_workbook
             first = chosen.replace(day=1).isoformat()
@@ -396,7 +403,8 @@ def register(app, db, access, require, render, client_access, now, actor):
                 ' ORDER BY b.pickup_date,b.delivery_date,b.id', (first,last,first,last,*args))
             records = (dict(b, status=booking_status(b, b['manifest_status'], b['date_change_id'])) for b in bookings)
             brand = 'SBTX' if sbtx.is_sbtx() else 'BinFlow'
-            response = send_file(monthly_workbook(records, chosen, PLACES, external, brand),
+            response = send_file(monthly_workbook(records, chosen, PLACES, external, brand,
+                                                  collections=approved_collections(first,last)),
                                  download_name=f"{brand}-All-Transfers-{chosen:%Y-%m}.xlsx",
                                  mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                  as_attachment=True)
@@ -448,9 +456,13 @@ def register(app, db, access, require, render, client_access, now, actor):
         for row in rows:
             events[row['pickup_date']].append(previews[row['id']])
         invoices = transfer_invoices(db(), list(previews)) if not external else {}
-        return page('interstate_calendar',external,invoices=invoices,view=view,state=state,chosen=chosen,
+        collections = approved_collections(*limits,region=state) if vehicle_filter in ('','unassigned') else []
+        collections_by_day = defaultdict(list)
+        for collection in collections:
+            collections_by_day[collection['collection_date']].append(collection)
+        return page('interstate_calendar',external,invoices=invoices,collections_by_day=collections_by_day,view=view,state=state,chosen=chosen,
                     previous=previous,following=following,title=title,weeks=weeks,events=events,pending=pending,cancelled=cancelled,
-                    previews=previews,legend=legend,vehicle_filter=vehicle_filter,calendar_vehicles=calendar_vehicles,booking_count=len(rows),today=now()[:10],can_update_booking=can_update_booking(external))
+                    previews=previews,legend=legend,vehicle_filter=vehicle_filter,calendar_vehicles=calendar_vehicles,booking_count=len(rows)+len(collections),today=now()[:10],can_update_booking=can_update_booking(external))
 
     @sbtx_office.get('/', endpoint='calendar')
     @app.get('/binflow/interstate-transfers')

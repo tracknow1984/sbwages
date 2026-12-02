@@ -1,7 +1,11 @@
 """Client-entered, itemised collections for the office request queue."""
 import re
 import secrets
+from datetime import datetime
 from itertools import groupby, zip_longest
+from zoneinfo import ZoneInfo
+
+from binflow_collections import dated
 
 from flask import abort, flash, g, redirect, render_template, request, url_for
 
@@ -20,6 +24,22 @@ def migrate(conn):
             quantity INTEGER NOT NULL CHECK(quantity > 0), PRIMARY KEY(request_id,position));
     """)
 
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(bf_adhoc_requests)')}
+    if 'collection_date' not in columns:
+        conn.execute('ALTER TABLE bf_adhoc_requests ADD COLUMN collection_date TEXT')
+    for row in conn.execute("""SELECT id,state,COALESCE(reviewed_at,created_at) AS stamp FROM bf_adhoc_requests
+            WHERE status='Approved' AND collection_date IS NULL""").fetchall():
+        conn.execute('UPDATE bf_adhoc_requests SET collection_date=? WHERE id=?',
+                     (local_date(row['stamp'],row['state']),row['id']))
+    conn.execute("""CREATE INDEX IF NOT EXISTS bf_adhoc_calendar ON bf_adhoc_requests(collection_date,account_id)
+                    WHERE status='Approved'""")
+
+
+def local_date(stamp, state):
+    from binflow_interstate import PICKUP_ZONES
+    zone = ZoneInfo('Australia/' + PICKUP_ZONES[state])
+    return datetime.fromisoformat(stamp).astimezone(zone).date().isoformat()
+
 
 def sites_for(conn, account):
     # The national profile manager can already select sites across the entire directory.
@@ -37,15 +57,20 @@ def sites_for(conn, account):
         dict(national=national, aid=account['id'], legacy=account['username']!='blocktexx')).fetchall()
 
 
-def requests_for(conn, *, account_id=None, state=''):
+def requests_for(conn, *, account_id=None, state='', calendar_period=None):
     where, params = ('r.account_id=?', [account_id]) if account_id is not None else ('1=1', [])
     if state:
         where += ' AND r.state=?'
         params.append(state)
-    rows = conn.execute("""SELECT r.id,r.client,r.site,r.address,r.state,r.status,r.created_at,a.name AS account,
+    order = "(r.status='Pending') DESC,r.id DESC"
+    if calendar_period:
+        where += " AND r.status='Approved' AND r.collection_date BETWEEN ? AND ?"
+        params.extend(calendar_period)
+        order = 'r.collection_date,r.id'
+    rows = conn.execute("""SELECT r.id,r.client,r.site,r.address,r.state,r.status,r.collection_date,r.created_at,a.name AS account,
         i.kind,i.size_name,i.quantity FROM bf_adhoc_requests r JOIN bf_client_accounts a ON a.id=r.account_id
         JOIN bf_adhoc_items i ON i.request_id=r.id WHERE """ + where +
-        " ORDER BY (r.status='Pending') DESC,r.id DESC,i.position", params)
+        " ORDER BY " + order + ",i.position", params)
     result = []
     for _, items in groupby(rows, key=lambda row: row['id']):
         lines = list(items)
@@ -105,16 +130,32 @@ def register_client(app, db, client_access, now):
 
 
 def register_review(app, db, require, success, now):
+    app.add_template_global(lambda state: local_date(now(),state), 'adhoc_today')
+
     @app.post('/binflow/collection-requests/adhoc/<int:rid>')
     @require('binflow_office')
     def bf_review_adhoc(rid):
         decision = request.form.get('decision')
         if decision not in ('Approved','Declined'):
             abort(400)
-        changed = db().execute("""UPDATE bf_adhoc_requests SET status=?,reviewed_at=?,reviewed_by=?
-            WHERE id=? AND status='Pending'""", (decision,now(),g.user['id'],rid))
-        if not changed.rowcount:
-            db().rollback()
-            abort(409, 'This request has already been reviewed or is unavailable.')
-        return success(f'Collection request AC-{rid} {decision.lower()}.','bf_collection_requests',
-                       state=request.form.get('state',''))
+        conn = db()
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT status,state FROM bf_adhoc_requests WHERE id=?',(rid,)).fetchone()
+        if not row:
+            abort(404)
+        if row['status'] != 'Pending':
+            if row['status'] == decision:
+                return success(f'Collection AC-{rid} was already {decision.lower()}.','bf_collection_requests',
+                               state=request.form.get('state',''),_anchor=f'request-{rid}')
+            abort(409, 'This request has already been reviewed.')
+        stamp = now()
+        day = None
+        if decision == 'Approved':
+            try:
+                day = dated(request.form.get('collection_date',local_date(stamp,row['state']))).isoformat()
+            except ValueError:
+                abort(400, 'Choose a valid collection date.')
+        conn.execute("""UPDATE bf_adhoc_requests SET status=?,collection_date=?,reviewed_at=?,reviewed_by=? WHERE id=?""",
+                     (decision,day,stamp,g.user['id'],rid))
+        return success(f'Collection AC-{rid} added to All Transfers.' if day else f'Collection AC-{rid} declined.',
+                       'bf_collection_requests',state=request.form.get('state',''),_anchor=f'request-{rid}')

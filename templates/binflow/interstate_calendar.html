@@ -69,6 +69,15 @@
             {% if view=='week' %}<span class="it-card-meta">{{ reference(b) }}{% if b.status!='Delivered' %} · {{ b.status }}{% endif %}</span>{% endif %}
           </a>
         {% endfor %}
+        {% for collection in collections_by_day[iso] %}
+          <details class="it-event pickup" id="adhoc-{{ collection.id }}"><summary>
+            <strong>Adhoc collection · AC-{{ collection.id }}</strong><span>{{ collection.client }}{% if collection.site!=collection.client %} · {{ collection.site }}{% endif %}</span>
+          </summary>
+          <p>{{ collection.address }} · {{ collection.state }}</p>
+          <ul>{% for item in collection.lines %}<li>{{ item.quantity }} × {{ item.size_name ~ ' bin' if item.kind=='Bin' else 'bag' }}</li>{% endfor %}</ul>
+          {% if not external or 'adhoc.view' in g.client_rights %}<a href="{{ url_for('bf_client_adhoc' if external else 'bf_collection_requests',_anchor='request-' ~ collection.id) }}">View request AC-{{ collection.id }}</a>{% endif %}
+          </details>
+        {% endfor %}
       </td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
 </section>
 {% if cancelled %}<details class="bf-panel bf-pad"><summary>Cancelled loads · {{ cancelled|length }}</summary>{% for b in cancelled %}<p><a href="{{ transfer_url('detail',external,bid=b.id) }}">{{ reference(b) }} · {{ b.billing_name }}</a> · {{ b.pickup_date|display_date }}</p>{% endfor %}</details>{% endif %}

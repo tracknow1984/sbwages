@@ -7,7 +7,8 @@
 {% for booking in adhoc %}{% include 'binflow/adhoc_request.html' %}
 {% if booking.status=='Pending' %}<form method="post" action="{{ url_for('bf_review_adhoc',rid=booking.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="state" value="{{ state }}">
-<button name="decision" value="Approved">Approve</button> <button name="decision" value="Declined">Decline</button></form>{% endif %}
+<label>Collection date<input type="date" name="collection_date" value="{{ adhoc_today(booking.state) }}" required></label>
+<button name="decision" value="Approved">Approve</button> <button name="decision" value="Declined" formnovalidate>Decline</button></form>{% endif %}
 {% else %}<p>No adhoc collections for this view.</p>{% endfor %}</section>{% endif %}
 {% if dropoffs %}<section class="bf-panel bf-pad"><h2>BlockTexx warehouse drop-offs</h2>
 {% for r in dropoffs %}<article><strong>{{ r.day|display_date }} · {{ r.arrival }} · {{ r.state }}</strong>

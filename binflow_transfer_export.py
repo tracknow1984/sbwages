@@ -1,5 +1,6 @@
 """Build the monthly All Transfers workbook from the calendar's authorised bookings."""
 from datetime import date, datetime
+from heapq import merge
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
@@ -93,7 +94,16 @@ def booking_values(booking, places):
     return b
 
 
-def monthly_workbook(bookings, chosen, places, external, brand='BinFlow'):
+def collection_values(collection):
+    return dict(reference=f"AC-{collection['id']}", status=collection['status'],
+                pickup_date=date.fromisoformat(collection['collection_date']), billing_name=collection['account'],
+                client_name=collection['client'], job_type='Adhoc collection', pickup_company=collection['site'],
+                pickup_address=collection['address'], origin_state=collection['state'],
+                goods='\n'.join(f"{item['quantity']} × " + (item['size_name']+' bin' if item['kind']=='Bin' else 'bag')
+                                for item in collection['lines']))
+
+
+def monthly_workbook(bookings, chosen, places, external, brand='BinFlow', *, collections=()):
     book = Workbook()
     sheet = book.active
     sheet.title = 'All Transfers'
@@ -128,8 +138,9 @@ def monthly_workbook(bookings, chosen, places, external, brand='BinFlow'):
         sheet.column_dimensions[get_column_letter(index)].width = width
 
     count = 0
-    for count, booking in enumerate(bookings, 1):
-        values = booking_values(booking, places)
+    records = merge((booking_values(b, places) for b in bookings), map(collection_values, collections),
+                    key=lambda record: record['pickup_date'] or date.min)
+    for count, values in enumerate(records, 1):
         row = count + 4
         for index, (key, _, _) in enumerate(columns, 1):
             value = values.get(key)

@@ -2,5 +2,7 @@
 <h3>AC-{{ booking.id }} · {{ booking.client }}{% if booking.site!=booking.client %} · {{ booking.site }}{% endif %}</h3>
 <p>{{ booking.address }} · {{ booking.state }}</p>
 <p><strong>{{ booking.status }}</strong> · {{ booking.account }} · {{ booking.created_at[:10]|display_date }}</p>
+{% if booking.collection_date %}<p>Collection {{ booking.collection_date|display_date }}
+{% if not account or 'bookings.view' in g.client_rights %} · <a href="{{ url_for('bf_client_interstate' if account else 'bf_interstate_calendar',date=booking.collection_date,state=booking.state,_anchor='adhoc-' ~ booking.id) }}">View on All Transfers</a>{% endif %}</p>{% endif %}
 <ol>{% for item in booking.lines %}<li>{{ item.quantity }} × {{ (item.size_name ~ ' bin') if item.kind=='Bin' else 'bag' }}</li>{% endfor %}</ol>
 </article>
