@@ -88,18 +88,18 @@ def apply_move(plans, operation):
     source['estimate_valid'] = target['estimate_valid'] = False
 
 
-def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp):
+def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp, *, optimising=False):
     """A calendar permutation may change the sequence of live jobs, never their publication or custody."""
     from binflow_acceptance import manifest
     day = new_day['date']
     old_ids = [i['job_id'] for i in old_day['items'] if i['kind'] == 'job']
     new_ids = [i['job_id'] for i in new_day['items'] if i['kind'] == 'job']
-    jobs = conn.execute("""SELECT j.id,j.state,j.truck_id,j.run_order,j.status,j.driver_arrived_at,
+    jobs = conn.execute("""SELECT j.id,j.state,j.truck_id,j.run_order,j.status,j.driver_arrived_at,j.approval_status,j.schedule_live,
             EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND
                 (i.delivered_at IS NOT NULL OR i.picked_up_at IS NOT NULL)) AS site_scanned
-        FROM bf_jobs j WHERE j.scheduled_date=? AND j.schedule_live=1
-            AND j.approval_status='approved' AND j.status!='cancelled' AND (j.truck_id IS NOT NULL OR j.state=?)
-        ORDER BY j.truck_id,j.run_order,j.id""", (day, state)).fetchall()
+        FROM bf_jobs j WHERE j.scheduled_date=? AND ((j.schedule_live=1 AND j.approval_status='approved') OR (? AND j.state=?))
+            AND j.approval_status!='rejected' AND j.status!='cancelled' AND (j.truck_id IS NOT NULL OR j.state=?)
+        ORDER BY j.truck_id,j.run_order,j.id""", (day, optimising, state, state)).fetchall()
     visible = set(old_ids) & {j['id'] for j in jobs if j['state'] == state}
     if not visible:
         return False
@@ -120,6 +120,17 @@ def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp):
         if ordered[:pinned] != route[:pinned]:
             raise ValueError('Move remaining stops after the last completed or arrived stop.')
         run = conn.execute('SELECT * FROM bf_runs WHERE truck_id=? AND run_date=?', (truck,day)).fetchone()
+        if optimising and g.user['role'] != 'admin':
+            from binflow_acceptance import ensure_run_unstarted
+            ensure_run_unstarted(conn, truck, day)
+        if optimising and run and run['departed_at']:
+            live = [j for j in route if j['schedule_live'] and j['approval_status']=='approved']
+            active = next((j for j in live if j['status']=='scheduled'), None)
+            if active:
+                position = route.index(active)+1
+                if ordered[:position] != route[:position]:
+                    raise ValueError('This run changed. Refresh the day to keep the driver’s current stop in place.')
+                pinned = max(pinned,position)
         if run and run['returned_at']:
             raise ValueError('This truck has returned to the depot and its run is closed.')
         accepted = run and run['accepted_at'] and run['accepted_manifest'] == manifest(conn,truck,day)[2]
@@ -133,8 +144,22 @@ def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp):
             _, snapshot, version = manifest(conn,truck,day)
             conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?', (version,truck,day))
             conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,created_at)
-                VALUES(?,?,'Stop order changed by admin',?,?,?,?)""", (truck,day,uid,actor,snapshot,stamp))
+                VALUES(?,?,?,?,?,?,?)""", (truck,day,'Day route optimised' if optimising else 'Stop order changed by admin',uid,actor,snapshot,stamp))
     return True
+
+
+def write_week_revision(conn, row, state, start, plan, action, uid, stamp):
+    if row is None:
+        wid = conn.execute("""INSERT INTO bf_schedule_weeks
+            (state,week_start,revision,status,plan_json,updated_at,updated_by)
+            VALUES(?,?,0,'draft','{}',?,?)""", (state,start,stamp,uid)).lastrowid
+        row = dict(id=wid, revision=0, status='draft', driver_id=None)
+    revision = row['revision'] + 1
+    conn.execute("""UPDATE bf_schedule_weeks SET revision=?,plan_json=?,updated_at=?,updated_by=? WHERE id=?""",
+                 (revision,json.dumps(plan),stamp,uid,row['id']))
+    snapshot = dict(plan=plan,state=state,week=start,driver_id=row['driver_id'],status=row['status'])
+    conn.execute("""INSERT INTO bf_schedule_history(week_id,revision,action,actor_id,created_at,snapshot)
+        VALUES(?,?,?,?,?,?)""", (row['id'],revision,action,uid,stamp,json.dumps(snapshot)))
 
 
 def calendar_progress_response(conn):
@@ -203,6 +228,57 @@ def register_calendar_edit(app, db, require, now, actor):
     @require('binflow_office')
     def bf_calendar_edit_data():
         return calendar_weeks_response(db(), editable=True)
+
+    @app.post('/binflow/schedule/optimise')
+    @require('binflow_office')
+    def bf_optimise_day():
+        from binflow_day_optimise import segments, propose
+        from binflow_road_routes import api_key
+        from binflow_stop_exceptions import ensure_day_open
+        conn = db()
+        try:
+            state = request.form.get('state')
+            if state not in STATES:
+                raise ValueError('Choose a valid calendar state.')
+            date = checked_day(request.form.get('date')).isoformat()
+            start = monday(date)
+            keep_first = request.form.get('keep_first') == '1'
+            token = request.form.get('token')
+
+            def read_day():
+                ensure_day_open(conn,state,date)
+                row, plan = get_plan(conn,state,start)
+                day = next(d for d in plan['days'] if d['date']==date)
+                return row, plan, day
+
+            conn.execute('BEGIN')
+            row, plan, day = read_day()
+            if token != fingerprint(row,plan):
+                conn.rollback()
+                return jsonify(error='The calendar changed. Refresh the day and select Optimise again.'),409
+            routes, blocked = segments(conn,state,day,keep_first)
+            maps_key = api_key(conn)
+            conn.rollback()
+
+            # Route lookups run outside the write transaction so drivers can keep scanning.
+            ordered, message = propose(day['items'], routes, maps_key, blocked)
+            conn.execute('BEGIN IMMEDIATE')
+            row, plan, day = read_day()
+            if token != fingerprint(row,plan) or (routes,blocked) != segments(conn,state,day,keep_first):
+                conn.rollback()
+                return jsonify(error='Bookings or driver progress changed. Refresh the day and select Optimise again.'),409
+            changed = ordered != day['items']
+            if changed:
+                stamp, uid = now(), g.user['id']
+                updated = dict(day, items=ordered, estimate_valid=False, loads=[])
+                reorder_approved_day(conn,state,day,updated,uid,actor(),stamp,optimising=True)
+                day.update(updated)
+                write_week_revision(conn,row,state,start,plan,'Day route optimised',uid,stamp)
+            conn.commit()
+            return jsonify(changed=changed,message=message)
+        except (ValueError,TypeError,sqlite3.IntegrityError) as exc:
+            conn.rollback()
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The day could not be optimised. Refresh and try again.'),400
 
     @app.post('/binflow/schedule/calendar-save')
     @require('binflow_office')
@@ -301,15 +377,10 @@ def register_calendar_edit(app, db, require, now, actor):
                 if identity not in order_weeks:
                     sync_jobs(conn, previous, plan, row, row['driver_id'], publish, uid, actor(), stamp,
                               app.extensions['bf_review_allocation'], deferred_runs=changed_runs)
-                revision = row['revision'] + 1
-                conn.execute('''UPDATE bf_schedule_weeks SET revision=?,plan_json=?,updated_at=?,updated_by=? WHERE id=?''',
-                             (revision, json.dumps(plan), stamp, uid, row['id']))
-                snapshot = dict(plan=plan, state=state, week=start, driver_id=row['driver_id'], status=row['status'])
                 label = 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft'
                 if identity in order_weeks:
                     label = 'Same-day stop order saved by admin'
-                conn.execute('''INSERT INTO bf_schedule_history(week_id,revision,action,actor_id,created_at,snapshot)
-                    VALUES(?,?,?,?,?,?)''', (row['id'],revision,label,uid,stamp,json.dumps(snapshot)))
+                write_week_revision(conn, row, state, start, plan, label, uid, stamp)
             for item, op in cancellations:
                 if item.get('job_id'):
                     conn.execute("UPDATE bf_jobs SET schedule_live=0,driver_id=NULL,truck_id=NULL,vehicle='' WHERE id=?", (item['job_id'],))

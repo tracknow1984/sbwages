@@ -38,6 +38,13 @@
   };
   const changed = () => {
     if (!editable) return;
+    const optimise = panel.querySelector('[data-day-optimise]');
+    if (expanded && optimise) {
+      const day = dayAt(expanded.state, expanded.day);
+      optimise.title = moves.length ? 'Save or undo your manual moves before optimising.' : 'Optimise and save this day';
+      optimise.disabled = saving || actionPending || Boolean(moves.length) || lockedDay(expanded.state, expanded.day)
+        || !day || day.items.filter(i => i.kind === 'job' || i.kind === 'visit').length < 2;
+    }
     document.querySelectorAll('[data-calendar-save]').forEach(b => { b.disabled = saving || actionPending || !moves.length; });
     root.querySelector('[data-calendar-undo]').disabled = saving || actionPending || !moves.length;
   };
@@ -166,6 +173,12 @@
     try {
       say('Loading '+state+' day…');await ensure(state,day);
       if(sequence!==openSequence)return;
+      if (expanded?.state !== state || expanded?.day !== day) {
+        const result = panel.querySelector('[data-optimise-result]');
+        if (result) result.hidden = true;
+        const first = panel.querySelector('[data-keep-first]');
+        if (first) first.checked = false;
+      }
       expanded={state,day};panel.hidden=false;root.classList.add('has-expanded-day');root.classList.toggle('has-expanded-wide',panel.classList.contains('is-wide'));
       draw();say(!editable?'':moves.length?'Unsaved moves — Save changes when ready.':'Drag stops onto a date, or use Move to choose another date.');
       panel.querySelector('[data-expanded-close]').focus({preventScroll:true});
@@ -257,6 +270,39 @@
     loadSelectedState();
     return;
   }
+  const optimiseButton = panel.querySelector('[data-day-optimise]');
+  optimiseButton.addEventListener('click', async () => {
+    if (saving || actionPending || moves.length || !expanded) return;
+    const {state, day} = expanded;
+    const form = new FormData();
+    form.set('csrf', root.querySelector('[data-calendar-csrf]').value);
+    form.set('state', state);
+    form.set('date', day);
+    form.set('token', weeks.get(identity(state, day)).token);
+    form.set('keep_first', panel.querySelector('[data-keep-first]').checked ? '1' : '0');
+    const status = panel.querySelector('[data-optimise-result]');
+    status.hidden = false;
+    status.textContent = 'Calculating the stop order…';
+    saving = true;
+    changed();
+    try {
+      const response = await fetch(optimiseButton.dataset.url, {method:'POST',body:form,headers:{Accept:'application/json'}});
+      const result = await response.json().catch(() => ({error:'Refresh the calendar to check the saved order.'}));
+      if (!response.ok || result.error) throw Error(result.error || 'The day could not be optimised.');
+      status.textContent = result.message;
+      if (result.changed) {
+        sessionStorage.setItem('bf-calendar-saved', result.message);
+        sessionStorage.setItem('bf-calendar-expanded', JSON.stringify({state,day,optimised:true,
+          keepFirst:panel.querySelector('[data-keep-first]').checked}));
+        location.reload();
+      }
+    } catch (error) {
+      status.textContent = error.message || 'Connection failed. Refresh the day to check the saved order.';
+    } finally {
+      saving = false;
+      changed();
+    }
+  });
   panel.querySelectorAll('[data-day-action]').forEach(b=>b.addEventListener('click',()=>requestAction(b.dataset.dayAction)));
   document.addEventListener('bf-calendar-before-action',event=>{
     if(saving||actionPending||moves.length){event.preventDefault();say('Save or undo your calendar moves before editing work or using Calendar options.',true);}
@@ -330,6 +376,19 @@
   window.addEventListener('beforeunload',event=>{if(moves.length){event.preventDefault();event.returnValue='';}});
   const saved=sessionStorage.getItem('bf-calendar-saved');if(saved){say(saved);sessionStorage.removeItem('bf-calendar-saved');}
   const restore=sessionStorage.getItem('bf-calendar-expanded');sessionStorage.removeItem('bf-calendar-expanded');
-  if(restore){try{const value=JSON.parse(restore);openDay(value.state,value.day).then(()=>{if(saved)say(saved);});}catch(_){/* Ignore an obsolete view preference. */}}
+  if (restore) {
+    try {
+      const value = JSON.parse(restore);
+      openDay(value.state,value.day).then(() => {
+        if (saved) say(saved);
+        if (value.optimised && saved) {
+          const status = panel.querySelector('[data-optimise-result]');
+          status.textContent = saved;
+          status.hidden = false;
+          panel.querySelector('[data-keep-first]').checked = Boolean(value.keepFirst);
+        }
+      });
+    } catch (_) { /* Ignore an obsolete view preference. */ }
+  }
   else loadSelectedState();
 })();

@@ -73,7 +73,12 @@
 <aside class="bf-expanded-day" id="calendar-expanded-day" aria-labelledby="calendar-expanded-title" hidden>
   <header class="bf-expanded-head"><div><span data-expanded-state class="bf-kicker"></span><h2 id="calendar-expanded-title">Day details</h2></div><div class="bf-actions"><button type="button" class="secondary" data-expanded-wide aria-label="Enlarge day view" aria-pressed="false">Expand</button><button type="button" class="secondary" data-expanded-close aria-label="Close expanded day">✕</button></div></header>
   <div class="bf-expanded-body"><p data-expanded-status></p><div class="bf-expanded-navigation"><button type="button" class="secondary" data-expanded-previous aria-label="Previous day">‹</button><label>State<select data-expanded-region>{% for s in states %}<option>{{ s }}</option>{% endfor %}</select></label><button type="button" class="secondary" data-expanded-next aria-label="Next day">›</button></div>
-    {% if calendar_edit %}<form data-whole-day-move class="bf-calendar-date-move"><label>Move / swap whole day with<input type="date" data-whole-day-target min="2026-10-26" max="2100-12-31" required></label><button class="secondary">Move day</button></form>
+    {% if calendar_edit %}<div class="bf-actions bf-day-optimise">
+      <button type="button" class="primary" data-day-optimise data-url="{{ url_for('bf_optimise_day') }}">Optimise</button>
+      <label><input type="checkbox" data-keep-first> Keep first stop</label>
+      <small>Calculates and saves each truck’s stop order, including its return to the depot.</small>
+    </div><p data-optimise-result role="status" aria-live="polite" hidden></p>
+    <form data-whole-day-move class="bf-calendar-date-move"><label>Move / swap whole day with<input type="date" data-whole-day-target min="2026-10-26" max="2100-12-31" required></label><button class="secondary">Move day</button></form>
     <p class="bf-muted">Use Move… to choose a stop position, or use the arrows or drag. Select Save changes to apply the order.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
     <div data-expanded-stops></div><div data-expanded-loads></div>
     <p data-expanded-notes></p>{% if calendar_edit %}<div class="bf-actions"><button type="button" class="secondary" data-day-action="add">Add work</button><button type="button" class="secondary" data-day-action="notes">Day notes</button><button type="button" class="secondary" data-day-action="options">Calendar options</button></div>{% endif %}

@@ -132,6 +132,19 @@ def distances(conn, warehouse, sites):
     return result,message,True
 
 
+def optimised_indices(key, origin, stops, destination):
+    response = call(key, 'directions/v2:computeRoutes',
+        dict(origin=origin, destination=destination, intermediates=stops, optimizeWaypointOrder=True,
+             travelMode='DRIVE', routingPreference='TRAFFIC_UNAWARE', regionCode='AU'),
+        'routes.optimizedIntermediateWaypointIndex')
+    routes = response.get('routes') if isinstance(response, dict) else None
+    order = routes[0].get('optimizedIntermediateWaypointIndex') if isinstance(routes, list) and routes and isinstance(routes[0], dict) else None
+    if (not isinstance(order, list) or any(type(i) is not int for i in order)
+            or sorted(order) != list(range(len(stops)))):
+        raise ValueError('Google did not return an order for all the submitted stops.')
+    return order
+
+
 def round_trip(key, origin, stops):
     if not origin or not all(stops) or not stops or len(stops)>25:
         return None
