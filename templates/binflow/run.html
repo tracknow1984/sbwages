@@ -14,6 +14,7 @@
 {% if stage=='prestart' %}
 <section class="bf-panel bf-pad bf-action-card"><h1>Vehicle prestart</h1>{% include 'binflow/prestart_form.html' %}</section>
 {% elif stage=='hold' %}<section class="bf-panel bf-pad bf-hold"><h2>Vehicle on hold</h2><p>Contact the office about the recorded defect. They must resolve it before a fresh prestart.</p><a class="button secondary bf-next" href="{{ url_for('bf_run',truck_id=truck.id,date=run_date) }}">Refresh</a></section>
+{% elif stage=='truck_balance' %}{% include 'binflow/truck_balance.html' %}
 {% elif stage=='office_closed' %}<section class="bf-panel bf-pad"><h2>State day closed by admin</h2><p>Unused empty bins stay on the truck for the next rollout.</p></section>
 {% if workday and not workday.finished_at %}{% include 'binflow/workday_finish.html' %}{% endif %}
 {% elif stage=='break' %}{# The live lunch timer above has the only break controls. #}

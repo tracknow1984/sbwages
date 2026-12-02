@@ -1,4 +1,6 @@
 """Quantity-based rollout bookings and empty stock in a dated truck manifest."""
+import hashlib
+import json
 from collections import Counter
 
 
@@ -49,16 +51,47 @@ def pool(conn, truck, day):
         AND l.returned_at IS NULL AND l.delivered_at IS NULL AND l.retained_on IS NULL ORDER BY l.id""", (truck,day)).fetchall()
 
 
-def claim_retained(conn,truck,day):
-    """Attach existing truck stock to the next accepted rollout without recording a second load."""
-    conn.execute("""UPDATE bf_rollout_loads AS l SET run_date=?,retained_on=NULL
-        WHERE l.truck_id=? AND l.retained_on<? AND l.delivered_at IS NULL AND l.returned_at IS NULL
-        AND EXISTS(SELECT 1 FROM bf_bins b WHERE b.id=l.bin_id AND b.truck_id=l.truck_id
-            AND b.truck_load='empty' AND b.status='transit')
+def retained_balance(conn, truck, day):
+    """Return the serials still available from a previous close on this truck."""
+    rows = conn.execute("""SELECT l.id,b.code,b.size_id,s.name AS size_name,l.warehouse_id,l.retained_on
+        FROM bf_rollout_loads l JOIN bf_bins b ON b.id=l.bin_id AND b.truck_id=l.truck_id
+        JOIN bf_sizes s ON s.id=b.size_id WHERE l.truck_id=? AND l.retained_on<?
+        AND l.delivered_at IS NULL AND l.returned_at IS NULL AND b.status='transit'
+        AND b.truck_load='empty' AND b.location_id IS NULL AND b.archived=0 AND b.service_status='in_service'
+        AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)
         AND EXISTS(SELECT 1 FROM bf_runs r WHERE r.truck_id=l.truck_id AND r.run_date=? AND r.accepted_at IS NOT NULL)
-        AND EXISTS(SELECT 1 FROM bf_jobs j JOIN bf_rollout_slots s ON s.job_id=j.id
-            WHERE j.truck_id=l.truck_id AND j.scheduled_date=? AND j.status='scheduled'
-            AND j.schedule_live=1 AND j.approval_status='approved')""",(day,truck,day,day,day))
+        AND EXISTS(SELECT 1 FROM bf_jobs j JOIN bf_rollout_slots slot ON slot.job_id=j.id
+            WHERE j.truck_id=l.truck_id AND j.scheduled_date=? AND j.state=b.state AND j.status='scheduled'
+            AND j.schedule_live=1 AND j.approval_status='approved' AND slot.item_id IS NULL)
+        ORDER BY s.litres,b.code""",(truck,day,day,day)).fetchall()
+    if not rows:
+        return None
+    snapshot = json.dumps([dict(row) for row in rows],separators=(',',':'))
+    return dict(loads=rows, by_size=Counter(row['size_name'] for row in rows),
+                snapshot=snapshot, version=hashlib.sha256(snapshot.encode()).hexdigest())
+
+
+def use_balance(conn, data, day, version, user_id, actor, stamp):
+    """The run action holds a write lock while checking and accepting the displayed serials."""
+    truck = data['truck']['id']
+    action = 'Truck balance confirmed'
+    balance = data['balance']
+    if not balance or data['stage']!='truck_balance':
+        previous = conn.execute("""SELECT manifest FROM bf_run_acceptance_history WHERE truck_id=? AND run_date=?
+            AND user_id=? AND action=? ORDER BY id DESC LIMIT 1""",(truck,day,user_id,action)).fetchone()
+        if previous and hashlib.sha256(previous['manifest'].encode()).hexdigest()==version:
+            return 'Truck balance already confirmed.'
+        raise ValueError('Refresh your driver day to see the current truck balance.')
+    if not data['clock_ready'] or data['run']['accepted_by']!=user_id:
+        raise ValueError('The driver who accepted this run must confirm its truck balance.')
+    if version!=balance['version']:
+        raise ValueError('The truck balance changed. Check the updated quantities and confirm again.')
+    conn.executemany('UPDATE bf_rollout_loads SET run_date=?,retained_on=NULL WHERE id=?',
+                     [(day,row['id']) for row in balance['loads']])
+    note = ', '.join(f'{count} × {size}' for size,count in balance['by_size'].items())
+    conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,notes,created_at)
+        VALUES(?,?,?,?,?,?,?,?)""",(truck,day,action,user_id,actor,balance['snapshot'],note,stamp))
+    return f'Truck balance confirmed: {note}.'
 
 
 def pending_rows(conn, truck, day, loads):

@@ -1,11 +1,12 @@
 import json
+import re
 import sqlite3
 import unittest
 from datetime import timedelta
 
 import test_binflow_rollout_scans as rollout
 from binflow_helpers import RUN_DATE
-from binflow_rollout_stock import pool, claim_retained, pending_rows
+from binflow_rollout_stock import pool, retained_balance
 from binflow_stop_exceptions import ensure_day_open
 
 class ManualCloseTests(unittest.TestCase):
@@ -51,18 +52,16 @@ class ManualCloseTests(unittest.TestCase):
             jid=copy_stop(conn,source,next_day,self.uid,RUN_DATE)
             conn.execute("UPDATE bf_jobs SET truck_id=1,schedule_live=1,approval_status='approved' WHERE id=?",(jid,))
             conn.execute('INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(?,1)',(jid,))
-            claim_retained(conn,1,next_day)
-            self.assertEqual(pool(conn,1,next_day),[])
+            self.assertIsNone(retained_balance(conn,1,next_day))
             conn.execute('INSERT INTO bf_runs(truck_id,run_date,driver_id,accepted_at) VALUES(1,?,?,?)',(next_day,self.uid,next_day))
-            claim_retained(conn,1,next_day)
-            loads=pool(conn,1,next_day)
-            self.assertEqual({r['bin_code'] for r in loads},{'BF000005','BF000007'})
-            self.assertTrue(pending_rows(conn,1,next_day,loads)[0]['loaded_at'])
+            balance=retained_balance(conn,1,next_day)
+            self.assertEqual({r['code'] for r in balance['loads']},{'BF000005','BF000007'})
+            self.assertEqual(pool(conn,1,next_day),[])
         self.post('/logout')
         self.login('employee','phonedriver')
         self.assertEqual(self.stage(),'office_closed')
 
-    def test_next_driver_day_delivers_retained_bin_without_reloading(self):
+    def prepare_next_rollout(self,site,quantities):
         import secrets
         from test_binflow_workday import DriverWorkdayTests
         self.prepare_run()
@@ -79,8 +78,8 @@ class ManualCloseTests(unittest.TestCase):
         next_day=self.time.date().isoformat()
         self.post('/logout')
         self.login()
-        booking=self.post('/binflow/pickups/new',dict(purpose='empty_delivery',site_id=4,warehouse_id=1,
-            scheduled_date=next_day,truck_id=1,request_key=secrets.token_urlsafe(24),rollout_qty_1=1))
+        booking=self.post('/binflow/pickups/new',dict(purpose='empty_delivery',site_id=site,warehouse_id=1,
+            scheduled_date=next_day,truck_id=1,request_key=secrets.token_urlsafe(24),**quantities))
         self.assertIn('awaiting approval',booking.text)
         jid=self.rows('SELECT MAX(id) AS id FROM bf_jobs')[0]['id']
         self.assertIn('Allocation approved',self.post(f'/binflow/pickups/{jid}/review',dict(decision='approve')).text)
@@ -90,8 +89,26 @@ class ManualCloseTests(unittest.TestCase):
         self.accept_overview()
         day=self.rows('SELECT id FROM bf_workdays WHERE work_date=?',(next_day,))[0]
         self.assertIn('Vehicle prestart',self.post(f'/binflow/driver/my-day/{day["id"]}/vehicle',dict(state='QLD',truck_id=1)).text)
-        self.simple_prestart(run_date=next_day)
         url='/binflow/driver/1/day'
+        self.assertNotIn('Use truck balance',self.client.get(url+'?date='+next_day).text)
+        self.simple_prestart(run_date=next_day)
+        return next_day,jid,url
+
+    def test_next_driver_day_delivers_retained_bin_without_reloading(self):
+        next_day,jid,url=self.prepare_next_rollout(4,dict(rollout_qty_1=1))
+        page=self.client.get(url+'?date='+next_day).text
+        self.assertIn('Use truck balance for today’s run',page)
+        self.assertIn('1 empty bin',page)
+        self.assertIn('Your scheduled load is ready',page)
+        token=re.search(r'name="balance_version" value="([a-f0-9]+)"',page)[1]
+        self.post(url+'/depart',dict(date=next_day))
+        self.assertEqual(self.client.get(url+'/state?date='+next_day).json['stage'],'truck_balance')
+        self.assertIn('balance changed',self.post(url+'/use-balance',dict(date=next_day,balance_version='stale')).text)
+        for _ in range(2):
+            self.post(url+'/use-balance',dict(date=next_day,balance_version=token))
+        history=self.rows("SELECT * FROM bf_run_acceptance_history WHERE action='Truck balance confirmed'")
+        self.assertEqual([(x['user_id'],x['run_date']) for x in history],[(self.uid,next_day)])
+        self.assertEqual([r['code'] for r in json.loads(history[0]['manifest'])],['BF000005'])
         self.assertEqual(self.client.get(url+'/state?date='+next_day).json['stage'],'ready')
         self.post(url+'/depart',dict(date=next_day))
         self.post(url+'/client-arrival',dict(date=next_day,job_id=jid))
@@ -130,3 +147,16 @@ class ManualCloseTests(unittest.TestCase):
         self.post(path,dict(**form,decision='delivery',job_id=pending['job_id'],codes='BF000007'))
         self.assertFalse(self.rows("SELECT * FROM bf_stop_exceptions WHERE original_id=3 AND decision='pending'"))
         self.assertEqual(self.rows('SELECT location_id FROM bf_bins WHERE id=7')[0]['location_id'],3)
+
+    def test_carry_balance_with_shortfall_loads_only_additional_bin(self):
+        day,jid,url=self.prepare_next_rollout(3,dict(rollout_qty_1=1,rollout_qty_3=1))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE bf_workdays SET flow_version=1 WHERE work_date=?',(day,))
+        page=self.client.get(url+'?date='+day).text
+        self.assertIn('scan 1 additional bin',page)
+        self.assertIn('Use truck balance for today’s run',page)
+        token=re.search(r'name="balance_version" value="([a-f0-9]+)"',page)[1]
+        self.post(url+'/use-balance',dict(date=day,balance_version=token))
+        self.assertEqual(self.client.get(url+'/state?date='+day).json['stage'],'load')
+        self.assertTrue(self.post(url+'/scan-bin',dict(date=day,action='load',code='BF000007'),follow=False).json['ok'])
+        self.assertEqual(self.client.get(url+'/state?date='+day).json['stage'],'ready')

@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import binflow_offline_scans as device_scans
+from collections import Counter
 from datetime import date
 from urllib.parse import urlparse
 
@@ -108,6 +109,7 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     from binflow_day_close import closure
     real_run = not conn.execute('SELECT 1 FROM bf_live_cycle WHERE truck_id=?',(truck_id,)).fetchone()
     closed = real_run and closure(conn,operating_state,run_date)
+    balance = None
     if workday and workday['finished_at']:
         stage='finished'
     elif closed and not returns:
@@ -143,6 +145,12 @@ def run_data(conn, truck_id, run_date, driver_id, today):
         stage = 'hold'
     elif not passed:
         stage = 'prestart'
+    elif not run['departed_at'] and run['accepted_by'] and (balance := rollout.retained_balance(conn,truck_id,run_date)):
+        stage = 'truck_balance'
+        available = Counter((r['warehouse_id'],r['size_id']) for r in balance['loads'])
+        flexible = Counter((r['warehouse_id'],r['size_id']) for r in waiting if 'slot_id' in r.keys())
+        fixed = sum('slot_id' not in r.keys() for r in waiting)
+        balance['additional'] = fixed + sum((flexible - available).values())
     elif not run['departed_at']:
         stage = 'load' if waiting else 'ready'
         action, scan_rows = ('load',waiting) if waiting else (None,[])
@@ -177,11 +185,13 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     rollout_loading = bool(stage=='load' and scan_rows and 'slot_id' in scan_rows[0].keys())
     if rollout_loading and simple_flow:
         step_key = 'load:warehouse-'+str(loading_job['warehouse_id'])
+    if stage == 'truck_balance':
+        step_key = 'truck_balance:'+balance['version']
     if stage == 'weighing':
         step_key = f"weighing:{weights['weighed']}/{weights['expected']}"
     return dict(truck=truck, operating_state=operating_state, run=run, jobs=jobs, rows=rows, current=current, current_rows=current_rows,
                 weights=weights,simple_flow=simple_flow,loading_job=loading_job,
-                depot=depot,onboard=onboard,step_key=step_key,
+                depot=depot,onboard=onboard,step_key=step_key,balance=balance,
                 hold=hold,passed=passed,stage=stage,action=action,scan_rows=scan_rows,
                 remaining=len(scan_rows),rollout_loading=rollout_loading,stop_number=next((n for n,j in enumerate(jobs,1) if current and j['id']==current['id']),0),
                 completed_stops=sum(bool(j['collected_at']) for j in jobs),acceptance_ok=accepted,
@@ -370,7 +380,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             db().execute('UPDATE bf_runs SET driver_id=COALESCE(driver_id,?) WHERE truck_id=? AND run_date=?',(g.user['id'],truck_id,run_date))
             from binflow_reports import begin_current
             begin_current(db(),g.user,truck_id,run_date,now())
-            return success(('Prestart passed. Review and accept today’s schedule.' if data['workday'] else 'Prestart passed. Load your scheduled bins.') if passed else 'Prestart saved. Truck on hold — contact the office.',
+            return success('Prestart passed. Continue to your run.' if passed else 'Prestart saved. Truck on hold — contact the office.',
                            'bf_run',truck_id=truck_id,date=run_date)
         except ValueError as error:
             return failure(error,'bf_run',truck_id=truck_id,date=run_date if run_date else today())
@@ -421,6 +431,8 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                                  (now(),json.dumps([dict(r) for r in data['onboard']]),truck_id,run_date))
                 db().execute('UPDATE bf_runs SET departed_at=? WHERE truck_id=? AND run_date=?',(now(),truck_id,run_date))
                 message='Run started. Follow your first client stop.'
+            elif action=='use-balance':
+                message=rollout.use_balance(db(),data,run_date,request.form.get('balance_version',''),g.user['id'],actor(),now())
             elif action=='cancel-stop':
                 from binflow_stop_exceptions import report_stop
                 report_stop(db(),data,request.form.get('job_id',type=int),request.form.get('reason','').strip(),g.user,actor(),now())

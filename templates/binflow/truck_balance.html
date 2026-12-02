@@ -1,0 +1,13 @@
+<section class="bf-panel bf-pad bf-action-card">
+  <h2>Bins already on {{ truck.name }}</h2>
+  <p><strong>{{ balance.loads|length }} empty {{ 'bin' if balance.loads|length == 1 else 'bins' }}</strong> carried over from an earlier run.</p>
+  <ul>{% for size,qty in balance.by_size.items() %}<li>{{ qty }} × {{ size }}</li>{% endfor %}</ul>
+  {% if balance.additional %}<p>After confirming this balance, scan {{ balance.additional }} additional {{ 'bin' if balance.additional == 1 else 'bins' }} to finish loading.</p>
+  {% else %}<p>Your scheduled load is ready once you confirm these bins are on board.</p>{% endif %}
+  <form method="post" action="{{ url_for('bf_run_action',truck_id=truck.id,action='use-balance') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="date" value="{{ run_date }}">
+    <input type="hidden" name="balance_version" value="{{ balance.version }}">
+    <button class="primary bf-next">Use truck balance for today’s run</button>
+  </form>
+</section>

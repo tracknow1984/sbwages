@@ -351,8 +351,6 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             if day['flow_version']==2 and not day['truck_id']:
                 from binflow_journey import accept_vehicle_run
                 accept_vehicle_run(db(),g.user,day,truck,now())
-            from binflow_rollout_stock import claim_retained
-            claim_retained(db(),tid,day['work_date'])
             if tid!=day['truck_id']: workday_event(db(),day_id,g.user['id'],'Vehicle selected',now(),truck['name']+' · '+state)
             from binflow_reports import begin_current
             begin_current(db(),g.user,tid,day['work_date'],now())

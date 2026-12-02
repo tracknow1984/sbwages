@@ -13,6 +13,7 @@ from binflow_runs import run_data
 from binflow_tracking import tracking_snapshot
 
 STAGES = {
+    'truck_balance': 'Confirming bins already on truck',
     'load': 'Loading truck at depot', 'ready': 'Loaded · confirming manifest',
     'navigate': 'En route to client', 'deliver': 'Unloading bins at client',
     'collect': 'Loading collected bins at client', 'handover': 'Client handover',
