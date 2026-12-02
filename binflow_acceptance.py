@@ -162,6 +162,8 @@ def register_acceptance(app,db,access,success,failure,now,actor):
                 VALUES(?,?,'Schedule accepted',?,?,?,?)''',(truck_id,run_date,g.user['id'],person,snapshot,stamp))
             from binflow_reports import begin_current
             begin_current(db(),g.user,truck_id,run_date,stamp)
+            from binflow_rollout_stock import claim_retained
+            claim_retained(db(),truck_id,run_date)
             return success('Schedule accepted. Scan the allocated empty bins onto your truck.' if day else 'Schedule accepted. Complete today’s prestart, then scan your allocated empty bins onto the truck.',
                 'bf_run',truck_id=truck_id,date=run_date)
         except ValueError as error:

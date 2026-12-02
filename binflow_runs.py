@@ -104,8 +104,14 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     current_rows = [r for r in rows if current and r['job_id']==current['id']]
     action, scan_rows = None, []
     weights = weight_progress(conn, jobs[0]) if jobs and run['returned_at'] else None
+    operating_state = run_operating_state(conn,truck_id,run_date,truck['state'])
+    from binflow_day_close import closure
+    real_run = not conn.execute('SELECT 1 FROM bf_live_cycle WHERE truck_id=?',(truck_id,)).fetchone()
+    closed = real_run and closure(conn,operating_state,run_date)
     if workday and workday['finished_at']:
         stage='finished'
+    elif closed and not returns:
+        stage='office_closed'
     elif clock_required and not workday:
         stage='startday'
     elif workday and run_date>today:
@@ -173,7 +179,6 @@ def run_data(conn, truck_id, run_date, driver_id, today):
         step_key = 'load:warehouse-'+str(loading_job['warehouse_id'])
     if stage == 'weighing':
         step_key = f"weighing:{weights['weighed']}/{weights['expected']}"
-    operating_state = run_operating_state(conn, truck_id, run_date, truck['state'])
     return dict(truck=truck, operating_state=operating_state, run=run, jobs=jobs, rows=rows, current=current, current_rows=current_rows,
                 weights=weights,simple_flow=simple_flow,loading_job=loading_job,
                 depot=depot,onboard=onboard,step_key=step_key,
@@ -203,7 +208,7 @@ def guard_movement(conn, j, action, user, today):
     data = run_data(conn,j['truck_id'],j['scheduled_date'],user['id'],today)
     if not data['clock_ready']:
         raise ValueError('Start your driver day and select this vehicle before scanning. A finalised day cannot record more movements.')
-    if action=='unload' and data['acceptance_ok'] and (not data['run']['accepted_by'] or data['run']['accepted_by']==user['id']) and data['passed'] and not data['hold'] and data['stage']!='break' and not data['run']['departed_at']:
+    if action=='unload' and data['acceptance_ok'] and (not data['run']['accepted_by'] or data['run']['accepted_by']==user['id']) and data['passed'] and not data['hold'] and data['stage'] not in ('office_closed','break') and not data['run']['departed_at']:
         return
     expected = 'handover' if action=='exchange' else action
     if data['stage'] != expected:
@@ -234,7 +239,7 @@ def mark_returned(conn, truck_id, run_date, timestamp):
         AND j.schedule_live=1 AND j.status!='cancelled' AND i.direction='collect' AND i.returned_at IS NULL''', (truck_id,run_date)).fetchone():
         return
     if conn.execute("""SELECT 1 FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
-        JOIN bf_jobs j ON j.id=i.job_id WHERE j.truck_id=? AND j.scheduled_date=? AND u.returned_at IS NULL""",
+        JOIN bf_jobs j ON j.id=i.job_id WHERE j.truck_id=? AND j.scheduled_date=? AND u.returned_at IS NULL AND u.retained_at IS NULL""",
         (truck_id,run_date)).fetchone():
         return
     conn.execute('UPDATE bf_runs SET returned_at=COALESCE(returned_at,?) WHERE truck_id=? AND run_date=?', (timestamp,truck_id,run_date))
@@ -401,11 +406,15 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 other=db().execute('''SELECT 1 FROM bf_bins b JOIN bf_job_bins i ON i.bin_id=b.id AND i.active=1
                     JOIN bf_jobs j ON j.id=i.job_id WHERE b.truck_id=? AND j.scheduled_date!=?''',(truck_id,run_date)).fetchone()
                 if other or db().execute("""SELECT 1 FROM bf_rollout_loads WHERE truck_id=? AND run_date!=?
-                        AND delivered_at IS NULL AND returned_at IS NULL""",(truck_id,run_date)).fetchone():
+                        AND delivered_at IS NULL AND returned_at IS NULL AND retained_on IS NULL""",(truck_id,run_date)).fetchone():
                     raise ValueError('Finish and unload the previous run before starting this one.')
                 if data['simple_flow']:
                     expected={r['bin_code'] for r in data['rows'] if r['direction']=='deliver' and r['bin_id'] and not r['delivered_at']}
                     expected.update(r['bin_code'] for r in rollout.pool(db(),truck_id,run_date))
+                    expected.update(r[0] for r in db().execute('''SELECT b.code FROM bf_rollout_loads l
+                        JOIN bf_bins b ON b.id=l.bin_id AND b.truck_id=l.truck_id WHERE l.truck_id=?
+                        AND l.retained_on<? AND l.delivered_at IS NULL AND l.returned_at IS NULL
+                        AND b.truck_load='empty' AND b.status='transit' ''',(truck_id,run_date)))
                     if expected!={r['code'] for r in data['onboard']}:
                         raise ValueError('The truck contains bins outside this manifest. Contact the office before leaving.')
                     db().execute('UPDATE bf_runs SET manifest_confirmed_at=?,onboard_manifest=? WHERE truck_id=? AND run_date=?',
@@ -481,10 +490,10 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                         raise ValueError('The depot or run step changed. Review this scan.')
                     empty=conn.execute("""SELECT u.item_id,u.returned_at FROM bf_unused_returns u
                         JOIN bf_job_bins i ON i.id=u.item_id JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id
-                        WHERE j.truck_id=? AND j.scheduled_date=? AND (b.code=? COLLATE NOCASE OR b.token=?)
+                        WHERE j.truck_id=? AND j.scheduled_date=? AND u.retained_at IS NULL AND (b.code=? COLLATE NOCASE OR b.token=?)
                         ORDER BY u.returned_at IS NULL DESC,u.item_id DESC LIMIT 1""",(truck_id,run_date,value,value)).fetchone()
                     pooled=conn.execute("""SELECT l.* FROM bf_rollout_loads l JOIN bf_bins b ON b.id=l.bin_id
-                        WHERE l.truck_id=? AND l.run_date=? AND l.delivered_at IS NULL AND (b.code=? COLLATE NOCASE OR b.token=?)
+                        WHERE l.truck_id=? AND l.run_date=? AND l.delivered_at IS NULL AND l.retained_on IS NULL AND (b.code=? COLLATE NOCASE OR b.token=?)
                         ORDER BY l.id DESC LIMIT 1""",(truck_id,run_date,value,value)).fetchone()
                     if pooled and (not empty or not pooled['returned_at']):
                         empty=pooled

@@ -20,6 +20,8 @@
 {% if can_accept %}<form method="post" action="{{ url_for('bf_accept_run',truck_id=truck.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ run_date }}"><input type="hidden" name="manifest_version" value="{{ manifest_version }}"><button class="primary bf-next">Accept schedule</button></form>{% else %}<p class="bf-note">This schedule is assigned to another driver. Ask the office to reassign it if needed.</p>{% endif %}</section>
 {% elif stage=='assigned' %}<section class="bf-panel bf-pad"><h2>Accepted by {{ run.accepted_name }}</h2><p>This driver is responsible for the prestart and scans on this run. You can view the client stops below.</p></section>
 {% elif stage=='prestart' %}<section class="bf-panel bf-pad"><h2>Check your vehicle</h2>{% include 'binflow/prestart_form.html' %}</section>
+{% elif stage=='office_closed' %}<section class="bf-panel bf-pad"><h2>State day closed by admin</h2><p>Unused empty bins stay on the truck for the next rollout.</p></section>
+{% if workday and not workday.finished_at %}{% include 'binflow/workday_finish.html' %}{% endif %}
 {% elif stage=='break' %}{# The active lunch is displayed in the driver clock. #}
 {% elif stage=='hold' %}<section class="bf-panel bf-pad bf-hold"><h2>Truck on hold</h2><p>Contact the office. A defect or fitness concern must be resolved, then you must complete a fresh prestart.</p><a class="button secondary" href="{{ url_for('bf_run',truck_id=truck.id,date=run_date) }}">Check again</a></section>
 {% elif stage in ['load','ready'] %}

@@ -46,7 +46,19 @@ def pool(conn, truck, day):
     return conn.execute("""SELECT l.*,b.code AS bin_code,b.size_id,s.name AS size_name,w.name AS warehouse_name
         FROM bf_rollout_loads l JOIN bf_bins b ON b.id=l.bin_id JOIN bf_sizes s ON s.id=b.size_id
         JOIN bf_locations w ON w.id=l.warehouse_id WHERE l.truck_id=? AND l.run_date=?
-        AND l.returned_at IS NULL AND l.delivered_at IS NULL ORDER BY l.id""", (truck,day)).fetchall()
+        AND l.returned_at IS NULL AND l.delivered_at IS NULL AND l.retained_on IS NULL ORDER BY l.id""", (truck,day)).fetchall()
+
+
+def claim_retained(conn,truck,day):
+    """Attach existing truck stock to the next accepted rollout without recording a second load."""
+    conn.execute("""UPDATE bf_rollout_loads AS l SET run_date=?,retained_on=NULL
+        WHERE l.truck_id=? AND l.retained_on<? AND l.delivered_at IS NULL AND l.returned_at IS NULL
+        AND EXISTS(SELECT 1 FROM bf_bins b WHERE b.id=l.bin_id AND b.truck_id=l.truck_id
+            AND b.truck_load='empty' AND b.status='transit')
+        AND EXISTS(SELECT 1 FROM bf_runs r WHERE r.truck_id=l.truck_id AND r.run_date=? AND r.accepted_at IS NOT NULL)
+        AND EXISTS(SELECT 1 FROM bf_jobs j JOIN bf_rollout_slots s ON s.job_id=j.id
+            WHERE j.truck_id=l.truck_id AND j.scheduled_date=? AND j.status='scheduled'
+            AND j.schedule_live=1 AND j.approval_status='approved')""",(day,truck,day,day,day))
 
 
 def pending_rows(conn, truck, day, loads):

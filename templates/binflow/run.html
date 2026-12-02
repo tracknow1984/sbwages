@@ -14,6 +14,8 @@
 {% if stage=='prestart' %}
 <section class="bf-panel bf-pad bf-action-card"><h1>Vehicle prestart</h1>{% include 'binflow/prestart_form.html' %}</section>
 {% elif stage=='hold' %}<section class="bf-panel bf-pad bf-hold"><h2>Vehicle on hold</h2><p>Contact the office about the recorded defect. They must resolve it before a fresh prestart.</p><a class="button secondary bf-next" href="{{ url_for('bf_run',truck_id=truck.id,date=run_date) }}">Refresh</a></section>
+{% elif stage=='office_closed' %}<section class="bf-panel bf-pad"><h2>State day closed by admin</h2><p>Unused empty bins stay on the truck for the next rollout.</p></section>
+{% if workday and not workday.finished_at %}{% include 'binflow/workday_finish.html' %}{% endif %}
 {% elif stage=='break' %}{# The live lunch timer above has the only break controls. #}
 {% elif stage=='acceptance' %}<section class="bf-panel bf-pad"><h1>Updated schedule</h1><details><summary>View {{ jobs|length }} stops</summary>{% for job in jobs %}<div class="bf-load-stop"><strong>{{ loop.index }}. {{ job.client_name }}</strong><p>{{ job.site_name }} · {{ job.site_address }}</p>{% for bin in rows if bin.job_id==job.id %}<p>{{ 'Deliver' if bin.direction=='deliver' else 'Collect' }} {{ bin.size_name }} · {{ bin.bin_code }}</p>{% endfor %}</div>{% endfor %}</details>{% if can_accept %}<form method="post" action="{{ url_for('bf_accept_run',truck_id=truck.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ run_date }}"><input type="hidden" name="manifest_version" value="{{ manifest_version }}"><button class="primary bf-next">Accept updated day {{ icon('arrow') }}</button></form>{% endif %}</section>
 {% elif stage=='load' %}

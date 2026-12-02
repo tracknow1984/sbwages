@@ -177,6 +177,8 @@ def register_binflow(app, db, require):
         migrate_road_routes(db())
         from binflow_stop_exceptions import migrate as migrate_stop_exceptions
         migrate_stop_exceptions(db())
+        from binflow_day_close import migrate as migrate_day_close
+        migrate_day_close(db())
         db().commit()
         if sbtx_bookings or sbtx_orders:
             app.logger.info('SBTX calendar import committed: %d pickups, %d purchase orders.', sbtx_bookings, sbtx_orders)
@@ -1291,7 +1293,7 @@ def register_binflow(app, db, require):
         unused=db().execute(f"""SELECT i.bin_code,t.name AS truck,w.name AS depot,u.returned_at
             FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id JOIN bf_jobs j ON j.id=i.job_id
             JOIN bf_locations w ON w.id=j.warehouse_id JOIN bf_trucks t ON t.id=j.truck_id
-            WHERE {scope} AND w.state=? AND (u.returned_at IS NULL OR substr(u.returned_at,1,10)=?)
+            WHERE {scope} AND w.state=? AND u.retained_at IS NULL AND (u.returned_at IS NULL OR substr(u.returned_at,1,10)=?)
             ORDER BY u.returned_at IS NOT NULL,t.name,i.bin_code""",(*scope_args,selected,now()[:10])).fetchall()
         return render('warehouse', section='warehouse',unused=unused, stock=[b for b in stock if b['state']==selected],
                       warehouse_states=regions,selected_state=selected,counts=counts,deleted=deleted,
@@ -1471,6 +1473,8 @@ def register_binflow(app, db, require):
     register_reports(app,db,require,render,now)
     from binflow_stop_exceptions import register as register_stop_exceptions
     register_stop_exceptions(app,db,access,render,now,actor,success,failure,event)
+    from binflow_day_close import register as register_day_close
+    register_day_close(app,db,require,render,now,actor)
     from binflow_demo import register_demo
     register_demo(app,db,access,render,now)
     from binflow_live_cycle import register as register_live_cycle

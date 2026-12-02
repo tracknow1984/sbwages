@@ -1,0 +1,100 @@
+import json
+import sqlite3
+import unittest
+from datetime import timedelta
+
+import test_binflow_rollout_scans as rollout
+from binflow_helpers import RUN_DATE
+from binflow_rollout_stock import pool, claim_retained, pending_rows
+from binflow_stop_exceptions import ensure_day_open
+
+class ManualCloseTests(unittest.TestCase):
+    for method in ('setUp','tearDown','post','rows','login','job','initial_delivery','exchange','stamp',
+                   'choose','stage','start','accept_overview','simple_prestart','action','scan','book','prepare_run'):
+        locals()[method] = getattr(rollout.RolloutScanTests,method)
+
+    def test_close_active_partial_rollout_and_reuse_empty_stock(self):
+        self.prepare_run()
+        for code in ('BF000005','BF000006','BF000007'):
+            self.assertTrue(self.scan('load',code).json['ok'])
+        self.action('depart')
+        self.action('client-arrival',job_id=3)
+        self.assertTrue(self.scan('deliver','BF000006').json['ok'])
+        path='/binflow/collection-calendar/close-day'
+        form=dict(state='QLD',date=RUN_DATE,decision='close')
+        self.assertEqual(self.post(path,form,follow=False).status_code,403)
+        self.post('/logout')
+        self.login()
+        self.assertIn('Close QLD day',self.client.get('/binflow/collection-calendar?state=QLD&date='+RUN_DATE).text)
+        self.assertIn('Ready for rollout',self.client.get(path,query_string=form).text)
+        self.assertIn('Day closed by',self.post(path,form).text)
+        self.assertIn('Day closed by',self.post(path,form).text)
+        logs=self.rows('SELECT * FROM bf_manual_day_closures')
+        self.assertEqual(len(logs),1)
+        report=json.loads(logs[0]['summary'])
+        self.assertEqual(report['open'],0)
+        self.assertEqual(sorted(code for group in report['inventory'] for code in group['codes']),['BF000005','BF000007'])
+        self.assertEqual(self.rows("SELECT status FROM bf_jobs WHERE id=3")[0]['status'],'complete')
+        self.assertIsNone(self.rows('SELECT pod_signed_at FROM bf_jobs WHERE id=3')[0]['pod_signed_at'])
+        self.assertEqual(self.rows('SELECT truck_id,truck_load FROM bf_bins WHERE id=5')[0],dict(truck_id=1,truck_load='empty'))
+        self.assertEqual(self.rows('SELECT location_id FROM bf_bins WHERE id=6')[0]['location_id'],3)
+        self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory=sqlite3.Row
+            with self.assertRaises(ValueError):
+                ensure_day_open(conn,'QLD',RUN_DATE)
+            ensure_day_open(conn,'NSW',RUN_DATE)
+            self.assertEqual(pool(conn,1,RUN_DATE),[])
+            next_day=(self.time+timedelta(days=1)).date().isoformat()
+            from binflow_stop_exceptions import copy_stop
+            source=conn.execute('SELECT * FROM bf_jobs WHERE id=4').fetchone()
+            jid=copy_stop(conn,source,next_day,self.uid,RUN_DATE)
+            conn.execute("UPDATE bf_jobs SET truck_id=1,schedule_live=1,approval_status='approved' WHERE id=?",(jid,))
+            conn.execute('INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(?,1)',(jid,))
+            claim_retained(conn,1,next_day)
+            self.assertEqual(pool(conn,1,next_day),[])
+            conn.execute('INSERT INTO bf_runs(truck_id,run_date,driver_id,accepted_at) VALUES(1,?,?,?)',(next_day,self.uid,next_day))
+            claim_retained(conn,1,next_day)
+            loads=pool(conn,1,next_day)
+            self.assertEqual({r['bin_code'] for r in loads},{'BF000005','BF000007'})
+            self.assertTrue(pending_rows(conn,1,next_day,loads)[0]['loaded_at'])
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.assertEqual(self.stage(),'office_closed')
+
+    def test_next_driver_day_delivers_retained_bin_without_reloading(self):
+        import secrets
+        from test_binflow_workday import DriverWorkdayTests
+        self.prepare_run()
+        self.assertTrue(self.scan('load','BF000005').json['ok'])
+        self.post('/logout')
+        self.login()
+        self.post('/binflow/collection-calendar/close-day',dict(state='QLD',date=RUN_DATE,decision='close'))
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.time+=timedelta(hours=8)
+        DriverWorkdayTests.finish(self)
+        self.assertIsNotNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        self.time+=timedelta(hours=16)
+        next_day=self.time.date().isoformat()
+        self.post('/logout')
+        self.login()
+        booking=self.post('/binflow/pickups/new',dict(purpose='empty_delivery',site_id=4,warehouse_id=1,
+            scheduled_date=next_day,truck_id=1,request_key=secrets.token_urlsafe(24),rollout_qty_1=1))
+        self.assertIn('awaiting approval',booking.text)
+        jid=self.rows('SELECT MAX(id) AS id FROM bf_jobs')[0]['id']
+        self.assertIn('Allocation approved',self.post(f'/binflow/pickups/{jid}/review',dict(decision='approve')).text)
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.start()
+        self.accept_overview()
+        day=self.rows('SELECT id FROM bf_workdays WHERE work_date=?',(next_day,))[0]
+        self.assertIn('Vehicle prestart',self.post(f'/binflow/driver/my-day/{day["id"]}/vehicle',dict(state='QLD',truck_id=1)).text)
+        self.simple_prestart(run_date=next_day)
+        url='/binflow/driver/1/day'
+        self.assertEqual(self.client.get(url+'/state?date='+next_day).json['stage'],'ready')
+        self.post(url+'/depart',dict(date=next_day))
+        self.post(url+'/client-arrival',dict(date=next_day,job_id=jid))
+        self.assertTrue(self.post(url+'/scan-bin',dict(date=next_day,action='deliver',code='BF000005'),follow=False).json['ok'])
+        self.assertEqual(self.rows('SELECT location_id FROM bf_bins WHERE id=5')[0]['location_id'],4)
+        self.assertEqual(len(self.rows("SELECT * FROM bf_events WHERE bin_id=5 AND event='Empty bin scanned onto truck'")),1)

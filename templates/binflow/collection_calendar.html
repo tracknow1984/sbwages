@@ -2,6 +2,8 @@
 {% block title %}State collection calendar{% endblock %}
 {% block subtitle %}Client frequencies, planned visits and allocation progress by state.{% endblock %}
 {% block body %}
+{% if not portal_calendar and current_user.role=='admin' and selected %}
+<p><a class="button secondary" href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · {{ chosen.isoformat()|display_date }}</a></p>{% endif %}
 {% include 'binflow/allocation_popup.html' %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">Manual rollout &amp; client coverage</a> <a class="button secondary" href="{{ url_for('bf_new_job',purpose='empty_delivery',date=chosen.isoformat()) }}">Schedule empty-bin delivery</a></p>{% endif %}

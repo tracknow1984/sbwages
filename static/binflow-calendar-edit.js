@@ -190,6 +190,14 @@
     panel.querySelector('[data-expanded-state]').textContent=state+' · '+day.items.length+' scheduled items';
     panel.querySelector('[data-expanded-region]').value=state;
     panel.querySelector('[data-expanded-status]').textContent=(week.status==='published'?'Published to '+week.driver:'Draft · approval required')+' · '+(day.estimate_valid&&day.estimate_minutes?(day.estimate_minutes/60).toFixed(1)+'h original estimate':'Review route and working hours after changes');
+    const closeDay = panel.querySelector('[data-close-state-day]');
+    if (closeDay) {
+      const link = new URL(closeDay.href);
+      link.searchParams.set('state',state);
+      link.searchParams.set('date',date);
+      closeDay.href = link;
+      closeDay.textContent = 'Close ' + state + ' day';
+    }
     const locked=lockedDay(state,date);
     if(editable) {
       panel.querySelector('[data-whole-day-target]').value=date;

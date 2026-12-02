@@ -1,0 +1,17 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}{{ state }} · {{ 'Day closed' if record else 'Close day' }}{% endblock %}
+{% block subtitle %}{{ day|display_date }} · Collection operations{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad">
+<h2>{{ state }} · {{ day|display_date }}</h2>
+{% if record %}<p role="status"><strong>Day closed by {{ record.actor }}</strong> · {{ record.closed_at|display_datetime }}</p>{% endif %}
+<p>{{ report.open }} open · {{ report.complete }} completed · {{ report.cancelled }} cancelled · {{ report.handling }} in warehouse processing</p>
+<h3>Truck stock {{ 'at close' if record else 'on record' }}</h3>
+{% if report.inventory %}<div class="bf-table-wrap"><table><thead><tr><th>Truck</th><th>Size</th><th>Quantity</th><th>Stock</th></tr></thead><tbody>
+{% for group in report.inventory %}<tr><td>{{ group.truck }}</td><td>{{ group.size }}</td><td>{{ group.codes|length }}</td><td><details><summary>{{ group.label }}</summary>{{ group.codes|join(', ') }}</details></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p>No bins recorded aboard trucks for this state and day.</p>{% endif %}
+{% if not record %}<p>Closing locks this state’s day even if a run is active. Unserved work goes to cancellation review. Recorded deliveries and pickups keep their scan history. Empty bins stay aboard for the next rollout. Drivers can finish their timesheets separately.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="date" value="{{ day }}">
+<button class="primary" name="decision" value="close">Close {{ state }} day and keep unused bins on trucks</button></form>{% endif %}
+<p><a href="{{ url_for('bf_collection_calendar',state=state,date=day) }}">Back to {{ state }} calendar</a></p>
+</section>{% endblock %}

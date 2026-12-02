@@ -23,6 +23,9 @@ def progress(conn, first, last, state=''):
         FROM bf_jobs j LEFT JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=j.scheduled_date
         WHERE j.scheduled_date BETWEEN ? AND ?""" + client_job_filter() + (" AND j.state=?" if state else ""),
         (first.isoformat(),last.isoformat(),state) if state else (first.isoformat(),last.isoformat()))]
+    manual = {(r['state'],r['work_date']) for r in conn.execute(
+        'SELECT state,work_date FROM bf_manual_day_closures WHERE work_date BETWEEN ? AND ?',
+        (first.isoformat(),last.isoformat()))}
     actual = defaultdict(list)
     for job in jobs:
         if (job['state'] in starts and job['scheduled_date'] >= starts[job['state']] and
@@ -44,7 +47,7 @@ def progress(conn, first, last, state=''):
                 entries=[]
                 for item in days.get(key,{}).get('items',[]):
                     if item['kind']=='visit' and item.get('site_id') not in sites:
-                        entries.append(dict(id=item['id'],title=item['title'],status='booked',job_id=None,
+                        entries.append(dict(id=item['id'],title=item['title'],status='cancelled' if (region,key) in manual else 'booked',job_id=None,
                                             site_id=item.get('site_id'),profile_id=item.get('profile_id'),
                                             note='Planned visit; bin allocation required'))
                 for job in sorted(rows,key=lambda j:(j['run_order'],j['id'])):

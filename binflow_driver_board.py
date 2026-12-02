@@ -21,6 +21,7 @@ STAGES = {
     'acceptance': 'Reviewing schedule', 'prestart': 'Vehicle prestart', 'hold': 'Vehicle on hold',
     'break': 'On break', 'weighing': 'Warehouse weigh-in', 'signoff': 'POD sign-off',
     'done': 'Jobs finished', 'finished': 'Shift finished', 'empty': 'No scheduled stops',
+    'office_closed':'State day closed by admin',
     'assigned': 'Awaiting assignment', 'planned': 'Run scheduled', 'startday': 'Shift not started',
 }
 

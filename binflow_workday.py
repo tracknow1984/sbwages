@@ -65,12 +65,16 @@ def available_trucks(conn, day, state):
         AND NOT EXISTS (SELECT 1 FROM bf_live_cycle x WHERE (x.driver_id=:driver AND x.truck_id!=t.id)
             OR (x.driver_id!=:driver AND x.truck_id=t.id))
         AND NOT EXISTS (SELECT 1 FROM bf_workdays d WHERE d.truck_id=t.id AND d.user_id!=:driver
-            AND (d.finished_at IS NULL OR d.work_date=:date))
+            AND ((d.finished_at IS NULL AND d.route_closed_at IS NULL) OR d.work_date=:date))
         AND NOT EXISTS (SELECT 1 FROM bf_runs r WHERE r.truck_id=t.id AND r.run_date=:date
             AND (r.driver_id!=:driver OR r.returned_at IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM bf_jobs j WHERE j.truck_id=t.id AND j.scheduled_date=:date
             AND j.schedule_live=1 AND j.status!='cancelled' AND (j.state!=:state OR j.driver_id!=:driver))
-        AND NOT EXISTS (SELECT 1 FROM bf_bins b WHERE b.truck_id=t.id AND NOT EXISTS
+        AND NOT EXISTS (SELECT 1 FROM bf_bins b WHERE b.truck_id=t.id
+            AND NOT EXISTS(SELECT 1 FROM bf_rollout_loads l WHERE l.bin_id=b.id AND l.truck_id=t.id
+                AND l.retained_on<:date AND l.delivered_at IS NULL AND l.returned_at IS NULL
+                AND b.state=:state AND b.truck_load='empty' AND b.status='transit')
+            AND NOT EXISTS
             (SELECT 1 FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id WHERE i.bin_id=b.id AND i.active=1
              AND j.truck_id=t.id AND j.scheduled_date=:date AND j.state=:state AND j.driver_id=:driver))
         ORDER BY t.state!=:state, t.state, t.name""",
@@ -187,9 +191,12 @@ def finish_entries(conn,user,day,finish,summary,actor_id=None):
 
 
 def finish_blockers(conn,day):
-    if not day['truck_id']: return []
+    if not day['truck_id'] or day['route_closed_at']: return []
     reasons=[]
-    if conn.execute('SELECT 1 FROM bf_bins WHERE truck_id=?',(day['truck_id'],)).fetchone():
+    if conn.execute("""SELECT 1 FROM bf_bins b WHERE b.truck_id=? AND NOT EXISTS(
+            SELECT 1 FROM bf_rollout_loads l WHERE l.bin_id=b.id AND l.truck_id=b.truck_id
+            AND l.retained_on<? AND l.returned_at IS NULL AND l.delivered_at IS NULL
+            AND b.truck_load='empty' AND b.status='transit')""",(day['truck_id'],day['work_date'])).fetchone():
         reasons.append('Scan every bin off the truck before finishing your day.')
     jobs=conn.execute("SELECT * FROM bf_jobs WHERE truck_id=? AND scheduled_date=? AND schedule_live=1 AND approval_status='approved' AND status!='cancelled'",
                       (day['truck_id'],day['work_date'])).fetchall()
@@ -315,6 +322,9 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             if day['finished_at']: raise ValueError('This driver day is already finalised.')
             tid=request.form.get('truck_id',type=int);state=selected_state(g.user,request.form.get('state',''))
             if state not in STATES: raise ValueError('Choose your operating state.')
+            from binflow_day_close import closure
+            if not getattr(g,'bf_demo_token',None) and not g.get('live_cycle') and closure(db(),state,day['work_date']):
+                raise ValueError('This state day has been closed by admin.')
             if tid and tid == day['truck_id'] and state == day['state']:
                 return success('Vehicle already selected.', 'bf_run', truck_id=tid, date=day['work_date'])
             candidates = {t['id']: t for t in available_trucks(db(), day, state)}
@@ -341,6 +351,8 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             if day['flow_version']==2 and not day['truck_id']:
                 from binflow_journey import accept_vehicle_run
                 accept_vehicle_run(db(),g.user,day,truck,now())
+            from binflow_rollout_stock import claim_retained
+            claim_retained(db(),tid,day['work_date'])
             if tid!=day['truck_id']: workday_event(db(),day_id,g.user['id'],'Vehicle selected',now(),truck['name']+' · '+state)
             from binflow_reports import begin_current
             begin_current(db(),g.user,tid,day['work_date'],now())

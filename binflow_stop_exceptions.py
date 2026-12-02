@@ -146,16 +146,18 @@ def skip_pickup(conn, data, form, user, who, stamp, event):
 def unused_rows(conn, truck_id, day):
     return conn.execute("""SELECT i.*,j.client_name,j.warehouse_name,j.warehouse_id,j.site_name
         FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id JOIN bf_jobs j ON j.id=i.job_id
-        WHERE j.truck_id=? AND j.scheduled_date=? AND u.returned_at IS NULL
+        WHERE j.truck_id=? AND j.scheduled_date=? AND u.returned_at IS NULL AND u.retained_at IS NULL
         ORDER BY j.warehouse_id,j.run_order,i.bin_code""",(truck_id,day)).fetchall()
 
 
 def receive_empty(conn, item_id, who, stamp, event):
-    row=conn.execute("""SELECT u.returned_at,i.bin_id,i.job_id,i.active,j.truck_id,j.warehouse_id,b.truck_load,
+    row=conn.execute("""SELECT u.returned_at,u.retained_at,i.bin_id,i.job_id,i.active,j.truck_id,j.warehouse_id,b.truck_load,
         b.truck_id AS actual_truck,b.status FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
         JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id WHERE u.item_id=?""",(item_id,)).fetchone()
     if not row:
         raise ValueError('This bin is not an unused return.')
+    if row['retained_at']:
+        raise ValueError('This empty was retained on its truck for a new rollout.')
     if row['returned_at']:
         return False
     if not row['active'] or row['status']!='transit' or row['truck_load']!='empty' or row['actual_truck']!=row['truck_id']:
@@ -202,7 +204,13 @@ def closeouts(conn, first, last, state='', test=False):
                 day=result.get((week['state'],planned['date']))
                 if day and any(i['kind']=='visit' and i.get('site_id') not in day['sites'] for i in planned['items']):
                     day['locked']=False
-    return {key:dict(pods=d['pods']) for key,d in result.items() if d['locked'] and d['worked']}
+    locked = {key:dict(pods=d['pods']) for key,d in result.items() if d['locked'] and d['worked']}
+    if not test:
+        for row in conn.execute("""SELECT state,work_date FROM bf_manual_day_closures
+                WHERE work_date BETWEEN ? AND ? AND (?='' OR state=?)""",(first,last,state,state)):
+            key = (row['state'],row['work_date'])
+            locked[key] = dict(pods=result.get(key,{}).get('pods',0),manual=True)
+    return locked
 
 
 def ensure_day_open(conn,state,day,test=False):
@@ -214,7 +222,7 @@ def exception_rows(conn,state=''):
     return conn.execute("""SELECT e.*,j.code,j.site_name,j.state,j.scheduled_date,
         n.code AS new_code,n.scheduled_date AS new_date,
         (SELECT COUNT(*) FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
-         WHERE i.job_id=j.id AND u.returned_at IS NULL) AS empties_due
+         WHERE i.job_id=j.id AND u.returned_at IS NULL AND u.retained_at IS NULL) AS empties_due
         FROM bf_stop_exceptions e JOIN bf_jobs j ON j.id=e.job_id LEFT JOIN bf_jobs n ON n.id=e.replacement_id
         WHERE (?='' OR j.state=?) ORDER BY e.decision!='pending',e.reported_at DESC,j.id""",(state,state)).fetchall()
 
@@ -263,7 +271,7 @@ def rebook(conn, source, new_date, uid, who, stamp):
             if not b:
                 b=conn.execute("""SELECT b.* FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
                     JOIN bf_bins b ON b.id=i.bin_id JOIN bf_jobs j ON j.id=i.job_id
-                    WHERE i.id=? AND i.active=1 AND u.returned_at IS NULL AND b.truck_load='empty'
+                    WHERE i.id=? AND i.active=1 AND u.returned_at IS NULL AND u.retained_at IS NULL AND b.truck_load='empty'
                         AND b.truck_id=j.truck_id AND b.archived=0 AND b.service_status='in_service'""",
                     (item['id'],)).fetchone()
                 reserve_now=False
@@ -357,7 +365,7 @@ def register(app,db,access,render,now,actor,success,failure,event):
             row=conn.execute(f"""SELECT i.id,j.truck_id,j.scheduled_date,j.state FROM bf_unused_returns u
                 JOIN bf_job_bins i ON i.id=u.item_id JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id
                 JOIN bf_locations w ON w.id=j.warehouse_id JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=j.scheduled_date
-                WHERE {scope} AND (b.code=? COLLATE NOCASE OR b.token=?) AND u.returned_at IS NULL AND
+                WHERE {scope} AND (b.code=? COLLATE NOCASE OR b.token=?) AND u.returned_at IS NULL AND u.retained_at IS NULL AND
                 (EXISTS(SELECT 1 FROM bf_run_depot_arrivals a WHERE a.truck_id=j.truck_id AND a.run_date=j.scheduled_date AND a.warehouse_id=w.id)
                  OR (r.departed_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM bf_jobs s WHERE s.truck_id=j.truck_id AND
                     s.scheduled_date=j.scheduled_date AND s.schedule_live=1 AND s.approval_status='approved' AND s.status='scheduled')))""",

@@ -9,13 +9,15 @@
 {% block title %}State collection calendar{% endblock %}
 {% block subtitle %}Collections, depot runs and baling days at a glance.{% endblock %}
 {% block body %}
+{% if not portal_calendar and current_user.role=='admin' and selected %}
+<p><a class="button secondary" href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · {{ chosen.isoformat()|display_date }}</a></p>{% endif %}
 {% include 'binflow/allocation_popup.html' %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">Manual rollout &amp; client coverage</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
 {% if expanded_calendar %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='state-close') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-calendar-progress.js') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
@@ -74,6 +76,7 @@
   <header class="bf-expanded-head"><div><span data-expanded-state class="bf-kicker"></span><h2 id="calendar-expanded-title">Day details</h2></div><div class="bf-actions"><button type="button" class="secondary" data-expanded-wide aria-label="Enlarge day view" aria-pressed="false">Expand</button><button type="button" class="secondary" data-expanded-close aria-label="Close expanded day">✕</button></div></header>
   <div class="bf-expanded-body"><p data-expanded-status></p><div class="bf-expanded-navigation"><button type="button" class="secondary" data-expanded-previous aria-label="Previous day">‹</button><label>State<select data-expanded-region>{% for s in states %}<option>{{ s }}</option>{% endfor %}</select></label><button type="button" class="secondary" data-expanded-next aria-label="Next day">›</button></div>
     {% if calendar_edit %}<div class="bf-actions bf-day-optimise">
+      {% if current_user.role=='admin' %}<a class="button secondary" data-close-state-day href="{{ url_for('bf_manual_close_day',state=selected or 'QLD',date=chosen.isoformat()) }}">Close day</a>{% endif %}
       <button type="button" class="primary" data-day-optimise data-url="{{ url_for('bf_optimise_day') }}">Optimise</button>
       <label><input type="checkbox" data-keep-first> Keep first stop</label>
       <small>Calculates and saves each truck’s stop order, including its return to the depot.</small>
