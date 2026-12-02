@@ -40,7 +40,7 @@ ENDPOINTS = {
     'bf_pod_record':'pods.view', 'bf_pod_journey':'pods.view',
     'bf_client_pods':'pods.view','bf_client_pdf':'pods.view','bf_client_example_pod':'pods.view','bf_client_calendar':'calendar.view',
     'bf_client_invoice_pod':'invoices.view',
-    'bf_client_requests':'requests.view', 'bf_client_invoices':'invoices.view', 'bf_client_invoice_pdf':'invoices.view',
+    'bf_client_adhoc':'adhoc.view', 'bf_client_requests':'requests.view', 'bf_client_invoices':'invoices.view', 'bf_client_invoice_pdf':'invoices.view',
 }
 
 def migrate(conn):
@@ -115,6 +115,8 @@ def set_context(conn, account):
     # The warehouse directory and the account's own conversations accompany any active portal access.
     if any(not right.startswith('sbtx.') for right in g.client_rights):
         g.client_rights.update(('warehouses.view','communications.view'))
+    if 'requests.view' in g.client_rights or (g.client_site_approval and 'profiles.view' in g.client_rights):
+        g.client_rights.add('adhoc.view')
     g.client_section = ENDPOINTS.get(request.endpoint, '').partition('.')[0]
     if request.endpoint == 'bf_client_warehouse_chat' and 'message' in request.args:
         g.client_section = 'communications'

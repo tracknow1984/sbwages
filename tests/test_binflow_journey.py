@@ -172,6 +172,34 @@ class DriverJourneyTests(unittest.TestCase):
                          [dict(truck_id=1),dict(truck_id=2)])
         self.assertEqual(len(self.rows('SELECT * FROM bf_run_acceptance_history')), 1)
 
+    def test_driver_can_take_repeated_rest_breaks_and_resume_the_current_job(self):
+        self.start()
+        day = self.rows('SELECT id FROM bf_workdays')[0]['id']
+        path = f'/binflow/driver/my-day/{day}/break/'
+        self.assertIn('Start break',self.client.get('/binflow/driver/my-day').text)
+        self.post(path+'rest-start',dict(last_rest=0))
+        self.assertIn('End break',self.client.get('/binflow/driver/my-day').text)
+        self.assertIn('Finish your recorded break',self.finish().text)
+        self.time += timedelta(minutes=3)
+        self.post(path+'rest-finish',dict(last_rest=1))
+        self.accept_overview(); self.choose(); self.simple_prestart()
+        self.assertEqual(self.stage(),'load')
+        self.post(path+'rest-start',dict(last_rest=1))
+        self.assertEqual(self.stage(),'break')
+        self.post(path+'rest-finish',dict(last_rest=1))  # A stale tab cannot stop the new break.
+        self.assertEqual(self.stage(),'break')
+        self.assertIn('End your current break',self.post(path+'start').text)
+        self.time += timedelta(minutes=2)
+        self.post(path+'rest-finish',dict(last_rest=2))
+        self.post(path+'rest-finish',dict(last_rest=2))
+        self.assertEqual(self.stage(),'load')
+        self.assertEqual(len(self.rows('SELECT * FROM bf_rest_breaks WHERE finished_at IS NOT NULL')),2)
+        self.assertIsNone(self.rows('SELECT break_started_at FROM bf_workdays')[0]['break_started_at'])
+        self.post(path+'start')
+        self.assertIn('Finish lunch',self.post(path+'rest-start',dict(last_rest=2)).text)
+        self.post('/logout'); self.login()
+        self.assertEqual(self.post(path+'rest-start',dict(last_rest=2)).status_code,404)
+
     def test_break_persists_and_requires_thirty_minutes(self):
         self.start();self.accept_overview();self.choose();self.simple_prestart()
         self.time+=timedelta(hours=4)

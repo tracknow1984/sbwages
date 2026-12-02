@@ -80,16 +80,19 @@ def finish_scan(conn, user, job, action, stamp):
     begin_current(conn, user, job['truck_id'], job['scheduled_date'], stamp)
 
 
-def timing_values(row, stamp):
+def timing_values(row, stamp, rests=()):
     result = dict(row)
     start = datetime.fromisoformat(row['started_at'])
     end = datetime.fromisoformat(row['finished_at'] or row['day_finished_at'] or stamp)
     seconds = (end-start).total_seconds()
     paused = 0
+    intervals = list(rests)
     if row['break_started_at']:
-        pause_start = datetime.fromisoformat(row['break_started_at'])
-        pause_end = datetime.fromisoformat(row['break_finished_at'] or stamp)
-        paused = max(0, (min(end,pause_end)-max(start,pause_start)).total_seconds())
+        intervals.append((row['break_started_at'], row['break_finished_at']))
+    for began, finished in intervals:
+        pause_start = datetime.fromisoformat(began)
+        pause_end = datetime.fromisoformat(finished or stamp)
+        paused += max(0, (min(end,pause_end)-max(start,pause_start)).total_seconds())
     valid = seconds >= 0
     result.update(seconds=max(0,round(seconds-paused)), break_seconds=round(paused),
                   eligible=bool(row['finished_at'] and row['basis']=='workflow' and valid),
@@ -136,7 +139,12 @@ def register_reports(app, db, require, render, now):
         for column,value in (('state',state),('driver_id',driver),('truck_id',truck)):
             if value:
                 where.append('t.'+column+'=?');params.append(value)
-        rows = [timing_values(r,now()) for r in db().execute('''SELECT t.*,d.break_started_at,d.break_finished_at,
+        breaks_by_day = {}
+        for record in db().execute('''SELECT b.* FROM bf_rest_breaks b JOIN bf_workdays d ON d.id=b.workday_id
+                WHERE d.work_date BETWEEN ? AND ?''', (start.isoformat(), end.isoformat())):
+            breaks_by_day.setdefault(record['workday_id'], []).append((record['started_at'], record['finished_at']))
+        stamp = now()
+        rows = [timing_values(r,stamp,breaks_by_day.get(r['workday_id'], ())) for r in db().execute('''SELECT t.*,d.break_started_at,d.break_finished_at,
             d.finished_at AS day_finished_at FROM bf_step_timings t JOIN bf_workdays d ON d.id=t.workday_id
             WHERE '''+' AND '.join(where)+' ORDER BY t.work_date DESC,t.started_at DESC,t.id DESC',params)]
         summaries = []

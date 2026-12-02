@@ -75,6 +75,39 @@ class PortalPermissionTests(unittest.TestCase):
             csrf=session['csrf']
         return client.post(path,data={**fields,'csrf':csrf},follow_redirects=True)
 
+    def test_adhoc_collection_scopes_multiple_items_and_admin_review(self):
+        route = '/binflow/client/adhoc-collection'
+        queue = '/binflow/collection-requests'
+        self.account('blocktexx1')
+        national = self.visit('blocktexx1')
+        self.assertIn('Alpha NSW',national.get(route).text)
+        aid = self.account('site-collector',custom_permissions='yes',permission=['requests.view'])
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('INSERT INTO bf_client_site_scope VALUES(?,3)',(aid,))
+        scoped = self.visit('site-collector')
+        page = scoped.get(route)
+        self.assertIn('Alpha QLD',page.text)
+        self.assertNotIn('Alpha NSW',page.text)
+        token = re.search(r'name="token" value="([^"]+)"',page.text)[1]
+        size = self.rows('SELECT id,name FROM bf_sizes ORDER BY litres LIMIT 1')[0]
+        form = dict(site_id='3',token=token,kind=['Bag','Bin','Bag'],size=['',str(size['id']),''],quantity=['2','1','4'])
+        self.assertEqual(self.send(scoped,route,dict(form,site_id='5')).status_code,400)
+        self.assertEqual(self.send(scoped,route,dict(form,size=['','invalid',''])).status_code,400)
+        self.assertFalse(self.rows('SELECT id FROM bf_adhoc_requests'))
+        self.assertIn('AC-1',self.send(scoped,route,form).text)
+        self.assertIn('AC-1',self.send(scoped,route,form).text)
+        records = self.rows('SELECT kind,quantity FROM bf_adhoc_items ORDER BY position')
+        self.assertEqual([(r['kind'],r['quantity']) for r in records],[('Bag',2),('Bin',1),('Bag',4)])
+        self.assertNotIn('AC-1',national.get(route).text)
+        self.assertNotIn('AC-1',self.client.get(queue+'?state=NSW').text)
+        admin = self.client.get(queue+'?state=QLD').text
+        self.assertIn('AC-1',admin)
+        self.assertIn('1 × '+size['name']+' bin',admin)
+        self.post(queue+'/adhoc/1',dict(decision='Approved'))
+        self.assertIn('Approved',scoped.get(route).text)
+        self.account('transfer-only',custom_permissions='yes',permission=['bookings.view'])
+        self.assertEqual(self.visit('transfer-only').get(route).status_code,403)
+
     def rights(self,aid,original,selection,scope='scoped'):
         return self.post(f'{CAL}/access/{aid}/permissions',dict(version=revision(original),permission=selection,pod_scope=scope))
 

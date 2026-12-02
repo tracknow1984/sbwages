@@ -1,0 +1,6 @@
+<article id="request-{{ booking.id }}">
+<h3>AC-{{ booking.id }} · {{ booking.client }}{% if booking.site!=booking.client %} · {{ booking.site }}{% endif %}</h3>
+<p>{{ booking.address }} · {{ booking.state }}</p>
+<p><strong>{{ booking.status }}</strong> · {{ booking.account }} · {{ booking.created_at[:10]|display_date }}</p>
+<ol>{% for item in booking.lines %}<li>{{ item.quantity }} × {{ (item.size_name ~ ' bin') if item.kind=='Bin' else 'bag' }}</li>{% endfor %}</ol>
+</article>

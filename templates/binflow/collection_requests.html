@@ -3,6 +3,12 @@
 {% block browser_title %}{{ self.title() }} · BinFlow{% endblock %}
 {% block subtitle %}Review public QR requests, approve collections and keep a record of each decision.{% endblock %}
 {% block body %}
+{% if binflow_manager or g.user.role=='admin' or adhoc %}<section class="bf-panel bf-pad"><h2>Adhoc collections</h2>
+{% for booking in adhoc %}{% include 'binflow/adhoc_request.html' %}
+{% if booking.status=='Pending' %}<form method="post" action="{{ url_for('bf_review_adhoc',rid=booking.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="state" value="{{ state }}">
+<button name="decision" value="Approved">Approve</button> <button name="decision" value="Declined">Decline</button></form>{% endif %}
+{% else %}<p>No adhoc collections for this view.</p>{% endfor %}</section>{% endif %}
 {% if dropoffs %}<section class="bf-panel bf-pad"><h2>BlockTexx warehouse drop-offs</h2>
 {% for r in dropoffs %}<article><strong>{{ r.day|display_date }} · {{ r.arrival }} · {{ r.state }}</strong>
 <p>{{ r.stock }} · {{ r.contact }} · {{ r.status }}</p>

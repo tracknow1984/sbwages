@@ -1,7 +1,17 @@
 {% if workday and not workday.finished_at %}
 <script src="{{ url_for('static',filename='binflow-lunch.js') }}" defer></script>
-<script src="{{ url_for('static',filename='binflow-timer.js') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-timer.js',v=2) }}" defer></script>
 <div class="bf-shift-clock" data-shift-clock data-day="{{ workday.id }}" data-user="{{ g.user.id }}" data-alert-url="{{ url_for('bf_lunch_alerts') if not driver_demo else '' }}" data-csrf="{{ csrf_token() }}" data-started="{{ workday.started_at }}" data-server-now="{{ driver_server_now }}" data-break-started="{{ workday.break_started_at or '' }}" data-break-finished="{{ workday.break_finished_at or '' }}" data-clock-state="{{ url_for('bf_clock_state') }}"><small>Shift</small><strong data-elapsed>00:00:00</strong><span data-break-summary>Lunch at 4h</span></div>
+{% set rest = bf_last_rest(workday.id) %}
+{% set resting = rest and not rest.finished_at %}
+<section class="bf-rest-control" {% if workday.break_started_at and not workday.break_finished_at %}hidden{% endif %} data-rest-control data-rest-id="{{ rest.id if rest else 0 }}" data-rest-started="{{ rest.started_at if resting else '' }}">
+{% if resting %}<h2>On break <span data-rest-elapsed></span></h2>{% endif %}
+{% if not workday.break_started_at or workday.break_finished_at %}
+<form method="post" action="{{ url_for('bf_workday_break',day_id=workday.id,action='rest-finish' if resting else 'rest-start') }}">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="last_rest" value="{{ rest.id if rest else 0 }}">
+<button class="{{ 'primary' if resting else 'secondary' }}">{{ 'End break' if resting else 'Start break' }}</button></form>
+{% endif %}
+</section>
 <details class="bf-alert-settings"><summary>Lunch alert settings</summary>
 <button type="button" class="secondary" data-test-sound>Test sound</button>
 {% if not driver_demo %}<button type="button" class="secondary" data-enable-push>Enable phone alerts</button>{% endif %}

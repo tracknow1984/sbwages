@@ -129,3 +129,7 @@
 .bf-warehouse-map {margin:12px 0;min-width:0}
 .bf-warehouse-map iframe {display:block;width:100%;height:220px;border:0;border-radius:8px;background:#eef3f7}
 .bf-warehouse-map figcaption {margin-top:6px;font-size:12px;line-height:1.4}
+
+[data-adhoc] fieldset {display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:12px 0;padding:12px;border:1px solid #cdd9e4;border-radius:8px}
+[data-adhoc] [hidden] {display:none!important}
+[data-adhoc] fieldset label {flex:1;min-width:110px}

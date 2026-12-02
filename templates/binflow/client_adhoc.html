@@ -1,0 +1,25 @@
+{% extends 'binflow/client_layout.html' %}
+{% macro item(kind, size, quantity) %}
+<fieldset data-item><legend>Collection item</legend>
+<label>Item<select name="kind" required>{% for value in ['Bag','Bin'] %}<option {{ 'selected' if kind==value }}>{{ value }}</option>{% endfor %}</select></label>
+<label data-size>Bin size<select name="size"><option value="">Choose bin size</option>{% for id,label in sizes.items() %}<option value="{{ id }}" {{ 'selected' if size==id }}>{{ label }}</option>{% endfor %}</select></label>
+<label>Quantity<input type="number" name="quantity" min="1" step="1" value="{{ quantity }}" required></label>
+<button type="button" class="secondary" data-remove>Remove item</button></fieldset>
+{% endmacro %}
+{% block content %}
+<h1>Adhoc Collection</h1>
+{% with messages=get_flashed_messages() %}{% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}{% endwith %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if sites %}
+<form method="post" class="bf-form bf-panel bf-pad" data-adhoc>
+<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="token" value="{{ token }}">
+<label>Client and collection site<select name="site_id" required><option value="">Choose client site</option>
+{% for s in sites %}<option value="{{ s.id }}" {{ 'selected' if request.form.get('site_id')==s.id|string }}>{{ s.client }}{% if s.site!=s.client %} · {{ s.site }}{% endif %} · {{ s.state }} · {{ s.address }}</option>{% endfor %}</select></label>
+<div data-items>{% for kind,size,qty in lines %}{{ item(kind,size,qty) }}{% endfor %}</div>
+<template data-prototype>{{ item('Bag','','1') }}</template>
+<button type="button" data-add class="secondary">Add another item</button>
+<button class="primary">Send collection request</button></form>
+<script src="{{ url_for('static',filename='binflow-adhoc.js') }}" defer></script>
+{% else %}<p>No collection sites are linked to this login. Contact the BinFlow office to add a site.</p>{% endif %}
+<h2>Your requests</h2>{% for booking in bookings %}{% include 'binflow/adhoc_request.html' %}{% else %}<p>No adhoc collection requests yet.</p>{% endfor %}
+{% endblock %}

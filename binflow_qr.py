@@ -223,6 +223,8 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
 
     from binflow_dropoffs import register_review
     register_review(app,db,require,success,now)
+    import binflow_adhoc
+    binflow_adhoc.register_review(app,db,require,success,now)
 
     @app.get('/binflow/collection-requests')
     @access
@@ -230,6 +232,7 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
         state=request.args.get('state','')
         if state not in ('','QLD','NSW','VIC','SA','WA','TAS','ACT','NT'): abort(400)
         return render('collection_requests',section='requests',state=state,request_dashboard=False,
+                      adhoc=binflow_adhoc.requests_for(db(),state=state) if is_office(g.user) else [],
                       dropoffs=db().execute("SELECT * FROM bf_dropoffs WHERE (?='' OR state=?) ORDER BY (status='Pending') DESC,id DESC",(state,state)).fetchall() if is_office(g.user) else [],
                       **request_queue(db(),state,request.args.get('status','all')))
 

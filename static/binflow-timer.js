@@ -11,6 +11,8 @@ if(typeof document!=='undefined') (()=>{
   const clock=document.querySelector('[data-shift-clock]');
   if(!clock)return;
   const banner=document.querySelector('[data-break-banner]');
+  const rest=document.querySelector('[data-rest-control]');
+  const restElapsed=rest?.querySelector('[data-rest-elapsed]');
   const start=banner.querySelector('[data-break-start]');
   const finish=banner.querySelector('[data-break-finish]');
   const title=banner.querySelector('[data-break-title]');
@@ -19,15 +21,18 @@ if(typeof document!=='undefined') (()=>{
   function update(){
     const state=shiftTimer(clock.dataset.started,clock.dataset.breakStarted,clock.dataset.breakFinished,server+performance.now()-baseline);
     clock.querySelector('[data-elapsed]').textContent=state.elapsed;
+    if(restElapsed){
+      restElapsed.textContent=shiftTimer(rest.dataset.restStarted,'','',server+performance.now()-baseline).elapsed;
+    }
     clock.querySelector('[data-break-summary]').textContent=state.takingBreak?'Break · '+state.breakTime:clock.dataset.breakFinished?'Lunch taken':state.due?'Lunch due':'Lunch at 4h';
-    clock.classList.toggle('break-due',state.due);
-    banner.hidden=!(state.due||state.takingBreak);
+    clock.classList.toggle('break-due',state.due&&!restElapsed);
+    banner.hidden=Boolean(restElapsed)||!(state.due||state.takingBreak);
     start.hidden=!state.due;finish.hidden=!state.takingBreak;
     finish.querySelector('button').disabled=state.remaining>0;
     title.textContent=state.takingBreak?(state.remaining?'Break · '+state.breakTime+' remaining':'Your 30-minute break is complete'):'Lunch time';
     message.textContent=state.takingBreak?'Resume after the countdown.':'Park safely before starting lunch.';
     if(state.due)clock.dispatchEvent(new Event('lunchdue'));
-    if(state.due&&!alerted&&!document.hidden){alerted=true;navigator.vibrate?.([180,100,180]);}
+    if(state.due&&!restElapsed&&!alerted&&!document.hidden){alerted=true;navigator.vibrate?.([180,100,180]);}
   }
   async function sync(){
     if(document.hidden||pending)return;
@@ -37,7 +42,9 @@ if(typeof document!=='undefined') (()=>{
       if(response.status===401){location.assign((await response.json()).login_url);return;}
       if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))return;
       const data=await response.json();
-      if(!data.day){location.reload();return;}
+      if(!data.day || data.day.id!==Number(clock.dataset.day) ||
+          (rest && (data.rest?.id || 0)!==Number(rest.dataset.restId)) ||
+          Boolean(data.rest && !data.rest.finished_at)!==Boolean(restElapsed)){location.reload();return;}
       const changed=clock.dataset.breakStarted!==(data.day.break_started_at||'')||clock.dataset.breakFinished!==(data.day.break_finished_at||'');
       clock.dataset.breakStarted=data.day.break_started_at||'';clock.dataset.breakFinished=data.day.break_finished_at||'';
       server=Date.parse(data.server_now);baseline=performance.now();update();

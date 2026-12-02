@@ -3,6 +3,7 @@ import sqlite3
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import binflow_rest_breaks as rests
 from binflow_permissions import selected_state, state_scope, require_state
 
 from flask import abort, g, redirect, request, url_for
@@ -230,6 +231,12 @@ def register_workdays(app,db,access,require,render,success,failure,now):
                 finish=finish.replace(tzinfo=ZoneInfo(day['timezone']))
             except ValueError: raise ValueError('Choose the actual finish date and time in the recorded driver timezone.') from None
             if finish>datetime.fromisoformat(now()): raise ValueError('A corrected finish time cannot be in the future.')
+            rest = rests.latest(db(), day_id)
+            if rest and finish < datetime.fromisoformat(rest['finished_at'] or rest['started_at']):
+                raise ValueError('The corrected finish time precedes a recorded break.')
+            if rest and not rest['finished_at']:
+                db().execute('UPDATE bf_rest_breaks SET finished_at=? WHERE id=?',(finish.isoformat(),rest['id']))
+                workday_event(db(),day_id,g.user['id'],'Rest break ended by office',finish.isoformat(),reason)
             user=db().execute('SELECT * FROM users WHERE id=?',(day['user_id'],)).fetchone()
             summary='BINFLOW · '+day['timezone']+' · office finish correction: '+reason
             if user['role']=='employee': finish_entries(db(),user,day,finish,summary,actor_id=g.user['id'])
@@ -359,8 +366,11 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             truck=db().execute('SELECT name FROM bf_trucks WHERE id=?',(day['truck_id'],)).fetchone() if day['truck_id'] else None
             summary=f'BINFLOW · {truck["name"] if truck else "No vehicle selected"} · {count} client stops · {day["timezone"]}'
             if notes: summary+='\n'+notes
-            if day['break_started_at'] and not day['break_finished_at']:
+            rest = rests.latest(db(), day_id)
+            if (day['break_started_at'] and not day['break_finished_at']) or (rest and not rest['finished_at']):
                 raise ValueError('Finish your recorded break before finishing the day.')
+            if rest and finish < datetime.fromisoformat(rest['finished_at']):
+                raise ValueError('Finish time is before your last break ended. Check your phone clock.')
             if g.user['role']=='employee' and not g.get('live_cycle') and not getattr(g,'bf_demo_token',None): finish_entries(db(),g.user,day,finish,summary)
             db().execute('UPDATE bf_workdays SET finished_at=?,finish_received_at=?,phone_finished_at=?,notes=? WHERE id=?',
                          (finish.isoformat(),received,phone,notes,day_id))

@@ -11,6 +11,7 @@ from flask import abort, g, jsonify, redirect, request, url_for
 from prestart_config import VEHICLE_CHECKS, TRUCK_CHECKS, DECLARATION
 from prestart_media import signature_png, truck_inspection
 import binflow_rollout_stock as rollout
+from binflow_rest_breaks import active as on_rest_break
 from binflow_requirements import load_plan
 from binflow_approvals import ensure_approved
 from binflow_acceptance import acceptance_ok, manifest, schedule_changed
@@ -111,7 +112,7 @@ def run_data(conn, truck_id, run_date, driver_id, today):
         stage='planned'
     elif workday and hold:
         stage='hold'
-    elif workday and workday['break_started_at'] and not workday['break_finished_at']:
+    elif workday and ((workday['break_started_at'] and not workday['break_finished_at']) or on_rest_break(conn,workday['id'])):
         stage='break'
     elif simple_flow and jobs and not accepted:
         stage='acceptance'

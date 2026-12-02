@@ -71,3 +71,8 @@
 .bf .bf-dropoff-plan th:first-child {text-align:left}
 .bf .bf-dropoff-plan :is(th,td):nth-child(n+2) {text-align:center;font-variant-numeric:tabular-nums}
 .bf .bf-dropoff-plan tbody :is(th,td) {font-size:1rem}
+
+.bf-rest-control {clear:both;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}
+.bf-rest-control h2 {margin:0;font-size:1rem}
+.bf-rest-control form {margin:0}
+.bf-rest-control button {min-height:44px}

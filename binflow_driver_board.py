@@ -59,7 +59,8 @@ def board(conn, stamp, state=''):
     sessions = {r['user_id']:r for r in conn.execute("""SELECT s.user_id,MAX(COALESCE(s.ended,s.last_seen)) AS contact,
         MAX(CASE WHEN s.ended IS NULL AND s.auth_version=u.auth_version AND s.last_seen>? THEN s.last_seen END) AS active
         FROM bf_driver_sessions s JOIN users u ON u.id=s.user_id GROUP BY s.user_id""",(cutoff,))}
-    days = {r['user_id']:r for r in conn.execute("""SELECT w.*,t.name AS truck_name FROM bf_workdays w
+    days = {r['user_id']:r for r in conn.execute("""SELECT w.*,t.name AS truck_name,
+        EXISTS(SELECT 1 FROM bf_rest_breaks b WHERE b.workday_id=w.id AND b.finished_at IS NULL) AS resting FROM bf_workdays w
         LEFT JOIN bf_trucks t ON t.id=w.truck_id WHERE w.work_date=? OR w.finished_at IS NULL
         ORDER BY w.work_date""",(day,))}
     jobs = defaultdict(list)
@@ -96,7 +97,7 @@ def board(conn, stamp, state=''):
         if active_shift:
             truck = shift['truck_name'] or truck
             if shift['finished_at']: activity = 'Shift finished'
-            elif shift['break_started_at'] and not shift['break_finished_at']: activity = 'On break'
+            elif shift['resting'] or (shift['break_started_at'] and not shift['break_finished_at']): activity = 'On break'
             elif not shift['truck_id']: activity = 'Selecting truck' if shift['overview_accepted_at'] else 'Reviewing driver day'
             else:
                 local_day = datetime.fromisoformat(stamp).astimezone(ZoneInfo(shift['timezone'])).date().isoformat()

@@ -1,5 +1,6 @@
 """BlockTexx management: scoped collections and permission-gated national views."""
 import json
+import binflow_adhoc
 
 from flask import abort, g, render_template, request
 from binflow_schedule import STATES
@@ -9,6 +10,7 @@ from binflow_collections import calendar_period, dated
 def migrate(conn):
     from binflow_dropoffs import migrate as migrate_dropoffs
     migrate_dropoffs(conn)
+    binflow_adhoc.migrate(conn)
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS bf_client_site_scope (
       account_id INTEGER NOT NULL REFERENCES bf_client_accounts(id),
@@ -123,6 +125,7 @@ def calendar(conn, aid, grid, state):
 def register(app, db, client_access, now):
     from binflow_dropoffs import register_client
     register_client(app,db,client_access,now)
+    binflow_adhoc.register_client(app,db,client_access,now)
     @app.get('/binflow/client/calendar')
     @client_access
     def bf_client_calendar():

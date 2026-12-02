@@ -7,9 +7,11 @@ from flask import abort, g, jsonify, request
 
 from binflow_acceptance import manifest, ensure_run_unstarted
 from binflow_permissions import selected_state
+import binflow_rest_breaks as rests
 
 
 def migrate_journey(conn):
+    rests.migrate(conn)
     for table, additions in {
         'bf_workdays': [('flow_version', 'INTEGER NOT NULL DEFAULT 0'), ('overview_hash', "TEXT NOT NULL DEFAULT ''"),
                         ('overview_accepted_at', 'TEXT'), ('break_started_at', 'TEXT'), ('break_finished_at', 'TEXT')],
@@ -129,6 +131,8 @@ def complete_scanned_client(conn, job, user, stamp):
 def register_journey(app, db, access, render, success, failure, now):
     from binflow_workday import workday_event, active_workday
 
+    app.jinja_env.globals['bf_last_rest'] = lambda day_id: rests.latest(db(), day_id)
+
     def owned(day_id):
         day = db().execute('SELECT * FROM bf_workdays WHERE id=? AND user_id=?', (day_id, g.user['id'])).fetchone()
         if not day:
@@ -175,7 +179,11 @@ def register_journey(app, db, access, render, success, failure, now):
             db().execute('BEGIN IMMEDIATE')
             day = owned(day_id)
             stamp = now()
-            if action == 'start':
+            if action in ('rest-start', 'rest-finish'):
+                rests.record(db(), day, action, request.form.get('last_rest', type=int), stamp)
+            elif action == 'start':
+                if rests.active(db(), day_id):
+                    raise ValueError('End your current break before starting lunch.')
                 if not day['break_started_at']:
                     db().execute('UPDATE bf_workdays SET break_started_at=? WHERE id=?', (stamp, day_id))
                     workday_event(db(), day_id, g.user['id'], '30-minute break started', stamp)
@@ -197,7 +205,9 @@ def register_journey(app, db, access, render, success, failure, now):
     @access
     def bf_clock_state():
         day = active_workday(db(), g.user['id'])
-        return jsonify(server_now=now(), day=dict(day) if day else None)
+        rest = rests.latest(db(), day['id']) if day else None
+        return jsonify(server_now=now(), day=dict(day) if day else None,
+                       rest=dict(rest) if rest else None)
 
     @app.post('/binflow/driver/<int:truck_id>/test-prestart')
     @access

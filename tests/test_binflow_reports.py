@@ -71,6 +71,25 @@ class StepTimingTests(unittest.TestCase):
         csv_rows=list(csv.DictReader(io.StringIO(self.report('&export=csv').data.decode('utf-8-sig'))))
         self.assertTrue(all(r['Client / depot']=="'=1+1" for r in csv_rows))
 
+    def test_dispatch_and_duration_reports_include_repeated_rest_breaks(self):
+        self.ready()
+        day = self.rows('SELECT id FROM bf_workdays')[0]['id']
+        path = f'/binflow/driver/my-day/{day}/break/'
+        self.later(2)
+        self.post(path+'rest-start',dict(last_rest=0))
+        self.post('/logout'); self.login()
+        self.assertIn('On break',self.client.get('/binflow/dispatch/driver-status?state=QLD').text)
+        self.post('/logout'); self.login('employee','phonedriver')
+        self.later(4); self.post(path+'rest-finish',dict(last_rest=1))
+        self.later(3); self.post(path+'rest-start',dict(last_rest=1))
+        self.later(2); self.post(path+'rest-finish',dict(last_rest=2))
+        self.scan('load','BF000003'); self.scan('load','BF000004')
+        self.post('/logout'); self.login()
+        self.assertNotIn('On break',self.client.get('/binflow/dispatch/driver-status?state=QLD').text)
+        rows = list(csv.DictReader(io.StringIO(self.report('&export=csv').data.decode('utf-8-sig'))))
+        self.assertEqual(rows[0]['Recorded break seconds'],'360')
+        self.assertEqual(rows[0]['Duration seconds (break excluded)'],'300')
+
     def test_recorded_break_is_excluded_and_in_progress_not_averaged(self):
         self.ready();self.later(2)
         wid=self.rows('SELECT id FROM bf_workdays')[0]['id']

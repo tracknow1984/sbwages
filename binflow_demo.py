@@ -68,6 +68,8 @@ def install_demo_database(app, real_db, now):
         migrate_stop_exceptions(conn)
         from binflow_rollout_stock import migrate as migrate_rollout_stock
         migrate_rollout_stock(conn)
+        from binflow_rest_breaks import migrate as migrate_rest_breaks
+        migrate_rest_breaks(conn)
         from binflow_reports import migrate_timings
         migrate_timings(conn)
         from binflow_bin_condition import migrate as migrate_bin_condition
