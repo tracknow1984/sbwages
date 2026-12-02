@@ -88,7 +88,7 @@ def apply_move(plans, operation):
     source['estimate_valid'] = target['estimate_valid'] = False
 
 
-def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp, *, optimising=False):
+def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp, *, optimising=False, routed_trucks=()):
     """A calendar permutation may change the sequence of live jobs, never their publication or custody."""
     from binflow_acceptance import manifest
     day = new_day['date']
@@ -103,12 +103,13 @@ def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp, *, op
     visible = set(old_ids) & {j['id'] for j in jobs if j['state'] == state}
     if not visible:
         return False
+    written = False
     for truck, group in groupby(jobs, key=lambda j: j['truck_id']):
         route = list(group)
         by_id = {j['id']: j for j in route}
         members = visible.intersection(by_id)
         desired = [jid for jid in new_ids if jid in members]
-        if desired == [jid for jid in old_ids if jid in members]:
+        if truck not in routed_trucks and desired == [jid for jid in old_ids if jid in members]:
             continue
         # Other states' stops on the same truck retain their positions.
         replacements = iter(desired)
@@ -140,12 +141,13 @@ def reorder_approved_day(conn, state, old_day, new_day, uid, actor, stamp, *, op
             rank = max(rank+1, slot['run_order'])
             if rank != job['run_order']:
                 conn.execute('UPDATE bf_jobs SET run_order=? WHERE id=?', (rank,job['id']))
+        written = True
         if accepted:
             _, snapshot, version = manifest(conn,truck,day)
             conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?', (version,truck,day))
             conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,created_at)
                 VALUES(?,?,?,?,?,?,?)""", (truck,day,'Day route optimised' if optimising else 'Stop order changed by admin',uid,actor,snapshot,stamp))
-    return True
+    return written if optimising else True
 
 
 def write_week_revision(conn, row, state, start, plan, action, uid, stamp):
@@ -261,17 +263,25 @@ def register_calendar_edit(app, db, require, now, actor):
             conn.rollback()
 
             # Route lookups run outside the write transaction so drivers can keep scanning.
-            ordered, message = propose(day['items'], routes, maps_key, blocked)
+            try:
+                ordered, message = propose(day['items'], routes, maps_key, blocked)
+            except ValueError as error:
+                return jsonify(error=f'Route order was not saved. {error}'), 400
             conn.execute('BEGIN IMMEDIATE')
             row, plan, day = read_day()
             if token != fingerprint(row,plan) or (routes,blocked) != segments(conn,state,day,keep_first):
                 conn.rollback()
                 return jsonify(error='Bookings or driver progress changed. Refresh the day and select Optimise again.'),409
             changed = ordered != day['items']
+            stamp, uid = now(), g.user['id']
+            updated = dict(day, items=ordered, estimate_valid=False, loads=[])
+            routed_trucks = {r.owner[1] if r.owner[0] == 'truck' else None for r in routes}
+            synced = reorder_approved_day(conn, state, day, updated, uid, actor(), stamp,
+                                         optimising=True, routed_trucks=routed_trucks)
+            if synced and not changed:
+                message += ' Driver run order updated to match the calendar.'
+            changed = changed or synced
             if changed:
-                stamp, uid = now(), g.user['id']
-                updated = dict(day, items=ordered, estimate_valid=False, loads=[])
-                reorder_approved_day(conn,state,day,updated,uid,actor(),stamp,optimising=True)
                 day.update(updated)
                 write_week_revision(conn,row,state,start,plan,'Day route optimised',uid,stamp)
             conn.commit()

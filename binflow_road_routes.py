@@ -113,9 +113,9 @@ def measures(row):
         return None
 
 
-def matrix(key, origin, destinations):
-    payload=dict(origins=[dict(waypoint=dict(address=origin))],
-                 destinations=[dict(waypoint=dict(address=a)) for a in destinations],
+def matrix_elements(key, origin, destinations):
+    payload=dict(origins=[dict(waypoint=origin)],
+                 destinations=[dict(waypoint=waypoint) for waypoint in destinations],
                  travelMode='DRIVE',routingPreference='TRAFFIC_UNAWARE',regionCode='AU')
     rows=call(key,'distanceMatrix/v2:computeRouteMatrix',payload,
               'originIndex,destinationIndex,status,condition,distanceMeters,duration')
@@ -123,13 +123,19 @@ def matrix(key, origin, destinations):
     if not isinstance(rows,list):
         raise ValueError('Road routing returned an unexpected response.')
     for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('status', {}), dict):
+            continue
         index=row.get('destinationIndex',0)
         if (row.get('originIndex',0)!=0 or type(index) is not int or not 0<=index<len(destinations)
                 or row.get('status',{}).get('code',0)!=0 or row.get('condition')!='ROUTE_EXISTS'):
             continue
-        value=measures(row)
-        if value is not None:result[index]=value
+        result[index] = row
     return result
+
+
+def matrix(key, origin, destinations):
+    rows = matrix_elements(key, {'address': origin}, [{'address': a} for a in destinations])
+    return {i: value for i, row in rows.items() if (value := measures(row)) is not None}
 
 
 def distances(conn, warehouse, sites):
@@ -161,17 +167,17 @@ def distances(conn, warehouse, sites):
     return result,message,True
 
 
-def optimised_indices(key, origin, stops, destination):
-    response = call(key, 'directions/v2:computeRoutes',
-        dict(origin=origin, destination=destination, intermediates=stops, optimizeWaypointOrder=True,
-             travelMode='DRIVE', routingPreference='TRAFFIC_UNAWARE', regionCode='AU'),
-        'routes.optimizedIntermediateWaypointIndex')
-    routes = response.get('routes') if isinstance(response, dict) else None
-    order = routes[0].get('optimizedIntermediateWaypointIndex') if isinstance(routes, list) and routes and isinstance(routes[0], dict) else None
-    if (not isinstance(order, list) or any(type(i) is not int for i in order)
-            or sorted(order) != list(range(len(stops)))):
-        raise ValueError('Google did not return an order for all the submitted stops.')
-    return order
+def road_metres(key, origin, destinations):
+    """Compare all candidates from one origin, keeping metre precision across batches."""
+    result = {}
+    for offset in range(0, len(destinations), 49):
+        batch = destinations[offset:offset + 49]
+        for index, row in matrix_elements(key, origin, batch).items():
+            # Protobuf can omit a zero scalar for a zero-length route.
+            metres = row.get('distanceMeters', 0 if row.get('duration') == '0s' else None)
+            if type(metres) is int and metres >= 0:
+                result[offset + index] = metres
+    return result
 
 
 def round_trip(key, origin, stops):
@@ -186,15 +192,13 @@ def round_trip(key, origin, stops):
         return None
 
 
-def check_optimisation(key, *, check_distances=False):
-    # Public landmarks let a new installation check the key before importing any sites.
-    origin = 'Parramatta Town Hall, Parramatta NSW, Australia'
-    stops = ['Sydney Olympic Park Station, Sydney Olympic Park NSW, Australia',
-             'Strathfield Station, Strathfield NSW, Australia']
-    if check_distances and not matrix(key, origin, stops[:1]):
-        raise ValueError('Google did not return a road distance for the test route.')
-    depot = {'address': origin}
-    optimised_indices(key, depot, [{'address': stop} for stop in stops], depot)
+def check_optimisation(key):
+    from binflow_day_optimise import Place, nearest_stops
+    # Exercise the same comparisons as the calendar without using customer bookings.
+    depot = Place('Parramatta Town Hall, Parramatta NSW, Australia')
+    stops = [(0, Place('Sydney Olympic Park Station, Sydney Olympic Park NSW, Australia')),
+             (1, Place('Strathfield Station, Strathfield NSW, Australia'))]
+    nearest_stops(depot, stops, key, ['Sydney Olympic Park Station', 'Strathfield Station'])
 
 
 def register(app,db,require,render,success,failure,now,actor):
@@ -208,13 +212,13 @@ def register(app,db,require,render,success,failure,now,actor):
                     if not key:
                         raise ValueError('Save a Google Maps server key here to test route optimisation.')
                     check_optimisation(key)
-                    return success('Google returned an optimised stop order for the Sydney test route.', 'bf_road_settings')
+                    return success('Google road distances verified for the two-stop Sydney test route.', 'bf_road_settings')
                 if any(os.environ.get(n) for n in ROUTES_KEY_ENV):
                     raise ValueError('Road routing is configured on the server; update that connection through your administrator.')
                 key=request.form.get('api_key','').strip()
                 if not re.fullmatch(r'[A-Za-z0-9_-]{25,200}',key):
                     raise ValueError('Enter a Google Maps API key with Routes API enabled.')
-                check_optimisation(key, check_distances=True)
+                check_optimisation(key)
                 with db():
                     db().execute('''INSERT INTO bf_road_routing VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET
                         key_cipher=excluded.key_cipher,updated_at=excluded.updated_at,updated_by=excluded.updated_by''',

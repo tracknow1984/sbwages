@@ -19,7 +19,7 @@
     <label>Google Routes API key<input name="api_key" type="password" autocomplete="new-password" minlength="25" maxlength="200" required></label>
     <button class="primary">Check and save connection</button>
   </form>{% endif %}
-  <p>In the collection calendar, open a day and select <strong>Optimise</strong> to save each truck’s stop order. Google uses standard driving directions and includes the return to the depot. Dispatch still needs to check truck height, weight and access restrictions.</p>
+  <p>In the collection calendar, open a day and select <strong>Optimise</strong> to save each truck’s stop order. Starting at the depot, BinFlow compares Google driving distances and chooses the nearest remaining stop after every delivery or pickup. Dispatch still needs to check truck height, weight and access restrictions.</p>
   <a href="{{ url_for('bf_setup') }}">Back to Setup</a>
 </section>
 {% endblock %}

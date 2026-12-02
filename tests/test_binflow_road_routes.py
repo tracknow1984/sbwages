@@ -74,8 +74,7 @@ class RoadRoutesTests(unittest.TestCase):
         key='AIza'+'x'*35
         path='/binflow/setup/road-distances'
         self.assertEqual(self.client.post(path,data={'api_key':key}).status_code,400)
-        with patch.object(roads,'matrix',return_value={0:dict(distance_km=5,drive_minutes=6)}), \
-                patch.object(roads,'optimised_indices',return_value=[1,0]):
+        with patch.object(roads, 'road_metres', side_effect=lambda key, start, stops: dict.fromkeys(range(len(stops)), 100)):
             response=self.post(path,{'api_key':key})
         self.assertIn('connected',response.text.lower());self.assertNotIn(key,response.text)
         row=self.rows('SELECT key_cipher FROM bf_road_routing')[0]
@@ -83,7 +82,7 @@ class RoadRoutesTests(unittest.TestCase):
         with self.app.app_context(),sqlite3.connect(self.path) as c:
             c.row_factory=sqlite3.Row
             self.assertEqual(roads.api_key(c),key)
-        with patch.object(roads,'matrix',side_effect=ValueError('Connection unavailable.')):
+        with patch.object(roads,'road_metres',side_effect=ValueError('Connection unavailable.')):
             response=self.post(path,{'api_key':'AIza'+'y'*35})
         self.assertIn('Connection unavailable',response.text)
         self.assertEqual(row,self.rows('SELECT key_cipher FROM bf_road_routing')[0])
@@ -99,25 +98,27 @@ class RoadRoutesTests(unittest.TestCase):
             with patch.dict(os.environ, BINFLOW_GOOGLE_ROUTES_API_KEY='route-specific-key'):
                 self.assertEqual(roads.api_key(conn), 'route-specific-key')
                 self.assertEqual(geocode_key(conn), key)
-        with patch.object(roads, 'call', return_value={'routes':[{'optimizedIntermediateWaypointIndex':[1,0]}]}) as call:
+        response = lambda key, method, payload, fields: [
+            dict(destinationIndex=i, condition='ROUTE_EXISTS', distanceMeters=1000+i)
+            for i in range(len(payload['destinations']))]
+        with patch.object(roads, 'call', side_effect=response) as call:
             result = self.post(path, {'action':'test_optimisation'})
-        self.assertIn('Google returned an optimised stop order', result.text)
+        self.assertIn('Google road distances verified', result.text)
         self.assertNotIn(key, result.text)
-        api_key, method, payload, fields = call.call_args.args
-        self.assertEqual((key, 'directions/v2:computeRoutes'), (api_key, method))
-        self.assertTrue(payload['optimizeWaypointOrder'])
-        self.assertEqual(payload['origin'], payload['destination'])
-        self.assertEqual(len(payload['intermediates']), 2)
-        self.assertEqual(fields, 'routes.optimizedIntermediateWaypointIndex')
+        self.assertEqual(call.call_count, 2)
+        first, second = [c.args for c in call.call_args_list]
+        self.assertEqual((key,'distanceMatrix/v2:computeRouteMatrix'), first[:2])
+        self.assertEqual(len(first[2]['destinations']), 2)
+        self.assertEqual(first[2]['destinations'][0], second[2]['origins'][0])
+        self.assertIn('distanceMeters', first[3])
         self.assertFalse(self.rows('SELECT id FROM bf_road_routing'))
         self.assertFalse(self.rows('SELECT id FROM bf_schedule_weeks'))
 
     def test_failed_optimisation_does_not_save_unusable_key(self):
         key = 'AIza' + 'x'*35
-        with patch.object(roads, 'matrix', return_value={0:{'distance_km':10}}), \
-                patch.object(roads, 'call', return_value={'routes':[]}):
+        with patch.object(roads, 'call', return_value=[]):
             result = self.post('/binflow/setup/road-distances', {'api_key':key})
-        self.assertIn('Google did not return an order', result.text)
+        self.assertIn('Google could not measure', result.text)
         self.assertNotIn(key, result.text)
         self.assertFalse(self.rows('SELECT id FROM bf_road_routing'))
 

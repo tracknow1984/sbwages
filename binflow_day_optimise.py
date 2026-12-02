@@ -43,6 +43,12 @@ def location(row):
         point = points.get(state + '|' + (name or '').strip().casefold())
         if point:
             return Place(address, (point['lat'], point['lon']))
+    # Some depot addresses end with the suburb without a separating comma or state.
+    words = street.rstrip(' ,').casefold().split()
+    for length in range(min(5, len(words)), 0, -1):
+        point = points.get(state + '|' + ' '.join(words[-length:]))
+        if point:
+            return Place(address, (point['lat'], point['lon']))
     return Place(address)
 
 
@@ -61,22 +67,23 @@ class Segment:
     owner: tuple
     start: Place
     stops: tuple  # (calendar index, Place) in their saved order
-    finish: Place
 
 
 def segments(conn, state, day, keep_first):
     date = day['date']
-    jobs = {r['id']: dict(r) for r in conn.execute("""
+    listed = {item['job_id'] for item in day['items'] if item.get('job_id')}
+    placeholders = ','.join('?' for _ in listed) or 'NULL'
+    jobs = {r['id']: dict(r) for r in conn.execute(f"""
         SELECT j.id,j.state,j.site_id,j.site_address,j.warehouse_id,j.truck_id,j.driver_id,j.run_order,
                j.status,j.approval_status,j.schedule_live,j.scheduled_time,j.driver_arrived_at,
                r.departed_at,r.returned_at, EXISTS(SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id
                AND (b.delivered_at IS NOT NULL OR b.picked_up_at IS NOT NULL)) AS scanned
-        FROM bf_jobs j LEFT JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=j.scheduled_date
-        WHERE j.scheduled_date=? ORDER BY j.truck_id,j.run_order,j.id""", (date,))}
+        FROM bf_jobs j LEFT JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=?
+        WHERE j.scheduled_date=? OR (j.schedule_live=0 AND j.id IN ({placeholders}))
+        ORDER BY j.truck_id,j.run_order,j.id""", (date, date, *listed))}
     live = [j for j in jobs.values() if j['schedule_live'] and j['approval_status']=='approved' and j['status']!='cancelled']
     pinned = set()
     shared = set()
-    listed = {i.get('job_id') for i in day['items']}
     for truck, group in groupby(live, key=lambda j:j['truck_id']):
         if truck is None:
             continue
@@ -145,152 +152,73 @@ def segments(conn, state, day, keep_first):
             for n, stop in section:
                 if n <= last or stop.timed:
                     if len(pending)>1:
-                        result.append(Segment(owner, start, tuple(pending), stop.place))
+                        result.append(Segment(owner, start, tuple(pending)))
                     start, pending = stop.place, []
                 else:
                     pending.append((stop.slot, stop.place))
             if len(pending)>1:
-                result.append(Segment(owner, start, tuple(pending), base))
+                result.append(Segment(owner, start, tuple(pending)))
     return result, blocked
 
 
-def local_order(origin, points, finish):
-    """Optimise distance between anchors. Keep the current order on equal cost."""
-    nodes = [origin, *points, finish]
-    distances = [[distance_m(*p, *q) for q in nodes] for p in nodes]
-    end = len(nodes)-1
-    initial = list(range(1, end))
+def nearest_stops(start, stops, key, labels):
+    """Each choice compares the remaining stops from the last selected location."""
+    current = start
+    remaining = dict(stops)
+    ordered = []
+    if not (start.waypoint() if key else start.point):
+        raise ValueError('Check the starting depot or fixed stop location before optimising this run.')
+    for slot, place in stops:
+        if not (place.waypoint() if key else place.point):
+            raise ValueError(f'Location needed for {labels[slot]}. Check its address or geofence before optimising.')
 
-    def length(route):
-        return sum(distances[a][b] for a,b in zip([0,*route], [*route,end]))
-
-    if len(points) <= 10:
-        @lru_cache(None)
-        def shortest(a, remaining):
-            if not remaining:
-                return distances[a][end], ()
-            candidates = []
-            for b in remaining:
-                cost, tail = shortest(b, tuple(i for i in remaining if i!=b))
-                candidates.append((distances[a][b]+cost, (b,)+tail))
-            return min(candidates)
-        _, path = shortest(0, tuple(initial))
-    else:
-        remaining = set(initial)
-        nearest = []
-        current = 0
-        while remaining:
-            current = min(remaining, key=lambda i:(distances[current][i],i))
-            nearest.append(current)
-            remaining.remove(current)
-        path = min((initial[:], nearest), key=length)
-        # 2-opt includes the return leg and can improve an already good manual order.
-        for _ in range(len(path)):
-            best, swap = 0.01, None
-            chain = [0, *path, end]
-            for a in range(1, len(chain)-2):
-                for b in range(a+1, len(chain)-1):
-                    x,y,u,v = chain[a-1],chain[a],chain[b],chain[b+1]
-                    gain = distances[x][y]+distances[u][v]-distances[x][u]-distances[y][v]
-                    if gain > best:
-                        best, swap = gain, (a-1,b)
-            if swap is None:
-                break
-            a,b = swap
-            path[a:b] = reversed(path[a:b])
-    if length(initial) <= length(path)+0.01:
-        path = initial
-    return [i-1 for i in path]
-
-
-def optimise(segment, api_key):
-    start, stops, finish = segment.start, list(segment.stops), segment.finish
-    if api_key and start.waypoint() and finish.waypoint():
-        routable = [(slot,p.waypoint()) for slot,p in stops if p.waypoint()]
-        if 2 <= len(routable) <= 25:
-            slots, waypoints = zip(*routable)
-            try:
-                order = roads.optimised_indices(api_key, start.waypoint(), list(waypoints), finish.waypoint())
-                return dict(zip(slots, (slots[i] for i in order))), {'Google road routing'}, len(stops)-len(slots)
-            except ValueError:
-                pass
-    mapped = [(slot,p.point) for slot,p in stops if p.point]
-    if len(mapped)<2 or not start.point or not finish.point:
-        return {}, set(), len(stops)
-    usable, points = zip(*mapped)
-    order = local_order(start.point, points, finish.point)
-    return dict(zip(usable, (usable[i] for i in order))), {'geographic estimate'}, len(stops)-len(mapped)
-
-
-def road_sections(segment):
-    # Google accepts 25 intermediates. Seed large routes geographically, then hold a
-    # shared stop fixed between neighbouring sections so their endpoints agree.
-    stops = list(segment.stops)
-    if len(stops) <= 25:
-        return [(segment, [slot for slot,_ in stops])]
-    slots = [slot for slot,_ in stops]
-    if all(p.point for _,p in stops) and segment.start.point and segment.finish.point:
-        seed = local_order(segment.start.point, [p.point for _,p in stops], segment.finish.point)
-        stops = [stops[i] for i in seed]
-    count = (len(stops)+25)//26
-    size = min(25, (len(stops)+count-1)//count)
-    result = []
-    start = segment.start
-    for i in range(0, len(stops), size+1):
-        join = i+size
-        finish = stops[join][1] if join<len(stops) else segment.finish
-        # One fixed connector is included as a single-stop mapping after each batch.
-        result.append((Segment(segment.owner, start, tuple(stops[i:join]), finish), slots[i:join]))
-        if join<len(stops):
-            result.append((Segment(segment.owner, finish, (stops[join],), finish), slots[join:join+1]))
-        start = finish
-    return result
+    while remaining:
+        places = list(dict.fromkeys(remaining.values()))
+        if key:
+            origin = current.waypoint()
+            others = [p for p in places if p.waypoint() != origin]
+            measured = roads.road_metres(key, origin, [p.waypoint() for p in others])
+            distances = {p: 0 for p in places if p.waypoint() == origin}
+            distances.update((others[i], metres) for i, metres in measured.items())
+            missing = [labels[slot] for slot, p in remaining.items() if p not in distances]
+            if missing:
+                raise ValueError('Google could not measure the drive to ' + ', '.join(missing) +
+                                 '. Check the site addresses or geofences and try again.')
+        else:
+            distances = {p: distance_m(*current.point, *p.point) for p in places}
+        # Stable on equal distances, including multiple jobs at the same location.
+        closest = min(remaining, key=lambda slot: distances[remaining[slot]])
+        current = remaining.pop(closest)
+        ordered.append(closest)
+    return ordered
 
 
 def propose(items, segments, api_key, blocked):
     ordered = items[:]
-    methods = set()
-    missing = 0
-    batches = []
-    for segment in segments:
-        if api_key:
-            batches.extend(road_sections(segment))
-        else:
-            batches.append((segment, [slot for slot,_ in segment.stops]))
+    labels = [item.get('title') or str(item['id']) for item in items]
 
-    def calculate(batch):
-        segment, targets = batch
-        sources = [s for s,_ in segment.stops]
-        if len(sources) == 1:
-            return dict(zip(targets,sources)), set(), 0
-        result, used, skipped = optimise(segment, api_key)
-        return dict(zip(targets, (result.get(s,s) for s in sources))), used, skipped
+    def calculate(segment):
+        return nearest_stops(segment.start, segment.stops, api_key, labels)
 
-    if len(batches)>1 and api_key:
+    if len(segments) > 1 and api_key:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            changes = list(pool.map(calculate,batches))
+            orders = list(pool.map(calculate, segments))
     else:
-        changes = [calculate(batch) for batch in batches]
-    for mapping, used, skipped in changes:
-        methods.update(used)
-        missing += skipped
-        for slot, source in mapping.items():
+        orders = [calculate(segment) for segment in segments]
+    for segment, order in zip(segments, orders):
+        for (slot, _), source in zip(segment.stops, order):
             ordered[slot] = items[source]
-    moved = sum(a['id'] != b['id'] for a,b in zip(items,ordered))
+
+    moved = sum(a['id'] != b['id'] for a, b in zip(items, ordered))
     if moved:
         message = f'Optimised and saved. {moved} stops changed position.'
-    elif methods:
-        message = 'Route checked. The stops are already in the recommended order.'
+    elif segments:
+        message = 'Route checked. Each next stop is already the nearest remaining stop.'
     else:
-        message = 'No stops could be reordered on this day.'
-    if methods:
-        message += ' Routing used ' + ' and '.join(sorted(methods)) + '.'
-    if 'geographic estimate' in methods:
-        message += (' Check Google Maps settings and stop addresses for road routing.' if api_key else
-                    ' Connect a Google Maps server key in Setup to optimise by road.')
-    if missing:
-        unit = 'stop' if missing == 1 else 'stops'
-        message += f' Kept {missing} {unit} in place. Check the site and depot addresses or geofences.'
+        message = 'No stops are available to reorder. Check appointments, driver progress and the number of stops per truck.'
+    if segments:
+        message += (' Used Google road distances for each leg.' if api_key else
+                    ' Used geographic estimates for each leg. Connect Google Maps in Setup for driving distances.')
     if blocked:
         message += ' Closed runs and trucks with bookings outside this day view were kept in place.'
     return ordered, message

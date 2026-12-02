@@ -141,15 +141,12 @@ def get_plan(conn, state, start):
         from binflow_calendar_limits import protect_baling
         return None, protect_baling(add_visits(conn,initial_plan(conn,state,start),state))
     plan = json.loads(row['plan_json'])
-    from binflow_rollout import state_starts
-    starts = state_starts(conn)
-    if state in starts and start >= starts[state]:
-        # Allocations submitted after this plan was saved still need to appear.
-        placed = job_positions(plan)
-        by_date = {d['date']: d for d in plan['days']}
-        for job in unassigned_jobs(conn, state, start, plan['days'][-1]['date'], True):
-            if job['id'] not in placed:
-                by_date[job['scheduled_date']]['items'].append(job_item(job))
+    # Live bookings made after a week was saved belong on its calendar in every state.
+    placed = job_positions(plan)
+    by_date = {d['date']: d for d in plan['days']}
+    for job in unassigned_jobs(conn, state, start, plan['days'][-1]['date'], True):
+        if job['id'] not in placed:
+            by_date[job['scheduled_date']]['items'].append(job_item(job))
     from binflow_calendar_limits import protect_baling
     return row, protect_baling(add_visits(conn,plan,state))
 
