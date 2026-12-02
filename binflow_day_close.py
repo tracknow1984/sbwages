@@ -141,7 +141,8 @@ def snapshot(conn,state,day,stock=None):
                 inventory=[dict(truck=k[0],size=k[1],label=k[2],codes=v) for k,v in inventory.items()])
 
 
-def register(app,db,require,render,now,actor):
+def register(app,db,require,render,now,actor,event):
+    from binflow_close_delivery import missed_rollouts, after_close, record_delivery
     @app.route('/binflow/collection-calendar/close-day',methods=['GET','POST'])
     @require('admin')
     def bf_manual_close_day():
@@ -156,6 +157,18 @@ def register(app,db,require,render,now,actor):
         conn = db()
         if request.method=='POST':
             from flask import redirect,url_for
+            if request.form.get('decision')=='delivery':
+                from flask import flash
+                conn.execute('BEGIN IMMEDIATE')
+                try:
+                    record_delivery(conn,state,day,request.form.get('job_id',type=int),request.form.get('codes',''),
+                                    g.user['id'],actor(),now(),event)
+                    conn.commit()
+                    flash('Delivery recorded at the client site.','success')
+                except ValueError as error:
+                    conn.rollback()
+                    flash(str(error),'error')
+                return redirect(url_for('bf_manual_close_day',state=state,date=day),303)
             if request.form.get('decision')!='close':
                 abort(400)
             conn.execute('BEGIN IMMEDIATE')
@@ -164,4 +177,5 @@ def register(app,db,require,render,now,actor):
             return redirect(url_for('bf_manual_close_day',state=state,date=day),303)
         record = closure(conn,state,day)
         report = json.loads(record['summary']) if record else snapshot(conn,state,day)
-        return render('manual_close_day',section='collection_calendar',state=state,day=day,record=record,report=report)
+        adjustments,balances=after_close(conn,state,day) if record else ([],[])
+        return render('manual_close_day',missed=missed_rollouts(conn,state,day) if record else [],adjustments=adjustments,balances=balances,section='collection_calendar',state=state,day=day,record=record,report=report)

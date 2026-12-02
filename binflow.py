@@ -1474,7 +1474,7 @@ def register_binflow(app, db, require):
     from binflow_stop_exceptions import register as register_stop_exceptions
     register_stop_exceptions(app,db,access,render,now,actor,success,failure,event)
     from binflow_day_close import register as register_day_close
-    register_day_close(app,db,require,render,now,actor)
+    register_day_close(app,db,require,render,now,actor,event)
     from binflow_demo import register_demo
     register_demo(app,db,access,render,now)
     from binflow_live_cycle import register as register_live_cycle

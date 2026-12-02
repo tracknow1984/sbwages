@@ -13,5 +13,15 @@
 {% if not record %}<p>Closing locks this state’s day even if a run is active. Unserved work goes to cancellation review. Recorded deliveries and pickups keep their scan history. Empty bins stay aboard for the next rollout. Drivers can finish their timesheets separately.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="date" value="{{ day }}">
 <button class="primary" name="decision" value="close">Close {{ state }} day and keep unused bins on trucks</button></form>{% endif %}
+{% if adjustments %}<h3>Deliveries recorded after close</h3>
+<table><thead><tr><th>Client site</th><th>Docket</th><th>Truck</th><th>Bin</th><th>Size</th></tr></thead><tbody>
+{% for a in adjustments %}<tr><td>{{ a.site_name }}</td><td><a href="{{ url_for('bf_job',job_id=a.job_id) }}">{{ a.code }}</a></td><td>{{ a.truck }}</td><td>{{ a.bin_code }}</td><td>{{ a.size }}</td></tr>{% endfor %}</tbody></table>
+<h3>Unused bins still on trucks from this closeout</h3>
+{% for b in balances %}<p>{{ b.truck }} · {{ b.qty }} × {{ b.size }}</p>{% else %}<p>0 bins</p>{% endfor %}{% endif %}
+{% if record and missed and balances %}<details><summary>Record a delivery reported after close</summary>
+<form method="post" class="bf-form"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="date" value="{{ day }}">
+<label>Cancelled rollout stop<select name="job_id" required><option value="">Choose a stop</option>{% for j in missed %}<option value="{{ j.id }}">{{ j.code }} · {{ j.site_name }} · {{ j.truck_name }}</option>{% endfor %}</select></label>
+<label>Delivered bin IDs<textarea required name="codes" maxlength="4000" placeholder="Enter BF numbers separated by commas or spaces"></textarea></label>
+<button class="secondary" name="decision" value="delivery">Record confirmed delivery</button></form></details>{% endif %}
 <p><a href="{{ url_for('bf_collection_calendar',state=state,date=day) }}">Back to {{ state }} calendar</a></p>
 </section>{% endblock %}

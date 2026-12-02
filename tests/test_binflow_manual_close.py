@@ -98,3 +98,35 @@ class ManualCloseTests(unittest.TestCase):
         self.assertTrue(self.post(url+'/scan-bin',dict(date=next_day,action='deliver',code='BF000005'),follow=False).json['ok'])
         self.assertEqual(self.rows('SELECT location_id FROM bf_bins WHERE id=5')[0]['location_id'],4)
         self.assertEqual(len(self.rows("SELECT * FROM bf_events WHERE bin_id=5 AND event='Empty bin scanned onto truck'")),1)
+
+    def test_office_records_only_confirmed_bins_on_a_closed_rollout(self):
+        self.prepare_run()
+        for code in ('BF000005','BF000006','BF000007'):
+            self.assertTrue(self.scan('load',code).json['ok'])
+        self.post('/logout')
+        self.login()
+        path='/binflow/collection-calendar/close-day'
+        form=dict(state='QLD',date=RUN_DATE)
+        self.post(path,dict(**form,decision='close'))
+        closing_record=self.rows('SELECT * FROM bf_manual_day_closures')
+        correction=dict(**form,decision='delivery',job_id=3)
+        for codes in ('BF000005,BF000002','BF000005,BF000006','BF000005,BF000005'):
+            self.post(path,dict(**correction,codes=codes))
+            self.assertEqual(self.rows('SELECT truck_id FROM bf_bins WHERE id=5'),[{'truck_id':1}])
+            self.assertEqual(self.rows("SELECT status FROM bf_jobs WHERE id=3")[0]['status'],'cancelled')
+        page=self.post(path,dict(**correction,codes='bf000005'))
+        self.assertIn('Deliveries recorded after close',page.text)
+        self.assertIn('BF000005',page.text)
+        self.assertEqual(self.rows('SELECT location_id,status,truck_id FROM bf_bins WHERE id=5'),
+                         [dict(location_id=3,status='at_client',truck_id=None)])
+        self.assertEqual(self.rows('SELECT status,pod_signed_at FROM bf_jobs WHERE id=3'),[dict(status='complete',pod_signed_at=None)])
+        pending=self.rows('SELECT * FROM bf_stop_exceptions WHERE original_id=3')[0]
+        self.assertNotEqual(pending['job_id'],3)
+        self.assertEqual(self.rows('SELECT size_id,item_id FROM bf_rollout_slots WHERE job_id=?',(pending['job_id'],)),
+                         [dict(size_id=3,item_id=None)])
+        self.post(path,dict(**correction,codes='BF000005'))
+        self.assertEqual(len(self.rows("SELECT * FROM bf_events WHERE job_id=3 AND from_truck=1 AND to_location=3")),1)
+        self.assertEqual(self.rows('SELECT * FROM bf_manual_day_closures'),closing_record)
+        self.post(path,dict(**form,decision='delivery',job_id=pending['job_id'],codes='BF000007'))
+        self.assertFalse(self.rows("SELECT * FROM bf_stop_exceptions WHERE original_id=3 AND decision='pending'"))
+        self.assertEqual(self.rows('SELECT location_id FROM bf_bins WHERE id=7')[0]['location_id'],3)

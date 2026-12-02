@@ -224,7 +224,7 @@ def exception_rows(conn,state=''):
         (SELECT COUNT(*) FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
          WHERE i.job_id=j.id AND u.returned_at IS NULL AND u.retained_at IS NULL) AS empties_due
         FROM bf_stop_exceptions e JOIN bf_jobs j ON j.id=e.job_id LEFT JOIN bf_jobs n ON n.id=e.replacement_id
-        WHERE (?='' OR j.state=?) ORDER BY e.decision!='pending',e.reported_at DESC,j.id""",(state,state)).fetchall()
+        WHERE j.status='cancelled' AND (?='' OR j.state=?) ORDER BY e.decision!='pending',e.reported_at DESC,j.id""",(state,state)).fetchall()
 
 
 def rebook(conn, source, new_date, uid, who, stamp):
