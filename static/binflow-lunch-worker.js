@@ -11,7 +11,7 @@ self.addEventListener('notificationclick', event => {
 });
 
 importScripts('/static/binflow-outbox.js');
-const scanCache = 'binflow-offline-scanner-v3';
+const scanCache = 'binflow-offline-scanner-v4';
 const scannerAssets = [
   '/static/binflow-offline-day.html', '/static/binflow-offline-day.js', '/static/vendor/jsQR.min.js',
   '/static/binflow-driver.js', '/static/binflow-sync.js', '/static/binflow-outbox.js',
@@ -58,8 +58,8 @@ self.addEventListener('sync', event => {
     const {owner} = await response.json();
     if (!owner) return;
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('binflow-scan-updates') : null;
-    try { await self.binflowOutbox.flush(owner, (row, result) => channel?.postMessage(
-      {owner, path: row.path, job: row.fields.job_id, date: row.fields.date, ok: result.ok})); }
+    try { await self.binflowOutbox.flush(owner, (row, result) =>
+      channel?.postMessage(self.binflowOutbox.notification(row, result))); }
     finally { channel?.close(); }
   })());
 });
