@@ -1,5 +1,6 @@
 """Server-side Wialon Hosting connection and observed circular geofences."""
 import binflow_arrivals as arrivals
+import binflow_fleet_maps as fleet_maps
 import base64
 import hashlib
 import json
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet, InvalidToken
 from flask import abort, g, jsonify, render_template, request
-from binflow_tracking import tracking_snapshot, visible_unit_ids, STATES
+from binflow_tracking import tracking_snapshot, valid_position, visible_unit_ids, STATES
 from binflow_permissions import is_office
 
 HOSTS = ('https://hst-api.wialon.com','https://hst-api.wialon.us','https://hst-api.wialon.eu','https://hst-api.wialon.org')
@@ -44,6 +45,10 @@ def migrate_gps(conn):
         UNIQUE(truck_id,location_id,position_time));
     ''')
     arrivals.migrate(conn)
+    if 'address' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_gps_units)')}:
+        conn.execute("ALTER TABLE bf_gps_units ADD COLUMN address TEXT NOT NULL DEFAULT ''")
+    if 'address_until' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_gps_units)')}:
+        conn.execute('ALTER TABLE bf_gps_units ADD COLUMN address_until INTEGER NOT NULL DEFAULT 0')
     if 'display_unit_ids' not in {row[1] for row in conn.execute('PRAGMA table_info(bf_gps_config)')}:
         conn.execute('ALTER TABLE bf_gps_config ADD COLUMN display_unit_ids TEXT')
 
@@ -77,6 +82,23 @@ def api_call(host, service, params, sid=None):
     if data.get('error'):
         raise ValueError('Wialon rejected the request. Check the token, its expiry and permission to view unit locations.')
     return data
+
+
+def wialon_address(host, token, latitude, longitude):
+    if host not in HOSTS: return ''
+    session = api_call(host, 'token/login', dict(token=token, fl=1))
+    try:
+        if not session.get('gis_sid'): return ''
+        query = urlencode(dict(coords=json.dumps([dict(lat=latitude, lon=longitude)]),
+                               gis_sid=session['gis_sid'], search_provider='google', flags=1255211008, lang='en'))
+        values = fleet_maps.fetch('https://geocode-maps.wialon.com/' + host.split('//')[1] + '/gis_geocode?' + query)
+        if isinstance(values, list) and len(values) == 1 and isinstance(values[0], str):
+            return values[0].strip()[:400]
+        return ''
+    finally:
+        if session.get('eid'):
+            try: api_call(host, 'core/logout', {}, session['eid'])
+            except ValueError: pass
 
 
 def fetch_units(host, token):
@@ -119,7 +141,11 @@ def store_units(conn, units, stamp):
         conn.execute('''INSERT INTO bf_gps_units(unit_id,name,latitude,longitude,position_time,speed,available)
             VALUES(:unit_id,:name,:latitude,:longitude,:position_time,:speed,1)
             ON CONFLICT(unit_id) DO UPDATE SET name=excluded.name,latitude=excluded.latitude,longitude=excluded.longitude,
-            position_time=excluded.position_time,speed=excluded.speed,available=1''',unit)
+            position_time=excluded.position_time,speed=excluded.speed,available=1,
+            address=CASE WHEN bf_gps_units.latitude=excluded.latitude AND bf_gps_units.longitude=excluded.longitude
+            AND bf_gps_units.address_until>unixepoch() THEN bf_gps_units.address ELSE '' END,
+            address_until=CASE WHEN bf_gps_units.latitude=excluded.latitude AND bf_gps_units.longitude=excluded.longitude
+            THEN bf_gps_units.address_until ELSE 0 END''',unit)
     fences=conn.execute('SELECT * FROM bf_geofences').fetchall()
     for truck in conn.execute('SELECT m.truck_id,u.* FROM bf_truck_gps m JOIN bf_gps_units u ON u.unit_id=m.unit_id WHERE u.available=1'):
         if truck['latitude'] is None or not truck['position_time'] or not -60<=time.time()-truck['position_time']<=FRESH_SECONDS:
@@ -139,6 +165,7 @@ def store_units(conn, units, stamp):
 
 
 def register_gps(app, db, access, require, render, success, failure, now, actor):
+    fleet_maps.register_fleet_maps(app, db, require)
     lock=threading.Lock()
 
     def refresh():
@@ -284,13 +311,14 @@ def register_gps(app, db, access, require, render, success, failure, now, actor)
     def bf_gps_status():
         refresh()
         config=db().execute('SELECT last_success,last_error FROM bf_gps_config WHERE id=1').fetchone()
-        rows=db().execute('''SELECT t.id,t.name,m.unit_id,u.latitude,u.longitude,u.position_time,u.speed,u.available
+        rows=db().execute('''SELECT t.id,t.name,m.unit_id,u.latitude,u.longitude,u.position_time,u.speed,u.available,CASE WHEN u.address_until>unixepoch() THEN u.address ELSE '' END AS address
             FROM bf_trucks t LEFT JOIN bf_truck_gps m ON m.truck_id=t.id LEFT JOIN bf_gps_units u ON u.unit_id=m.unit_id ORDER BY t.state,t.name''').fetchall()
         trucks=[]
         selected=visible_unit_ids(db())
         for row in rows:
             if selected is not None and row['unit_id'] not in selected: continue
             t=dict(row)
+            if not t['available']: t.update(latitude=None, longitude=None, position_time=None, address='')
             fresh=bool(config and not config['last_error'] and t['available'] and t['latitude'] is not None and t['position_time'] and -60<=time.time()-t['position_time']<=FRESH_SECONDS)
             places=db().execute('''SELECT l.name FROM bf_geofence_observations o JOIN bf_locations l ON l.id=o.location_id
                 WHERE o.truck_id=? AND o.inside=1 AND o.position_time=? ORDER BY l.kind,l.name''',(t['id'],t['position_time'])).fetchall() if fresh else []
@@ -306,6 +334,31 @@ def register_gps(app, db, access, require, render, success, failure, now, actor)
         if state and state not in STATES: abort(400)
         refresh()
         return jsonify(tracking_snapshot(db(),state,include_unlinked=is_office(g.user)))
+
+    @app.get('/binflow/gps/address/<int:unit_id>')
+    @require('binflow_office')
+    def bf_gps_address(unit_id):
+        all_assets = request.args.get('all_assets') == '1' and g.user['role'] == 'admin'
+        selection = None if all_assets else visible_unit_ids(db())
+        if selection is not None and unit_id not in selection: abort(404)
+        unit = db().execute('SELECT * FROM bf_gps_units WHERE unit_id=?', (unit_id,)).fetchone()
+        config = db().execute('SELECT host,token_cipher FROM bf_gps_config WHERE id=1').fetchone()
+        if not config or not unit or not valid_position(unit, time.time()): abort(404)
+        latitude, longitude = unit['latitude'], unit['longitude']
+        address = unit['address']
+        if unit['address_until'] <= time.time():
+            address = fleet_maps.google_address(arrivals.geocode_key(db()), latitude, longitude)
+            if not address:
+                try:
+                    token = cipher(app.config['SECRET_KEY']).decrypt(config['token_cipher']).decode()
+                    address = wialon_address(config['host'], token, latitude, longitude)
+                except (ValueError, OSError, InvalidToken):
+                    address = ''
+            db().execute('''UPDATE bf_gps_units SET address=?,address_until=? WHERE unit_id=? AND latitude=? AND longitude=?
+                AND available=1 AND EXISTS (SELECT 1 FROM bf_gps_config WHERE token_cipher=?)''',
+                (address, int(time.time())+(3600 if address else 120), unit_id, latitude, longitude, config['token_cipher']))
+            db().commit()
+        return jsonify(latitude=unit['latitude'], longitude=unit['longitude'], address=address)
 
     @app.get('/admin/dashboard/gps')
     @require('admin')

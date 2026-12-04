@@ -11,6 +11,13 @@ def visible_unit_ids(conn):
     return None if not config or config['display_unit_ids'] is None else set(json.loads(config['display_unit_ids']))
 
 
+def valid_position(unit, epoch):
+    lat, lon, stamp = unit['latitude'], unit['longitude'], unit['position_time']
+    return (bool(unit['available']) and type(lat) in (int, float) and type(lon) in (int, float)
+            and math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+            and type(stamp) is int and 0 < stamp <= epoch + 60)
+
+
 def tracking_snapshot(conn, state='', include_unlinked=False, epoch=None, *, all_devices=False):
     epoch=int(time.time()) if epoch is None else epoch
     config=conn.execute('SELECT last_success,last_error FROM bf_gps_config WHERE id=1').fetchone()
@@ -20,7 +27,7 @@ def tracking_snapshot(conn, state='', include_unlinked=False, epoch=None, *, all
     if not config: return result
     selected=None if all_devices else visible_unit_ids(conn)
     rows=[dict(r) for r in conn.execute('''SELECT t.id AS truck_id,t.name,t.state,m.unit_id,u.name AS unit_name,
-        u.latitude,u.longitude,u.position_time,u.speed,u.available FROM bf_trucks t
+        u.latitude,u.longitude,u.position_time,u.speed,u.available,CASE WHEN u.address_until>unixepoch() THEN u.address ELSE '' END AS address FROM bf_trucks t
         LEFT JOIN bf_truck_gps m ON m.truck_id=t.id LEFT JOIN bf_gps_units u ON u.unit_id=m.unit_id '''+
         ('WHERE t.state=? ' if state else '')+'ORDER BY t.state,t.name',(state,) if state else ())]
     if all_devices: rows=[r for r in rows if r['available'] and r['unit_id'] is not None]
@@ -28,20 +35,18 @@ def tracking_snapshot(conn, state='', include_unlinked=False, epoch=None, *, all
     if include_unlinked:
         # Admins can see the connected account immediately. Staff only see explicitly linked transport units.
         unlinked=[dict(r) for r in conn.execute('''SELECT NULL AS truck_id,name,NULL AS state,unit_id,name AS unit_name,
-            latitude,longitude,position_time,speed,available FROM bf_gps_units u WHERE available=1
+            latitude,longitude,position_time,speed,available,CASE WHEN address_until>unixepoch() THEN address ELSE '' END AS address FROM bf_gps_units u WHERE available=1
             AND NOT EXISTS(SELECT 1 FROM bf_truck_gps m WHERE m.unit_id=u.unit_id) ORDER BY name''')]
         if selected is not None: unlinked=[row for row in unlinked if row['unit_id'] in selected]
         result['unlinked_count']=len(unlinked)
         if not state: rows+=unlinked
     for unit in rows:
-        lat,lon,stamp=unit['latitude'],unit['longitude'],unit['position_time']
-        valid=bool(unit['available'] and type(lat) in (int,float) and type(lon) in (int,float)
-            and math.isfinite(lat) and math.isfinite(lon) and -90<=lat<=90 and -180<=lon<=180
-            and type(stamp) is int and 0<stamp<=epoch+60)
+        stamp=unit['position_time']
+        valid=valid_position(unit,epoch)
         fresh=bool(valid and not result['error'] and epoch-stamp<=result['stale_seconds'])
         # Removed/private units must not retain displayable coordinates or old speed values.
         if not valid:
-            unit.update(latitude=None,longitude=None,position_time=None,speed=None)
+            unit.update(latitude=None,longitude=None,position_time=None,speed=None,address='')
         speed=unit['speed']
         if type(speed) not in (int,float) or not math.isfinite(speed) or speed<0: unit['speed']=None
         status=('unlinked' if not unit['unit_id'] else 'unavailable') if not valid else (

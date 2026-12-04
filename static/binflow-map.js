@@ -1,9 +1,13 @@
 'use strict';
 (() => {
-  const labels={moving:'Moving',stopped:'Stopped',current:'Current position',stale:'Last known position · stale',unavailable:'GPS position unavailable',unlinked:'GPS unit not linked'};
+  const labels={moving:'Moving',stopped:'Stopped',current:'Current position',stale:'Awaiting GPS update',unavailable:'GPS position unavailable',unlinked:'GPS unit not linked'};
   const colours={moving:'#225bc0',stopped:'#168253',current:'#225bc0',stale:'#b7791f',unavailable:'#718096',unlinked:'#718096'};
   function hasPosition(unit) {
     return Number.isFinite(unit.latitude) && Number.isFinite(unit.longitude) && Math.abs(unit.latitude)<=90 && Math.abs(unit.longitude)<=180 && Number.isFinite(unit.position_time);
+  }
+  function addressLabel(unit) {
+    if (!hasPosition(unit)) return '';
+    return unit.address || (unit.addressPending ? 'Looking up street address…' : 'Street address unavailable');
   }
   function statusFor(unit,epoch,offline=false,staleSeconds=300) {
     if (!hasPosition(unit)) return unit.status==='unlinked'?'unlinked':'unavailable';
@@ -11,7 +15,7 @@
     return unit.speed===null || !Number.isFinite(unit.speed)?'current':unit.speed>0?'moving':'stopped';
   }
   // Test the age/offline rules independently of a browser or live tracking account.
-  if (typeof module!=='undefined' && module.exports) module.exports={hasPosition,statusFor};
+  if (typeof module!=='undefined' && module.exports) module.exports={hasPosition,statusFor,addressLabel};
   if (typeof document==='undefined') return;
   const root=document.querySelector('[data-fleet-tracking]');
   if (!root) return;
@@ -20,6 +24,9 @@
   const note=find('[data-tracking-note]'),list=find('[data-fleet-list]'),updated=find('[data-tracking-updated]');
   const refreshButton=find('[data-tracking-refresh]'),fitButton=find('[data-tracking-fit]'),fenceToggle=find('[data-tracking-fences]');
   const mapElement=find('[data-fleet-map]');
+  const googleFrame=find('[data-google-truck-map]');
+  const addressCache=new Map();
+  let googleTiles=false, streetView=false, baseLayer, viewportVersion=0;
   const centres={QLD:[-22.4,144.7,5],NSW:[-32.2,147,6],VIC:[-37,144.5,6],SA:[-30.5,135,5],WA:[-25.5,122,4],TAS:[-42,146.5,7],ACT:[-35.4,149.1,10],NT:[-19.5,133.5,5]};
   let map,markers=new Map(),cards=new Map(),fences,firstFit=true,selected=null,snapshot=null,receivedAt=0,offline=false,busy=false,sessionEnded=false,tileFailed=false,lastStates='';
   const element=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
@@ -30,14 +37,57 @@
     if(snapshot?.unlinked_count) notes.push(`${snapshot.unlinked_count} Wialon units need a truck link for state filtering and staff tracking. Use GPS settings to match them.`);
     note.textContent=notes.join(' ');note.hidden=!notes.length;
   }
-  function createMap() {
+  async function updateAttribution() {
+    if(!googleTiles || !map) return;
+    const version=++viewportVersion;
+    const b=map.getBounds(),longitude=x=>((x+540)%360+360)%360-180;
+    const args=new URLSearchParams({zoom:map.getZoom(),north:b.getNorth(),south:b.getSouth(),west:longitude(b.getWest()),east:longitude(b.getEast())});
+    try {
+      const r=await fetch(root.dataset.googleMap+'?'+args);
+      if(!r.ok) return;
+      const result=await r.json();
+      if(version!==viewportVersion || !googleTiles || !baseLayer) return;
+      const encoded=element('span',result.copyright || '').innerHTML;
+      map.attributionControl.removeAttribution(baseLayer.options.attribution);
+      baseLayer.options.attribution='Google Maps'+(encoded?' · '+encoded:'');
+      map.attributionControl.addAttribution(baseLayer.options.attribution);
+    } catch(_) {}
+  }
+  function showGoogleTruck(unit) {
+    if(!unit || !hasPosition(unit)) return;
+    const url='https://maps.google.com/maps?q='+encodeURIComponent(unit.latitude+','+unit.longitude)+'&z=17&output=embed';
+    googleFrame.title=unit.name+' on Google Maps';
+    if(googleFrame.getAttribute('src')!==url) googleFrame.src=url;
+    googleFrame.hidden=false;mapElement.hidden=true;streetView=true;
+  }
+  function showOverview() {
+    googleFrame.hidden=true;googleFrame.removeAttribute('src');mapElement.hidden=false;streetView=false;
+    map?.invalidateSize();
+  }
+  function fallbackMap() {
+    googleTiles=false;
+    if(baseLayer) baseLayer.remove();
+    baseLayer=window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+      maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).on('tileerror',()=>{tileFailed=true;showNote();}).addTo(map);
+    const unit=snapshot?.units.filter(hasPosition).sort((a,b)=>b.position_time-a.position_time)[0];
+    if(unit) {select(unit.key);showGoogleTruck(unit);}
+  }
+  async function createMap() {
     if(map || !window.L) return;
     const centre=centres[root.dataset.state]||[-25.5,134,4];
     map=window.L.map(mapElement,{scrollWheelZoom:false}).setView(centre.slice(0,2),centre[2]);
-    // An origin-only referrer is set just for public map tiles. No API token or unit data is sent to the tile server.
-    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-      maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).on('tileerror',()=>{tileFailed=true;showNote();}).addTo(map);
+    try {
+      const r=await fetch(root.dataset.googleMap,{redirect:'error'});
+      googleTiles=r.ok && (await r.json()).available;
+    } catch(_) {googleTiles=false;}
+    if(googleTiles) {
+      baseLayer=window.L.tileLayer(root.dataset.googleMap+'/{z}/{x}/{y}',{maxZoom:20,attribution:'Google Maps'}).addTo(map);
+      let failures=0,loaded=false;
+      baseLayer.on('tileload',()=>{loaded=true;});
+      baseLayer.on('tileerror',()=>{if(googleTiles && !loaded && ++failures>=3) fallbackMap();});
+      map.on('moveend',updateAttribution);updateAttribution();
+    } else {fallbackMap();}
     fences=window.L.layerGroup().addTo(map);
     new ResizeObserver(()=>map.invalidateSize()).observe(mapElement);
   }
@@ -50,11 +100,15 @@
     selected=key;
     cards.forEach((row,id)=>row.node.classList.toggle('is-selected',id===key));
     const marker=markers.get(key);
+    if(focusMap && marker && !googleTiles){
+      showGoogleTruck(snapshot.units.find(unit=>unit.key===key));return;
+    }
     if(focusMap && marker) {map.setView(marker.getLatLng(),Math.max(map.getZoom(),13));marker.openPopup();}
   }
   function popup(unit,status) {
     const node=element('div',undefined,'bf-map-popup');
     node.append(element('strong',unit.name),element('span',labels[status]),element('span',unit.state||(root.hasAttribute('data-all-assets')?'Wialon asset':'Wialon unit · truck link needed')));
+    node.append(element('strong',addressLabel(unit)));
     if(unit.speed!==null) node.append(element('span',(status==='stale'?'Last reported speed: ':'Speed: ')+Math.round(unit.speed)+' km/h'));
     if(unit.position_time) node.append(element('span','GPS '+formatted(unit.position_time)));
     if(status!=='stale' && unit.places.length) node.append(element('span',unit.places.join(' / ')));
@@ -62,7 +116,7 @@
     return node;
   }
   function clearFleet() {
-    markers.forEach(marker=>marker.remove());markers.clear();fences?.clearLayers();cards.clear();list.replaceChildren();selected=null;firstFit=true;
+    addressCache.clear();showOverview();markers.forEach(marker=>marker.remove());markers.clear();fences?.clearLayers();cards.clear();list.replaceChildren();selected=null;firstFit=true;
   }
   function showFences() {
     if(!fences || !snapshot) return;
@@ -75,6 +129,28 @@
         .bindTooltip(element('span',label)).addTo(fences);
     });
   }
+  function resolveAddresses(units) {
+    const active=new Set();
+    units.filter(hasPosition).forEach(unit=>{
+      const point=unit.key+'|'+unit.latitude+','+unit.longitude;
+      active.add(point);
+      if(unit.address) return;
+      const entry=addressCache.get(point);
+      if(entry && entry.expires>Date.now()){unit.address=entry.address;unit.addressPending=entry.pending;return;}
+      const pending={address:'',pending:true,expires:Date.now()+30000};
+      addressCache.set(point,pending);unit.addressPending=true;
+      const url=root.dataset.addressUrl.replace(/0$/,String(unit.unit_id))+(root.hasAttribute('data-all-assets')?'?all_assets=1':'');
+      fetch(url,{redirect:'error',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
+        if(data && data.latitude===unit.latitude && data.longitude===unit.longitude) pending.address=data.address;
+      }).catch(()=>{}).finally(()=>{
+        if(addressCache.get(point)!==pending) return;
+        pending.pending=false;pending.expires=Date.now()+(pending.address?3600000:120000);
+        const current=snapshot?.units.find(u=>u.key===unit.key && u.latitude===unit.latitude && u.longitude===unit.longitude);
+        if(current){current.address=current.address || pending.address;current.addressPending=false;renderUnits();}
+      });
+    });
+    addressCache.forEach((_,point)=>{if(!active.has(point))addressCache.delete(point);});
+  }
   function renderUnits() {
     if(!snapshot?.connected) return;
     const epoch=snapshot.server_time+(performance.now()-receivedAt)/1000;
@@ -85,11 +161,12 @@
       if(['moving','stopped','current'].includes(status)) live++;if(status==='stale')stale++;
       let row=cards.get(unit.key);
       if(!row) {
-        row={node:element('article',undefined,'bf-fleet-card'),name:element('strong'),meta:element('small'),status:element('span'),place:element('small'),time:element('small'),button:element('button','Show on map','secondary compact')};
+        row={node:element('article',undefined,'bf-fleet-card'),name:element('strong'),meta:element('small'),status:element('span'),address:element('span',undefined,'bf-fleet-address'),place:element('small'),time:element('small'),button:element('button','Show on map','secondary compact')};
         row.button.type='button';row.button.addEventListener('click',()=>select(unit.key,true));
-        row.node.append(row.name,row.meta,row.status,row.place,row.time,row.button);list.append(row.node);cards.set(unit.key,row);
+        row.node.append(row.name,row.address,row.meta,row.status,row.place,row.time,row.button);list.append(row.node);cards.set(unit.key,row);
       }
-      row.name.textContent=unit.name;
+      row.name.textContent=unit.name;row.address.textContent=addressLabel(unit);
+      row.button.textContent=googleTiles?'Show on map':'Show on Google Maps';
       row.meta.textContent=unit.truck_id?unit.state+(unit.unit_name?' · '+unit.unit_name:''):(root.hasAttribute('data-all-assets')?'Wialon asset':'Wialon unit · truck link needed');
       row.status.className='bf-map-status '+status;
       row.status.textContent=labels[status]+(status==='moving'?' · '+Math.round(unit.speed)+' km/h':'');
@@ -114,6 +191,11 @@
     const error=offline?'Connection interrupted — showing last known positions.':snapshot.error;
     message.textContent=error || `${live} current · ${stale} stale · ${snapshot.units.length} ${root.hasAttribute('data-all-assets')?'assets':'vehicles'}`;
     updated.textContent=snapshot.last_success?'Last successful sync '+formatted(snapshot.last_success):'Waiting for the first GPS sync';
+    if(streetView) {
+      const unit=snapshot.units.find(u=>u.key===selected && hasPosition(u));
+      if(unit) showGoogleTruck(unit);else showOverview();
+    }
+    fitButton.textContent=googleTiles?'Show fleet':'Fleet overview';
     fitButton.hidden=!map||!markers.size;
     if(firstFit && markers.size){fitFleet();firstFit=false;}
     lastStates=snapshot.units.map(unit=>statusFor(unit,epoch,offline,snapshot.stale_seconds)).join('|');
@@ -133,7 +215,8 @@
       snapshot=data;receivedAt=performance.now();offline=false;
       content.hidden=!data.connected;empty.hidden=data.connected;
       if(!data.connected) {clearFleet();message.textContent='Wialon is not connected yet.';fitButton.hidden=true;return;}
-      createMap();
+      await createMap();
+      resolveAddresses(data.units);
       if(!map) {tileFailed=true;mapElement.textContent='Map unavailable. Use the vehicle list to check positions.';}
       showNote();showFences();renderUnits();map?.invalidateSize();
     } catch(_) {
@@ -141,7 +224,7 @@
       if(snapshot?.connected) renderUnits();else message.textContent='Unable to load tracking. Check your connection and tap Refresh.';
     } finally {window.clearTimeout(timeout);busy=false;refreshButton.disabled=sessionEnded;}
   }
-  refreshButton.addEventListener('click',refresh);fitButton.addEventListener('click',fitFleet);fenceToggle.addEventListener('change',showFences);
+  refreshButton.addEventListener('click',refresh);fitButton.addEventListener('click',()=>{showOverview();fitFleet();});fenceToggle.addEventListener('change',()=>{if(streetView){showOverview();fitFleet();}showFences();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh();});
   window.setInterval(refresh,30000);
   window.setInterval(()=>{

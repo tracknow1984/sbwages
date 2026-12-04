@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {hasPosition,statusFor}=require('../static/binflow-map.js');
+const {hasPosition,statusFor,addressLabel}=require('../static/binflow-map.js');
 const position={latitude:-27.47,longitude:153.02,position_time:1000,speed:42,fresh:true,status:'moving'};
 assert.equal(hasPosition(position),true);
 assert.equal(statusFor(position,1001),'moving');
@@ -15,4 +15,7 @@ assert.equal(hasPosition({...position,latitude:NaN}),false);
 assert.equal(hasPosition({...position,longitude:200}),false);
 assert.equal(statusFor({...position,latitude:null,status:'unavailable'},1001),'unavailable');
 assert.equal(statusFor({...position,latitude:null,status:'unlinked'},1001),'unlinked');
+assert.equal(addressLabel({...position,status:'stale',address:'18 Example Road'}),'18 Example Road');
+assert.equal(addressLabel({...position,addressPending:true}),'Looking up street address…');
+assert.equal(addressLabel({...position,latitude:null,address:'old road'}),'');
 console.log('Map position, stale-time and connection-failure checks passed.');

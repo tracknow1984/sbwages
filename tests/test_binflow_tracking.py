@@ -115,6 +115,53 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(self.client.get('/admin/bin-management').location,'/binflow/driver/my-day')
         self.assertEqual(self.client.get('/binflow/settings/gps').status_code,403)
 
+    def test_reported_street_is_kept_for_stale_fix_and_removed_on_move_or_withdrawal(self):
+        self.connect()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE bf_gps_units SET position_time=? WHERE unit_id=1',(self.epoch-900,))
+        with patch('binflow_fleet_maps.google_address',return_value='18 Example Road, Brisbane QLD') as lookup:
+            address=self.client.get('/binflow/gps/address/1').json
+            self.assertEqual(address['address'],'18 Example Road, Brisbane QLD')
+            self.assertEqual(self.client.get('/binflow/gps/address/1').json,address)
+            self.assertEqual(lookup.call_count,1)
+        unit=self.payload('QLD')['units'][0]
+        self.assertEqual((unit['status'],unit['address']),('stale',address['address']))
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory=sqlite3.Row
+            store_units(conn,[dict(self.units[0],latitude=-27.49)],'new fix')
+        self.assertEqual(self.payload('QLD')['units'][0]['address'],'')
+        self.assertEqual(self.client.get('/binflow/gps/address/2').status_code,404)
+        self.post('/binflow/settings/gps',{'action':'display','display_unit_id':['2']})
+        self.assertEqual(self.client.get('/binflow/gps/address/1').status_code,404)
+        self.post('/logout')
+        self.assertEqual(self.client.get('/binflow/gps/address/1').status_code,302)
+        self.assertEqual(self.client.get('/binflow/gps/google-map/4/1/1').status_code,302)
+
+    def test_google_tiles_only_expose_map_and_attribution(self):
+        self.assertEqual(self.client.get('/binflow/gps/google-map/3/8/0').status_code,404)
+        with patch('binflow_fleet_maps.geocode_key',return_value='private-key'), patch('binflow_fleet_maps.tile_session',return_value='token'), patch('binflow_fleet_maps.fetch') as provider:
+            self.assertEqual(self.client.get('/binflow/gps/google-map').json,{'available':True})
+            provider.return_value=(b'example','image/png')
+            tile=self.client.get('/binflow/gps/google-map/3/7/5')
+            self.assertEqual((tile.status_code,tile.mimetype,tile.data),(200,'image/png',b'example'))
+            provider.return_value={'copyright':'Map data for viewport'}
+            self.assertEqual(self.client.get('/binflow/gps/google-map?zoom=3&north=1&south=-1&east=2&west=-2').json,provider.return_value)
+            self.assertEqual(self.client.get('/binflow/gps/google-map?zoom=3&north=nan&south=-1&east=2&west=-2').status_code,400)
+        page=self.client.get('/admin/bin-management')
+        self.assertIn('https://maps.google.com',page.headers['Content-Security-Policy'])
+        self.assertIn(b'data-google-truck-map',page.data)
+
+    def test_reverse_geocode_uses_street_and_prefers_house_number(self):
+        from binflow_fleet_maps import street_address
+        def result(types, components, text):
+            return dict(types=types, address_components=[{'types':[value]} for value in components], formatted_address=text)
+        area=result(['locality'],['locality'],'Brisbane')
+        road=result(['route'],['locality','route'],'Example Road, Brisbane')
+        house=result(['street_address'],['locality','route','street_number'],'18 Example Road, Brisbane')
+        self.assertEqual(street_address([area,road,house]),house['formatted_address'])
+        self.assertEqual(street_address([area,road]),road['formatted_address'])
+        self.assertEqual(street_address([area]),'')
+
     def test_refresh_is_shared_and_uses_server_saved_token(self):
         self.connect()
         with sqlite3.connect(self.path) as conn: conn.execute('UPDATE bf_gps_config SET last_poll=?',(self.epoch-30,))
