@@ -70,6 +70,16 @@ class RoadRoutesTests(unittest.TestCase):
         self.assertEqual(payload['intermediates'],[{'address':'Farthest'},{'address':'Nearer'}])
         self.assertEqual(result,dict(distance_km=95.0,drive_minutes=90))
 
+    def test_long_run_preserves_continuity_across_google_waypoint_requests(self):
+        stops=[f'Stop {i}' for i in range(30)]
+        with patch.object(roads,'call',return_value={'routes':[dict(distanceMeters=1200,duration='70s')]}) as call:
+            result=roads.round_trip('test','Depot',stops)
+        first,second=[c.args[2] for c in call.call_args_list]
+        self.assertEqual(first['origin'],second['destination'])
+        self.assertEqual(first['destination'],second['origin'])
+        self.assertEqual([p['address'] for p in first['intermediates']+[first['destination']]+second['intermediates']],stops)
+        self.assertEqual(result,dict(distance_km=2.4,drive_minutes=3))
+
     def test_key_is_checked_encrypted_not_echoed_and_csrf_required(self):
         key='AIza'+'x'*35
         path='/binflow/setup/road-distances'

@@ -107,7 +107,7 @@ def register_client(app, db, client_access, now):
                         raise ValueError('Add a bag or bin to the request.')
                     items = []
                     for pos, (kind, size, qty) in enumerate(lines, 1):
-                        if kind not in ('Bag','Bin') or not re.fullmatch(r'[1-9][0-9]{0,8}', qty):
+                        if kind not in ('Bag','Bin') or not re.fullmatch(r'[1-9][0-9]{0,18}', qty) or int(qty) > 2**63-1:
                             raise ValueError(f'Choose a bag or bin and enter a positive whole quantity on line {pos}.')
                         if (kind == 'Bin' and size not in sizes) or (kind == 'Bag' and size):
                             raise ValueError(f'Choose a size for bins only on line {pos}.')

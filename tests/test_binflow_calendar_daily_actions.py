@@ -20,12 +20,12 @@ class CalendarDailyActionsTests(unittest.TestCase):
     def test_week_default_each_day_links_to_prefilled_allocation_on_both_layouts(self):
         for modern in (False,True):
             if modern:self.modern()
-            page=self.client.get('/binflow/collection-calendar?date=2026-11-30').text
+            page=self.client.get('/binflow/collection-calendar?date=2026-12-14').text
             links=re.findall(r'href="([^"]+)" data-allocation-popup aria-label="Add allocation for ([^"]+)"',page)
             self.assertEqual(len(links),6)
             self.assertIn('/binflow/collection-calendar?view=week',page)
             for offset,(href,day) in zip((0,1,3,4,5,6),links):
-                expected=(date(2026,11,30)+timedelta(days=offset)).isoformat()
+                expected=(date(2026,12,14)+timedelta(days=offset)).isoformat()
                 self.assertEqual(day,expected)
                 href=html.unescape(href)
                 self.assertEqual(parse_qs(urlparse(href).query)['date'],[expected])
@@ -34,19 +34,19 @@ class CalendarDailyActionsTests(unittest.TestCase):
                 self.assertEqual(form.status_code,200)
                 self.assertIn('name="date" value="'+expected+'"',form.text)
             if modern:self.assertIn('bf-date-grid-week',page)
-        month=self.client.get('/binflow/collection-calendar?date=2026-11-30&view=month').text
+        month=self.client.get('/binflow/collection-calendar?date=2026-12-14&view=month').text
         self.assertNotIn('bf-date-grid-week',month)
         self.assertGreater(month.count('aria-label="Add allocation for'),7)
 
     def test_selected_locked_day_blocks_button_manager_can_allocate(self):
         self.modern()
-        with patch('binflow_stop_exceptions.closeouts',return_value={('QLD','2026-11-30'):dict(pods=1)}):
-            page=self.client.get('/binflow/collection-calendar?date=2026-11-30&state=QLD').text
-            self.assertNotIn('aria-label="Add allocation for 2026-11-30"',page)
+        with patch('binflow_stop_exceptions.closeouts',return_value={('QLD','2026-12-14'):dict(pods=1)}):
+            page=self.client.get('/binflow/collection-calendar?date=2026-12-14&state=QLD').text
+            self.assertNotIn('aria-label="Add allocation for 2026-12-14"',page)
             self.assertIn('Day locked</button>',page)
             self.assertEqual(page.count('aria-label="Add allocation for'),5)
         self.as_user(self.user('Manager',role='manager'))
-        page=self.client.get('/binflow/collection-calendar?date=2026-11-30').text
+        page=self.client.get('/binflow/collection-calendar?date=2026-12-14').text
         self.assertEqual(page.count('aria-label="Add allocation for'),6)
 
 

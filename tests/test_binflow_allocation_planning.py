@@ -42,7 +42,7 @@ class AllocationPlanningTests(unittest.TestCase):
         for query in ('state=QLD&site=5','state=QLD&warehouse=2','state=BAD'):
             self.assertEqual(self.client.get(self.route+'?calendar=1&'+query).status_code,400)
 
-    def test_distance_unknown_last_and_day_estimate_includes_returns_and_multiple_loads(self):
+    def test_distance_unknown_last_and_day_estimate_uses_one_depot_return(self):
         self.prepare()
         p=self.plan(week='2026-11-30');p['plan']['days'][0]['items']=[dict(id='alpha',kind='visit',profile_id=1,time='',notes='')]
         self.assertEqual(self.save(p['plan'],week='2026-11-30',plan_token=p['plan_token']).status_code,200)
@@ -56,7 +56,7 @@ class AllocationPlanningTests(unittest.TestCase):
                 self.assertEqual([r['id'] for r in ordered],[4,3])
                 estimate=day_estimate(conn,'QLD','2026-11-30',ordered,warehouse,ordered[0],geo,depot)
                 self.assertEqual([s['id'] for s in estimate['stops']],[4,3])
-                self.assertEqual(estimate['loads'],2)
+                self.assertEqual(estimate['loads'],1)
                 self.assertGreater(estimate['travel'],ordered[0]['drive_minutes'])
                 self.assertEqual(estimate['minutes'],estimate['travel']+estimate['service']+estimate['handling']+75)
                 self.assertFalse(estimate['missing']);self.assertTrue(estimate['finish'])

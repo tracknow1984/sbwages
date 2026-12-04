@@ -116,6 +116,19 @@ class DriverScanTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT status FROM bf_jobs WHERE id=2')[0]['status'],'complete')
         self.assertTrue(self.scan('deliver',3)['duplicate'])
 
+    def test_collect_more_than_two_hundred_bins_on_one_truck(self):
+        self.post('/binflow/bins',dict(warehouse_id=1,size_id=1,quantity=201,tare=5))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE bf_bins SET location_id=3,status='at_client' WHERE id>6")
+        ids=list(range(7,208))
+        self.prepare(collect=ids,deliver=())
+        self.assertEqual(len(self.rows("SELECT id FROM bf_job_bins WHERE job_id=2 AND direction='collect'")),201)
+        depart(self)
+        for bid in ids:
+            self.scan('collect',bid)
+        self.assertEqual(len(self.rows("SELECT id FROM bf_bins WHERE truck_id=1 AND truck_load='full'")),201)
+        self.assertTrue(self.scan('collect',ids[-1])['duplicate'])
+
     def test_multiple_client_stops_share_truck_without_mixing_allocations(self):
         self.prepare(collect=(1,),deliver=(3,))
         self.job(deliver=(4,),site=4,legacy=False)

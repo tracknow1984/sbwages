@@ -85,12 +85,12 @@ def add_visits(conn, plan, state):
             if (state,day['date']) in locked or (p['id'],day['date']) in booked:continue
             if any(i.get('profile_id')==pid or i.get('site_id')==p['id'] for i in day['items']):continue
             candidate=visit_item(p,key)
-            from binflow_calendar_limits import check
+            from binflow_calendar_limits import ensure_collection_day
             try:
-                check(conn,state,day['date'],day['items']+[candidate])
+                ensure_collection_day(day['date'])
             except ValueError as exc:
                 plan.setdefault('backlog',[]).append(dict(title=p['name'],profile_id=pid,date=day['date'],reason=str(exc),capacity_blocked=True))
-                # Do not mark a blocked occurrence seen: it must be reconsidered when space is freed.
+                # Do not mark a blocked occurrence seen: it must be reconsidered if the calendar date becomes available.
                 seen.discard(key)
                 continue
             day['items'].append(candidate)
@@ -132,19 +132,16 @@ def register(app,db,require,render,success,now):
                     if saved['first_date']!=first or saved['pattern_json']!=json.dumps(rule):
                         raise ValueError('This client already has an active calendar cycle. Its current start date is '+saved['first_date']+'.')
                     return success('This client is already on the calendar. No duplicate visits were added.','bf_collection_calendar',state=p['state'],date=first,view='week')
-                from binflow_calendar_limits import check
-                from binflow_schedule import get_plan, monday, visit_item
-                # Check the coming year and every already-saved future week. Later generated
-                # occurrences use the same guard and appear in Needs arrangement if blocked.
-                starts={monday((day+timedelta(days=n)).isoformat()) for n in range(367)}
-                starts.update(w['week_start'] for w in conn.execute('SELECT week_start FROM bf_schedule_weeks WHERE state=? AND week_start>=?',(p['state'],monday(first))))
-                for start in sorted(starts):
-                    _,proposal=get_plan(conn,p['state'],start)
-                    for target in proposal['days']:
-                        if due(rule,date.fromisoformat(target['date'])):
-                            ensure_collection_day(target['date'])
-                            if not any(i.get('profile_id')==pid or i.get('site_id')==p['id'] for i in target['items']):
-                                check(conn,p['state'],target['date'],target['items']+[visit_item(p,'proposed-cycle')])
+                from binflow_schedule import monday
+                # Cover the coming year as well as any later dates already on the calendar.
+                first_week = monday(first)
+                weeks = {monday((day+timedelta(days=n)).isoformat()) for n in range(367)}
+                weeks.update(w['week_start'] for w in conn.execute(
+                    'SELECT week_start FROM bf_schedule_weeks WHERE state=? AND week_start>=?', (p['state'],first_week)))
+                for week in sorted(weeks):
+                    wednesday = date.fromisoformat(week) + timedelta(days=2)
+                    if wednesday >= day and due(rule,wednesday):
+                        ensure_collection_day(wednesday.isoformat())
                 version=saved['version']+1 if saved else 1
                 conn.execute('''INSERT INTO bf_calendar_cycles VALUES(?,?,?,?,?,1,?,?) ON CONFLICT(profile_id)
                     DO UPDATE SET first_date=excluded.first_date,requested_schedule=excluded.requested_schedule,

@@ -805,13 +805,18 @@ def register_binflow(app, db, require):
                 selected = []
                 for direction in ('collect','deliver'):
                     ids = request.form.getlist(direction)
-                    if len(ids) > 200 or any(not v.isdigit() for v in ids) or len(set(ids)) != len(ids):
-                        raise ValueError('Choose each bin only once, up to 200 per direction.')
+                    if not ids:
+                        continue
+                    if any(not v.isascii() or not v.isdigit() for v in ids):
+                        raise ValueError('Choose a valid bin ID.')
+                    ids = [int(value) for value in ids]
+                    if len(set(ids)) != len(ids):
+                        raise ValueError('Choose each bin only once.')
+                    stock = {b['id']:b for b in bins('b.id IN (SELECT value FROM json_each(?))', (json.dumps(ids),))}
+                    if len(stock) != len(ids):
+                        raise ValueError('A selected bin no longer exists.')
                     for bid in ids:
-                        rows = bins('b.id=?', (bid,))
-                        if not rows:
-                            raise ValueError('A selected bin no longer exists.')
-                        b = rows[0]
+                        b = stock[bid]
                         if b['reserved_job']:
                             raise ValueError(f'{b["code"]} is already allocated to another job.')
                         if b['state'] != site['state']:
@@ -823,8 +828,6 @@ def register_binflow(app, db, require):
                         selected.append((direction,b))
                 if (not empty_delivery and not selected) or len({b['id'] for _,b in selected}) != len(selected):
                     raise ValueError('Choose at least one bin. A bin cannot be collected and delivered on the same job.')
-                from binflow_calendar_limits import booking_items, START as capacity_start
-                capacity_baseline=booking_items(db(),site['state'],scheduled.isoformat()) if scheduled.isoformat()>=capacity_start else []
                 jid = db().execute('SELECT COALESCE(MAX(id),0)+1 FROM bf_jobs').fetchone()[0]
                 db().execute('''INSERT INTO bf_jobs(id,code,request_key,site_id,warehouse_id,driver_id,scheduled_date,status,client_name,site_name,site_address,warehouse_name,state,vehicle,notes,created_at,created_by)
                     VALUES(?,?,?,?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?)''', (jid,f'BF-{jid:06d}',key,site['id'],warehouse['id'],driver or None,scheduled.isoformat(),site['client_name'],site['name'],site['address'],warehouse['name'],site['state'],text_field('vehicle',80,False),text_field('notes',1000,False),now(),g.user['id']))
@@ -846,12 +849,12 @@ def register_binflow(app, db, require):
                             sid = k.removeprefix('rollout_qty_')
                             qty = values[0]
                             if (not sid.isascii() or not sid.isdigit() or len(sid)>10 or len(values)!=1
-                                    or not qty.isascii() or not qty.isdigit() or len(qty)>3):
+                                    or not qty.isascii() or not qty.isdigit()):
                                 raise ValueError('Enter a whole quantity for each rollout size.')
                             if int(qty):
                                 selected_deliveries[int(sid)] = int(qty)
-                    if not 1 <= sum(selected_deliveries.values()) <= 200:
-                        raise ValueError('Schedule between 1 and 200 empty bins for this delivery.')
+                    if not selected_deliveries:
+                        raise ValueError('Enter at least one empty bin for this delivery.')
                     gaps = {r['size_id']: r['recommended'] for r in loading}
                     if any(count > gaps.get(sid,0) for sid,count in selected_deliveries.items()):
                         raise ValueError('The selected empties exceed the remaining site target. Review the bins already on site or reserved.')
@@ -867,8 +870,6 @@ def register_binflow(app, db, require):
                 if empty_delivery:
                     from binflow_rollout_stock import schedule_slots
                     schedule_slots(db(),jid,selected_deliveries)
-                    from binflow_calendar_limits import check_booking
-                    check_booking(db(),site['state'],scheduled.isoformat(),jid,capacity_baseline)
                     if rollout_register:
                         return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval.",
                                        'bf_collection_rollout', **rollout_register)
@@ -876,8 +877,6 @@ def register_binflow(app, db, require):
                 for direction,b in selected:
                     db().execute('INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g) VALUES(?,?,?,?,?,?)', (jid,b['id'],direction,b['code'],b['size_name'],b['tare_g']))
                     event(b['id'], 'Reserved for collection' if direction == 'collect' else 'Reserved for delivery', jid, b['location_id'], notes=f'Due {scheduled.isoformat()}')
-                from binflow_calendar_limits import check_booking
-                check_booking(db(),site['state'],scheduled.isoformat(),jid,capacity_baseline)
                 rid=request.form.get('collection_request',type=int)
                 if rid:
                     link_request(db(),rid,jid,site['id'],{b['id'] for d,b in selected if d=='collect'},actor(),now())

@@ -181,13 +181,25 @@ def road_metres(key, origin, destinations):
 
 
 def round_trip(key, origin, stops):
-    if not origin or not all(stops) or not stops or len(stops)>25:
+    if not origin or not stops or not all(stops):
         return None
+    # Each request can have 25 intermediate stops. Continue from the previous
+    # endpoint so a long run makes just one final return to the depot.
+    points = [origin, *stops, origin]
+    metres = seconds = 0
     try:
-        result=call(key,'directions/v2:computeRoutes',dict(origin=dict(address=origin),destination=dict(address=origin),
-                    intermediates=[dict(address=s) for s in stops],travelMode='DRIVE',
-                    routingPreference='TRAFFIC_UNAWARE',regionCode='AU'), 'routes.distanceMeters,routes.duration')
-        return measures(result['routes'][0]) if result.get('routes') else None
+        for start in range(0,len(points)-1,26):
+            segment = points[start:start+27]
+            result = call(key,'directions/v2:computeRoutes',dict(origin=dict(address=segment[0]),
+                destination=dict(address=segment[-1]),intermediates=[dict(address=s) for s in segment[1:-1]],
+                travelMode='DRIVE',routingPreference='TRAFFIC_UNAWARE',regionCode='AU'),
+                'routes.distanceMeters,routes.duration')
+            if not result.get('routes'):
+                return None
+            route = result['routes'][0]
+            metres += float(route.get('distanceMeters',0))
+            seconds += float(route.get('duration','0s').removesuffix('s'))
+        return measures(dict(distanceMeters=metres,duration=f'{seconds}s'))
     except (ValueError,TypeError,KeyError):
         return None
 

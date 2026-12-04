@@ -38,7 +38,7 @@ def record_delivery(conn,state,day,job_id,raw,uid,who,stamp,event):
     if not closure(conn,state,day):
         raise ValueError('Select a day that has been closed by admin.')
     codes = re.split(r'[\s,]+',raw.strip().upper()) if raw.strip() else []
-    if not 1<=len(codes)<=200 or len(set(codes))!=len(codes) or any(not re.fullmatch(r'BF[0-9]{6,}',c) for c in codes):
+    if not codes or len(set(codes))!=len(codes) or any(not re.fullmatch(r'BF[0-9]{6,}',c) for c in codes):
         raise ValueError('Enter each BF bin ID once, separated by commas or spaces.')
     candidates = {j['id']:j for j in missed_rollouts(conn,state,day)}
     job = candidates.get(job_id)

@@ -5,9 +5,7 @@ import unittest
 import uuid
 
 import test_binflow_schedule as schedule
-from binflow_route_calendar import RESET_ID, view_data
-from binflow_calendar_limits import summary
-from datetime import date
+from binflow_route_calendar import RESET_ID
 
 
 class CalendarLimitsTests(unittest.TestCase):
@@ -33,43 +31,49 @@ class CalendarLimitsTests(unittest.TestCase):
         return self.post('/binflow/pickups/new',dict(request_key=secrets.token_urlsafe(24),
             site_id=site,warehouse_id=1,scheduled_date=day,deliver=list(bins),calendar='1',state='QLD',**extra))
 
-    def test_actual_booking_at_limit_then_overflow_rolls_back_job_and_reservations(self):
+    def test_actual_bookings_can_share_an_over_capacity_day(self):
         self.prepare(capacity=1)
         self.booking(bins=(1,2))
-        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')),1)
-        jobs=self.rows('SELECT * FROM bf_jobs');reserved=self.rows('SELECT * FROM bf_job_bins')
-        result=self.booking(site=4,bins=(3,))
-        self.assertIn('Truck overload',result.text)
-        self.assertEqual(self.rows('SELECT * FROM bf_jobs'),jobs)
-        self.assertEqual(self.rows('SELECT * FROM bf_job_bins'),reserved)
-        self.assertIn('0 positions remaining',result.text)
-        self.booking(site=4,bins=(3,),day='2026-12-01')
-        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')),2)
+        self.booking(site=4,bins=(3,))
+        self.assertEqual(len(self.rows('SELECT id FROM bf_jobs')),2)
+        self.assertEqual(len(self.rows('SELECT id FROM bf_job_bins WHERE active=1')),3)
+        duplicate=self.booking(site=4,bins=(3,))
+        self.assertIn('already allocated',duplicate.text)
+        self.assertEqual(len(self.rows('SELECT id FROM bf_jobs')),2)
 
-    def test_nested_rollout_is_opt_in_and_collections_keep_their_space_checks(self):
+    def test_national_four_digit_rollout_needs_no_stacking_override(self):
+        self.prepare(capacity=1)
+        for state in ('QLD','NSW','VIC','SA','WA','TAS','ACT','NT'):
+            with self.subTest(state=state):
+                self.post('/binflow/setup',dict(action='warehouse',name=state+' rollout depot',state=state,address='1 National Road'))
+                self.post('/binflow/setup',dict(action='site',name=state+' rollout client',state=state,client_id=1,address='2 National Road'))
+                with self.connection() as conn:
+                    site=conn.execute('SELECT id FROM bf_locations WHERE name=?',(state+' rollout client',)).fetchone()[0]
+                    depot=conn.execute('SELECT id FROM bf_locations WHERE name=?',(state+' rollout depot',)).fetchone()[0]
+                    conn.execute("INSERT INTO bf_site_profiles(location_id,version,updated_at,updated_by) VALUES(?,1,'now','Office')",(site,))
+                    conn.execute('INSERT INTO bf_site_requirements VALUES(?,?,1001)',(site,self.large))
+                page=self.client.get(f'/binflow/pickups/new?purpose=empty_delivery&site={site}&warehouse={depot}&date=2026-12-03').text
+                self.assertIn('value="1001"',page)
+                result=self.post('/binflow/pickups/new',dict(request_key=secrets.token_urlsafe(24),site_id=site,warehouse_id=depot,
+                    purpose='empty_delivery',scheduled_date='2026-12-03',rollout_stacking='no',**{'rollout_qty_'+str(self.large):1001}))
+                self.assertIn('Empty-bin delivery scheduled',result.text)
+                self.assertEqual(self.rows("""SELECT COUNT(*) n FROM bf_rollout_slots s JOIN bf_jobs j ON j.id=s.job_id
+                    WHERE j.site_id=? AND j.nested_rollout=0""",(site,))[0]['n'],1001)
+
+    def test_nested_rollout_remains_an_optional_loading_note(self):
         self.prepare(capacity=1)
         with self.connection() as conn:
             conn.execute("""INSERT OR IGNORE INTO bf_site_profiles(location_id,version,updated_at,updated_by)
                 VALUES(3,1,'now','Office')""")
-        form = '/binflow/pickups/new?purpose=empty_delivery&site=3&date=2026-12-02'
+        form = '/binflow/pickups/new?purpose=empty_delivery&site=3&date=2026-12-03'
         page = self.client.get(form).text
-        checkbox = re.search(r'<input type="checkbox" name="rollout_stacking"[^>]*>', page)[0]
-        self.assertNotIn('checked', checkbox)
+        self.assertNotIn('checked', re.search(r'<input type="checkbox" name="rollout_stacking"[^>]*>', page)[0])
         self.assertIn('/admin/prestart/assets', page)
-        self.assertNotIn('name="rollout_stacking"', self.client.get('/binflow/pickups/new?site=3').text)
-        delivery = dict(purpose='empty_delivery', **{'rollout_qty_'+str(self.large): '5'})
-        for day in ('2026-12-02', '2026-12-03'):
-            self.assertIn('Truck overload', self.booking(day=day,bins=(),rollout_stacking='no',**delivery).text)
-        saved = self.booking(day='2026-12-03', bins=(), rollout_stacking=['no','yes'], **delivery)
-        self.assertIn('Stacked empty bins selected', saved.text)
-        self.assertEqual(self.rows('SELECT nested_rollout FROM bf_jobs'), [dict(nested_rollout=1)])
-        self.assertEqual(len(self.rows('SELECT id FROM bf_rollout_slots')), 5)
-        self.assertIn('1 stacked empty-bin delivery', self.client.get(form.replace('12-02','12-03')).text)
-        mixed = self.booking(site=4,day='2026-12-03',rollout_stacking='yes')
-        self.assertIn('only be selected for an initial empty-bin delivery', mixed.text)
-        self.booking(site=4,day='2026-12-03',bins=(1,2))
-        self.assertIn('Truck overload', self.booking(site=4,day='2026-12-03',bins=(3,)).text)
-        self.assertEqual(len(self.rows('SELECT id FROM bf_jobs')), 2)
+        saved = self.booking(day='2026-12-03',bins=(),rollout_stacking=['no','yes'],purpose='empty_delivery',
+                             **{'rollout_qty_'+str(self.large):'5'})
+        self.assertIn('Stacked empty bins selected',saved.text)
+        self.assertIn('1 stacked empty-bin delivery',self.client.get(form).text)
+        self.assertEqual(self.rows('SELECT nested_rollout FROM bf_jobs'),[dict(nested_rollout=1)])
 
     def test_migration_keeps_existing_wednesday_rollouts_and_later_unchecked_choices(self):
         from binflow_rollout_stock import migrate
@@ -87,7 +91,7 @@ class CalendarLimitsTests(unittest.TestCase):
             migrate(conn)
             self.assertFalse(conn.execute('SELECT 1 FROM bf_jobs WHERE nested_rollout=1').fetchone())
 
-    def test_visits_mixed_sizes_and_drag_are_checked_atomically(self):
+    def test_multiple_mixed_size_visits_can_be_moved_onto_one_day(self):
         self.prepare()
         with self.connection() as conn:
             conn.execute('UPDATE bf_site_requirements SET quantity=4 WHERE location_id=4')
@@ -96,13 +100,11 @@ class CalendarLimitsTests(unittest.TestCase):
         p['plan']['days'][0]['items']=[self.visit(1)]
         p['plan']['days'][1]['items']=[self.visit(2)]
         self.assertEqual(self.save(p['plan'],week='2026-11-30',plan_token=p['plan_token']).status_code,200)
-        original=self.rows('SELECT * FROM bf_schedule_weeks')
         data=self.client.get('/binflow/schedule/calendar-data?state=QLD&first=2026-11-30&last=2026-11-30').json
         op=dict(uid=uuid.uuid4().hex,state='QLD',source='2026-12-01',target='2026-11-30',kind='item',item_id='visit-2')
         result=self.post('/binflow/schedule/calendar-save',dict(moves=json.dumps([op]),tokens=json.dumps({w['key']:w['token'] for w in data['weeks']})),follow=False)
-        self.assertEqual(result.status_code,400,result.json)
-        self.assertIn('14.5 of 14',result.json['error'])
-        self.assertEqual(original,self.rows('SELECT * FROM bf_schedule_weeks'))
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(len(self.plan(week='2026-11-30')['plan']['days'][0]['items']),2)
 
     def test_booking_cannot_displace_an_existing_recurring_visit(self):
         self.prepare(capacity=10)
@@ -114,9 +116,10 @@ class CalendarLimitsTests(unittest.TestCase):
         result=self.post(route,dict(date='2026-11-30',token=token),follow=False)
         self.assertEqual(result.status_code,302,result.text)
         result=self.booking(site=4,bins=(1,))
-        self.assertIn('Truck overload',result.text)
-        self.assertFalse(self.rows('SELECT * FROM bf_jobs'))
-        self.assertEqual(self.plan(week='2026-11-30')['plan']['days'][0]['items'][0]['profile_id'],1)
+        self.assertIn('Job saved',result.text)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')),1)
+        items=self.plan(week='2026-11-30')['plan']['days'][0]['items']
+        self.assertEqual([i['profile_id'] for i in items if i['kind']=='visit'],[1])
 
     def test_rollout_wednesdays_open_in_all_states(self):
         self.prepare()
@@ -160,7 +163,7 @@ class CalendarLimitsTests(unittest.TestCase):
         self.assertEqual(result.status_code,400)
         self.assertFalse(self.rows('SELECT * FROM bf_schedule_weeks'))
 
-    def test_future_recurring_conflict_rejects_entire_cycle(self):
+    def test_future_recurring_visits_can_share_days_above_reference_capacity(self):
         self.prepare()
         p=self.plan(week='2026-12-07')
         p['plan']['days'][0]['items']=[self.visit(2)]
@@ -171,10 +174,9 @@ class CalendarLimitsTests(unittest.TestCase):
         page=self.client.get(route+'?date=2026-11-30')
         token=re.search(r'name="token" value="([^"]+)"',page.text)[1]
         result=self.post(route,dict(date='2026-11-30',token=token),follow=False)
-        self.assertEqual(result.status_code,400)
-        self.assertIn('2026-12-07',result.text)
-        self.assertIn('Truck overload',result.text)
-        self.assertFalse(self.rows('SELECT * FROM bf_calendar_cycles'))
+        self.assertEqual(result.status_code,302)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_calendar_cycles')),1)
+        self.assertEqual(len(self.plan(week='2026-12-07')['plan']['days'][0]['items']),2)
 
     def test_existing_wednesday_job_retained_and_flagged(self):
         self.prepare()
@@ -189,15 +191,15 @@ class CalendarLimitsTests(unittest.TestCase):
         self.assertIn('Existing bookings need rescheduling',page)
         self.assertEqual(jobs,self.rows('SELECT * FROM bf_jobs'))
 
-    def test_unknown_quantities_block_new_work_instead_of_counting_zero(self):
+    def test_unknown_footprint_is_advisory(self):
         self.prepare()
         with self.connection() as conn:
             conn.execute('DELETE FROM bf_site_requirements WHERE location_id=3')
         p=self.plan(week='2026-11-30')
         p['plan']['days'][0]['items']=[self.visit(1)]
         result=self.save(p['plan'],week='2026-11-30',plan_token=p['plan_token'])
-        self.assertEqual(result.status_code,400)
-        self.assertIn('Confirm bin quantities',result.json['error'])
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertIn('estimate unavailable',self.client.get('/binflow/pickups/new?site=3&date=2026-11-30').text)
 
 
 if __name__=='__main__':unittest.main()

@@ -74,16 +74,13 @@
     boxes.forEach(box => box.addEventListener('change', () => { quantity.value = boxes.filter(b => b.checked).length; updateCounts(); }));
   });
   root.querySelector('[data-use-load]')?.addEventListener('click', () => {
-    const profiled = new Set([...root.querySelectorAll('[data-plan-size]')].map(r=>r.dataset.planSize));
-    let slots = 200 - [...root.querySelectorAll('input[name="deliver"]:checked')].filter(b=>!profiled.has(b.dataset.sizeId)).length;
     root.querySelectorAll('[data-plan-size]').forEach(row => {
       const group = root.querySelector('[data-group][data-direction="deliver"][data-size-id="'+row.dataset.planSize+'"]');
       if (!group) return;
       const boxes = [...group.querySelectorAll('input[name="deliver"]')];
-      const quantity = Math.min(boxes.length,Number(row.dataset.needed),Math.max(0,slots));
+      const quantity = Math.min(boxes.length,Number(row.dataset.needed));
       boxes.forEach((box,i)=>{box.checked=i<quantity;});
       group.querySelector('[data-quantity]').value = quantity;
-      slots -= quantity;
     });
     updateCounts();
   });

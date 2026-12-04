@@ -1,4 +1,4 @@
-"""Booking limits for a single state-day load; never assume another truck or trip."""
+"""Calendar booking dates and indicative truck floor-space estimates."""
 import math
 from datetime import date
 
@@ -59,7 +59,7 @@ def counts_space(conn, counts, factors):
     for sid, qty in counts.items():
         factor = factors.get(sizes.get(int(sid)))
         if qty and (factor is None or not math.isfinite(factor) or factor<=0):
-            raise ValueError('Bin footprint is unconfirmed. Confirm this bin size before adding the booking.')
+            raise ValueError('Floor-space estimate unavailable for this bin size.')
         total += qty * (factor or 0)
     return total
 
@@ -70,7 +70,7 @@ def item_space(conn, item, factors):
     if item['kind']=='visit':
         rows = conn.execute('SELECT size_id,quantity FROM bf_site_requirements WHERE location_id=? AND quantity>0', (item['site_id'],)).fetchall()
         if not rows:
-            raise ValueError('Confirm bin quantities for '+item['title']+' before adding more bookings.')
+            raise ValueError('Floor-space estimate unavailable for '+item['title']+' because its bin quantities are unknown.')
         return counts_space(conn, {r['size_id']:r['quantity'] for r in rows}, factors)
     job = conn.execute('SELECT status,approval_status FROM bf_jobs WHERE id=?',(item['job_id'],)).fetchone()
     if not job or job['status']=='cancelled' or job['approval_status']=='rejected':
@@ -83,7 +83,7 @@ def item_space(conn, item, factors):
         WHERE job_id=? AND item_id IS NULL GROUP BY size_id''',(item['job_id'],)):
         quantities['deliver'][r['size_id']] = quantities['deliver'].get(r['size_id'],0)+r['qty']
     if not any(quantities.values()):
-        raise ValueError('Confirm bin quantities for '+item['title']+' before adding more bookings.')
+        raise ValueError('Floor-space estimate unavailable for '+item['title']+' because its bin quantities are unknown.')
     # Reserve the larger side of each exchange; do not double-count replacement bins.
     return max(counts_space(conn,q,factors) for q in quantities.values())
 
@@ -103,18 +103,7 @@ def summary(conn, state, day, items):
                 over=used>cap+1e-8,baling=baling_day(day),nested_deliveries=len(items)-len(counted))
 
 
-def check(conn, state, day, items):
-    work = [i for i in items if i['kind'] in ('job','visit')]
-    if not work or day<START:
-        return
-    ensure_collection_day(day)
-    value = summary(conn,state,day,items)
-    if value['over']:
-        raise ValueError(f"Truck overload — {state} {day}: {value['used']:g} of {value['capacity']:g} bin positions booked "
-                         f"({value['used']-value['capacity']:g} over capacity). Choose another day or reduce this booking. Nothing was added.")
-
-
-def check_changes(conn, state, old, plan):
+def check_changes(old, plan):
     before = {d['date']:d for d in old['days']}
     for day in plan['days']:
         prior = before.get(day['date'],dict(items=[]))
@@ -122,7 +111,7 @@ def check_changes(conn, state, old, plan):
         old_work = {identity(i) for i in prior['items'] if i['kind']!='baling'}
         # Existing conflicts remain editable/removable, but cannot gain more work.
         if any(identity(i) not in old_work for i in day['items'] if i['kind']!='baling'):
-            check(conn,state,day['date'],day['items'])
+            ensure_collection_day(day['date'])
     return protect_baling(plan)
 
 
@@ -135,16 +124,6 @@ def booking_items(conn, state, day):
     for job in conn.execute("SELECT * FROM bf_jobs WHERE state=? AND scheduled_date=? AND schedule_week_id IS NULL AND schedule_live=1 AND status!='cancelled' AND approval_status!='rejected'",(state,day)):
         if job['id'] not in known:items.append(job_item(job))
     return items
-
-
-def check_booking(conn, state, day, jid, baseline=None):
-    if day<START:
-        return
-    from binflow_schedule import job_item
-    items = booking_items(conn,state,day) if baseline is None else baseline
-    if not any(i.get('job_id')==jid for i in items):
-        items = items + [job_item(conn.execute('SELECT * FROM bf_jobs WHERE id=?',(jid,)).fetchone())]
-    check(conn,state,day,items)
 
 
 def preview(conn, state, day):

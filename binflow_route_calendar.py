@@ -86,7 +86,7 @@ def geography():
 
 def resources(conn, geo):
     result = planning_resources(conn)
-    for state in PRIMARY:
+    for state in dict.fromkeys((*PRIMARY, *result)):
         r = result.setdefault(state, {})
         depot = r.get('depot') or ''
         r['depot'] = depot or 'Starting depot not supplied'
@@ -126,19 +126,9 @@ def leg(geo, state, a, b):
     return max(10, math.ceil(minutes)), round(km, 1)
 
 
-def split_loads(p, r):
-    """Whole containers only; no stacking/nesting credit or fractional large bins."""
-    capacity, small_space = r['capacity'], r['small_space']
-    if capacity < 1 or small_space <= 0 or small_space > capacity:
-        return []
-    units = [('large', 1)] * p['large'] + [('small', small_space)] * p['small']
-    loads = []
-    for kind, space in units:
-        if not loads or loads[-1]['spaces']+space > capacity+1e-8:
-            loads.append(dict(profile=p, spaces=0, large=0, small=0))
-        loads[-1]['spaces'] += space
-        loads[-1][kind] += 1
-    return loads
+def site_load(profile, resource):
+    return dict(profile=profile, large=profile['large'], small=profile['small'],
+                spaces=profile['large'] + profile['small'] * resource['small_space'])
 
 
 def trip_stats(stops, state, r, geo):
@@ -162,15 +152,13 @@ def trip_stats(stops, state, r, geo):
 
 
 def pack(stops, state, r, geo):
-    """Cheapest insertion into capacity-limited depot loops, then local order improvement."""
+    """Insert each whole site visit using estimated travel and shift time."""
     trips = []
-    # Largest / furthest stops first prevents a small stop consuming a full-load route.
+    # Place larger visits first, with stable ties by location.
     ordered = sorted(stops, key=lambda s: (-s['spaces'], s['profile']['geo_key'], s['profile']['id'] or 0))
     for stop in ordered:
         best = None
         for ti, trip in enumerate(trips):
-            if trip['spaces']+stop['spaces'] > r['capacity']+1e-8:
-                continue
             for at in range(len(trip['stops'])+1):
                 candidate = trip_stats(trip['stops'][:at]+[stop]+trip['stops'][at:], state, r, geo)
                 if candidate and candidate['duration']+PREP+BREAK+WAIT <= DAY_LIMIT:
@@ -285,7 +273,7 @@ def week_plan(conn, monday, state='', geo=None, people=None):
                     reason = 'Site address or operational location is missing.'
                 elif not p['large'] and not p['small']:
                     reason = 'Collection quantity / container type needs confirmation.'
-                loads = split_loads(p, r) if not reason else []
+                loads = [site_load(p, r)] if not reason else []
                 proposal = pack(loads, code, r, geo) if loads else None
                 if not reason and proposal is None:
                     reason = 'Suburb or starting depot cannot be matched locally; travel time needs checking.'

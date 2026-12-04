@@ -69,6 +69,17 @@ class AdhocCalendarTests(unittest.TestCase):
                 self.assertTrue(any('7 × bag\n3 ×' in v for v in rows[0] if isinstance(v,str)))
             book.close()
 
+    def test_large_adhoc_quantity_is_stored_once_without_expanding_bins(self):
+        self.account('blocktexx1')
+        owner=self.visit('blocktexx1')
+        path='/binflow/client/adhoc-collection'
+        token=re.search(r'name="token" value="([^"]+)"',owner.get(path).text)[1]
+        size=self.rows('SELECT id FROM bf_sizes LIMIT 1')[0]['id']
+        values=dict(site_id='3',token=token,kind='Bin',size=str(size),quantity='1000000000')
+        self.send(owner,path,values)
+        self.send(owner,path,values)
+        self.assertEqual(self.rows('SELECT quantity FROM bf_adhoc_items'),[dict(quantity=1000000000)])
+
     def test_previous_approvals_acquire_site_local_dates_once(self):
         self.account('blocktexx1')
         rid = self.submit(self.visit('blocktexx1'))

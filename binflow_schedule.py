@@ -227,7 +227,7 @@ def clean_plan(conn, raw, original, state, start, week_id):
         cleaned['days'].append(output)
     if count>400: raise ValueError('A week can contain at most 400 stops.')
     from binflow_calendar_limits import check_changes
-    return check_changes(conn,state,original,cleaned)
+    return check_changes(original,cleaned)
 
 
 def ensure_job_editable(conn, job):

@@ -174,15 +174,13 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
     collectable = Counter({r['size_id']:r['n'] for r in conn.execute('''SELECT b.size_id,COUNT(*) AS n FROM bf_bins b
         WHERE b.archived=0 AND b.location_id=? AND b.status IN ('full','at_client') AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)
         GROUP BY b.size_id''', (site_id,))})
-    result, collection_slots, delivery_slots = [], 200, 200
+    result = []
     for r in rows:
         sid, target = r['size_id'], r['quantity']
-        collect = collections.get(sid,0) if collections is not None else min(target,collectable[sid],collection_slots)
-        collection_slots -= collect
+        collect = collections.get(sid,0) if collections is not None else min(target,collectable[sid])
         projected = onsite[sid] + incoming[sid] - (0 if initial_delivery else outgoing[sid])
         needed = max(0,target-projected+collect)
-        selected = min(needed,available[sid],delivery_slots)
-        delivery_slots -= selected
+        selected = min(needed,available[sid])
         result.append(dict(size_id=sid,name=r['name'],target=target,onsite=onsite[sid],
             incoming=incoming[sid],outgoing=outgoing[sid],projected=projected,collect=collect,
             recommended=needed,available=available[sid],selected=selected,shortfall=max(0,needed-selected)))

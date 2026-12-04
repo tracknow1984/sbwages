@@ -9,7 +9,7 @@ from test_binflow_allocation_import import AllocationWorkbookTests
 from binflow_allocation_import import replace_pallecons
 from binflow_collections import occurs, parse_frequency, populate_collection_profiles
 from binflow_route_calendar import (START, clients, due, geography, leg, pack, rebuild,
-                                    resources, split_loads, week_plan, view_data)
+                                    resources, site_load, week_plan, view_data)
 
 
 class RecurrenceTests(unittest.TestCase):
@@ -39,18 +39,18 @@ class RecurrenceTests(unittest.TestCase):
         p['cadence']='adhoc';self.assertEqual(due(p,START),[])
         p['cadence']='weekly';self.assertEqual(due(p,START-timedelta(weeks=1)),[])
 
-    def test_capacity_splits_whole_containers_and_returns_each_load_to_depot(self):
+    def test_reference_positions_do_not_split_a_site_or_require_multiple_trips(self):
         geo={'points':{'QLD|depot':{'lat':-27.5,'lon':153},'QLD|nearby':{'lat':-27.52,'lon':153.01}}}
         r=dict(capacity=14,small_space=.5,depot_key='QLD|depot')
         p=dict(id=1,large=23,small=3,geo_key='QLD|nearby')
-        loads=split_loads(p,r)
-        self.assertEqual([s['large'] for s in loads],[14,9])
+        loads=[site_load(p,r)]
+        self.assertEqual(loads[0]['large'],23)
         self.assertEqual(sum(s['small'] for s in loads),3)
         trips=pack(loads,'QLD',r,geo)
-        self.assertEqual(len(trips),2)
-        self.assertTrue(all(t['spaces']<=14 for t in trips))
+        self.assertEqual(len(trips),1)
+        self.assertEqual(trips[0]['spaces'],24.5)
         one_leg=leg(geo,'QLD','QLD|depot','QLD|nearby')[0]
-        self.assertEqual([t['drive'] for t in trips],[one_leg*2]*2)
+        self.assertEqual([t['drive'] for t in trips],[one_leg*2])
         self.assertIsNone(leg(geo,'QLD','missing','QLD|nearby'))
 
 

@@ -2,7 +2,7 @@
 import re
 import math
 
-from binflow_route_calendar import geography, leg, split_loads, trip_stats, clients, PREP, BREAK, WAIT, clock
+from binflow_route_calendar import geography, leg, site_load, trip_stats, clients, PREP, BREAK, WAIT, clock
 from binflow_collections import planning_resources
 import binflow_road_routes as roads
 
@@ -94,36 +94,27 @@ def day_estimate(conn, state, day, sites, warehouse, selected_site, geo, depot_k
     unknown=[s['name'] for s in stops if not s['geo_key'] or s['large']+s['small']==0]
     unknown.extend(s['name']+' ('+', '.join(s['other_sizes'])+' footprint to confirm)' for s in stops if s['other_sizes'])
     if missing:unknown.append(f'{len(missing)} sites outside this depot/state list')
-    loads=[]
-    for s in stops:
-        if not s['geo_key'] or s['large']+s['small']==0:continue
-        for load in split_loads(s,resource):
-            if not loads or sum(x['spaces'] for x in loads[-1])+load['spaces']>capacity:loads.append([])
-            loads[-1].append(load)
-    trips=[]
-    road_trips=[]
-    if geo.get('road_enabled'):
-        from concurrent.futures import ThreadPoolExecutor
-        route_key=roads.api_key(conn)
-        origin=roads.address(warehouse)
-        if len(loads)>8:unknown.append('More than eight depot loads; split this day before calculating road times')
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            road_trips=list(pool.map(lambda load: roads.round_trip(route_key,origin,[roads.address(s['profile']) for s in load]),loads[:8]))
-    for index,load in enumerate(loads):
-        if geo.get('road_enabled'):
-            route=road_trips[index] if index<len(road_trips) else None
-            if not route:
-                unknown.append('Road route for a depot round trip could not be calculated')
-                continue
-            bins=sum(s['large']+s['small'] for s in load)
-            trips.append(dict(drive=route['drive_minutes'],service=sum(10+3*(s['large']+s['small']) for s in load),handling=20+4*bins))
+    load = [site_load(s,resource) for s in stops if s['geo_key'] and s['large']+s['small']]
+    trip = None
+    if load and geo.get('road_enabled'):
+        route = roads.round_trip(roads.api_key(conn), roads.address(warehouse),
+                                 [roads.address(s['profile']) for s in load])
+        if route:
+            bins = sum(s['large']+s['small'] for s in load)
+            trip = dict(drive=route['drive_minutes'], service=10*len(load)+3*bins, handling=20+4*bins)
         else:
-            trips.append(trip_stats(load,state,resource,geo))
-    travel=sum(t['drive'] for t in trips);service=sum(t['service'] for t in trips);handling=sum(t['handling'] for t in trips)
+            unknown.append('Road route for the depot round trip could not be calculated')
+    elif load:
+        trip = trip_stats(load,state,resource,geo)
+        if not trip:
+            unknown.append('Travel time for the depot round trip could not be calculated')
+    travel = trip['drive'] if trip else 0
+    service = trip['service'] if trip else 0
+    handling = trip['handling'] if trip else 0
     baling=480 if any(i['kind']=='baling' for i in planned['items']) else 0
-    allowances=PREP+BREAK+WAIT if trips else 0
+    allowances=PREP+BREAK+WAIT if trip else 0
     total=travel+service+handling+allowances+baling
-    return dict(stops=stops,missing=unknown,loads=len(loads),capacity=capacity,road_enabled=geo.get('road_enabled',False),
+    return dict(stops=stops,missing=unknown,loads=int(bool(load)),capacity=capacity,road_enabled=geo.get('road_enabled',False),
                 small_space=small_space,assumed_capacity=not truck.get('pallet_positions'),travel=travel,service=service,handling=handling,
                 allowances=allowances,baling=baling,minutes=total,hours=round(total/60,1),
                 finish=clock(390+total) if total and not unknown else None,over_limit=total>540,
