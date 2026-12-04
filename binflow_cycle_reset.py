@@ -105,7 +105,7 @@ def reset(conn, run, stamp):
     conn.execute(f"""UPDATE bf_jobs SET scheduled_date=:day,status='scheduled',collected_at=NULL,collected_by=NULL,
         received_at=NULL,completed_at=NULL,receiver_name='',confirmation='',confirmation_note='',signature=NULL,photo=NULL,
         driver_arrived_at=NULL,pod_archived_at=NULL,pod_deleted_at=NULL,pod_signed_at=NULL,pod_signed_by=NULL,
-        pod_signed_name='',pod_signature=NULL,pod_snapshot='',pod_version=pod_version+1 WHERE id IN ({jid})""",params)
+        pod_signed_name='',pod_signature=NULL,pod_override_reason='',pod_snapshot='',pod_version=pod_version+1 WHERE id IN ({jid})""",params)
 
 
 def register(app,db,access,now):

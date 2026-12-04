@@ -25,7 +25,7 @@ def migrate(conn):
     for table, columns in {
         'bf_jobs': [('pod_token','TEXT'),('pod_signed_at','TEXT'),('pod_signed_by','INTEGER REFERENCES users(id)'),
                     ('pod_signed_name',"TEXT NOT NULL DEFAULT ''"),('pod_signature','BLOB'),
-                    ('pod_snapshot',"TEXT NOT NULL DEFAULT ''")],
+                    ('pod_override_reason',"TEXT NOT NULL DEFAULT ''"),('pod_snapshot',"TEXT NOT NULL DEFAULT ''")],
         'bf_job_bins': [('material_id','INTEGER REFERENCES bf_material_classes(id)'),
                         ('material_name',"TEXT NOT NULL DEFAULT ''")],
         'bf_events': [('from_label',"TEXT NOT NULL DEFAULT ''"),('to_label',"TEXT NOT NULL DEFAULT ''")]
@@ -42,7 +42,10 @@ def migrate(conn):
 
 
 def status(job):
-    if job['pod_signed_at']:return 'FINAL · SIGNED'
+    if job['pod_signed_at']:
+        if 'pod_override_reason' in job.keys() and job['pod_override_reason']:
+            return 'FINAL · ADMIN FORCE-COMPLETED'
+        return 'FINAL · SIGNED'
     if not job['collected_at']:return 'HANDOVER PENDING'
     if job['status']!='complete':return 'WEIGHT PENDING'
     return 'SIGN-OFF PENDING'
@@ -197,10 +200,39 @@ def sign_location_label(job):
             f"(device location, accuracy ±{location['accuracy_m']:g} m)")
 
 
+def pod_copy(job, rows):
+    """Keep the document as it stood when admin closed it, even if the driver later finishes the job."""
+    if 'pod_override_reason' not in job.keys() or not job['pod_override_reason']:
+        return job, rows
+    snapshot = json.loads(job['pod_snapshot'])
+    recorded = dict(job)
+    recorded.update(snapshot['record'])
+    for field in ('photo', 'signature'):
+        if not snapshot['evidence'][field]:
+            recorded[field] = None
+    return recorded, snapshot['items']
+
+
+def recorded_net(job, rows):
+    if ('pod_override_reason' in job.keys() and job['pod_override_reason'] and
+            (not job['collected_at'] or any(i['direction']=='collect' and i['net_g'] is None for i in rows))):
+        return None
+    return sum(i['net_g'] or 0 for i in rows)
+
+
+def movement_label(job, item):
+    direction = item['direction']
+    if ('pod_override_reason' in job.keys() and job['pod_override_reason'] and (job['scan_mode'] or not job['collected_at'])
+            and not item['picked_up_at' if direction=='collect' else 'delivered_at']):
+        return 'Planned collection' if direction=='collect' else 'Planned delivery'
+    return 'Collected' if direction=='collect' else 'Empty delivered'
+
+
 def register(app,db,access,require,render,job,items,success,failure,now,actor):
     app.jinja_env.globals['pod_weights_ready'] = lambda j: pod_weights_ready(db(), j)
     app.jinja_env.globals['pod_run_signoff']=lambda j: run_signoff(db(),j,g.user)
     app.jinja_env.globals['pod_sign_location']=sign_location_label
+    app.jinja_env.globals['pod_movement'] = movement_label
     app.jinja_env.globals['pod_status']=status
     app.jinja_env.globals['pod_final']=lambda j:bool(j['pod_signed_at'])
     app.context_processor(lambda:dict(material_classes=db().execute(
@@ -306,6 +338,54 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
                 return failure(error,'bf_phone_weigh',job=job_id,sign=1)
             return failure(error,'bf_job',job_id=job_id,_anchor='pod-finalisation')
 
+    @app.route('/binflow/pods/<int:job_id>/force-complete', methods=['GET','POST'])
+    @require('binflow_office')
+    def bf_force_complete_pod(job_id):
+        if g.user['role'] != 'admin' or g.get('bf_demo_token') or g.get('live_cycle'):
+            abort(403)
+        conn = db()
+        if request.method == 'POST':
+            conn.execute('BEGIN IMMEDIATE')
+        j = job(job_id)
+        ensure_pod_available(j)
+        filters = {key:request.args[key] for key in ('period','state','date') if request.args.get(key)}
+        filters.setdefault('date', j['scheduled_date'])
+        if j['pod_signed_at']:
+            return failure(ValueError('This POD has already been closed.'), 'bf_daily_pods', view='unfinished', **filters)
+        if j['pod_archived_at'] or j['approval_status'] != 'approved' or j['status']=='cancelled':
+            abort(409, 'Only an open POD for an approved allocation can be force-completed.')
+        rows = items(job_id)
+        record_fields = ('code','site_name','client_name','site_address','state','vehicle','warehouse_name',
+                         'collected_at','collected_by','received_at','confirmation','confirmation_note',
+                         'receiver_name','notes','status','scheduled_date','scan_mode')
+        record = {k:j[k] for k in record_fields}
+        saved_items = [dict(i) for i in rows]
+        review = hashlib.sha256(json.dumps([j['pod_version'],record,saved_items]).encode()).hexdigest()
+        if request.method == 'GET':
+            return render('pod_override', section='pods', job=j, items=rows, filters=filters, review=review)
+        reason = request.form.get('reason','').strip()
+        try:
+            if request.form.get('review') != review:
+                raise ValueError('This POD changed. Review the current details and try again.')
+            if not reason or len(reason)>500:
+                raise ValueError('Enter a reason of up to 500 characters for the POD.')
+            if request.form.get('confirm') != 'yes':
+                raise ValueError('Confirm the administrator sign-off for this POD.')
+            stamp, signer = now(), actor()
+            signed = dict(j, pod_override_reason=reason)
+            snapshot = dict(signed_at=stamp, signed_by=signer, reason=reason, record=record,
+                            net_g=recorded_net(signed, rows), collection_bins=sum(i['direction']=='collect' for i in rows),
+                            evidence={k:bool(j[k]) for k in ('photo','signature')}, items=saved_items,
+                            journeys={str(i['id']):journey(conn,j,i) for i in rows})
+            conn.execute("""UPDATE bf_jobs SET pod_signed_at=?,pod_signed_by=?,pod_signed_name=?,
+                    pod_override_reason=?,pod_snapshot=?,pod_version=pod_version+1 WHERE id=?""",
+                         (stamp,g.user['id'],signer,reason,json.dumps(snapshot),job_id))
+            conn.execute('INSERT INTO bf_pod_history(job_id,action,user_id,created_at) VALUES(?,?,?,?)',
+                         (job_id,'POD force-completed by admin: '+reason,g.user['id'],stamp))
+            return success(f'{j["code"]} force-completed by {signer}.', 'bf_daily_pods', view='unfinished', **filters)
+        except ValueError as error:
+            return failure(error, 'bf_force_complete_pod', job_id=job_id, **filters)
+
     def authorised(token):
         j=db().execute('SELECT * FROM bf_jobs WHERE pod_token=?',(token,)).fetchone()
         if not j:abort(404)
@@ -321,7 +401,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
             from binflow_client_access import set_context
             if not permitted_pod(db(),account,j['id'],set_context(db(),account)):abort(404)
         ensure_pod_available(j)
-        if not j['collected_at']:abort(404)
+        if not j['collected_at'] and not j['pod_override_reason']:abort(404)
         if not pod_weights_ready(db(), j):
             abort(409, 'POD pending. Complete all warehouse weights for this run first.')
         return j,account,True
@@ -331,8 +411,9 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
         j,account,ok=authorised(token)
         if not ok:return render_template('binflow/pod_login.html')
         if g.user:return redirect(url_for('bf_pod',job_id=j['id']))
-        return render_template('binflow/client_pod_record.html',account=account,job=j,items=items(j['id']),
-                               net=sum(i['net_g'] or 0 for i in items(j['id'])))
+        j, rows = pod_copy(j, items(j['id']))
+        return render_template('binflow/client_pod_record.html',account=account,job=j,items=rows,
+                               net=recorded_net(j, rows))
 
     @app.get('/binflow/pod/<token>/qr.png')
     def bf_pod_qr(token):
@@ -358,7 +439,8 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
     def bf_pod_journey(token,item_id):
         j,account,ok=authorised(token)
         if not ok:return render_template('binflow/pod_login.html')
-        item=next((i for i in items(j['id']) if i['id']==item_id),None)
+        j, rows = pod_copy(j, items(j['id']))
+        item=next((i for i in rows if i['id']==item_id),None)
         if not item:abort(404)
         trace=json.loads(j['pod_snapshot'])['journeys'][str(item_id)] if j['pod_signed_at'] else journey(db(),j,item)
         full=bool(g.user and is_office(g.user))

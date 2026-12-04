@@ -1305,21 +1305,22 @@ def register_binflow(app, db, require):
         j = job(job_id)
         ensure_pod_available(j)
         preview = request.args.get('preview') == '1'
-        if j['status'] == 'cancelled' or (j['status'] == 'scheduled' and not preview):
+        if not j['pod_override_reason'] and (j['status'] == 'cancelled' or (j['status'] == 'scheduled' and not preview)):
             abort(400, 'Confirm the physical handover before creating a POD.')
         if preview and j['approval_status'] != 'approved':
             abort(404)
         ready = pod_weights_ready(db(), j)
         if not ready and not preview:
             abort(409, 'POD pending. Complete all warehouse weights for this run first.')
-        rows = items(job_id)
+        from binflow_pod_records import pod_copy, recorded_net
+        j, rows = pod_copy(j, items(job_id))
         billing = None
         if (j['pod_signed_at'] and any(i['direction']=='collect' for i in rows)
                 and (is_office(g.user) or g.get('live_cycle') or getattr(g,'bf_demo_token',None))):
             from binflow_auto_invoices import pod_billing
             billing = pod_billing(db(), job_id, now())
         return render('pod_preview' if preview else 'pod', section='pods', job=j, items=rows,
-                      ready=ready, billing=billing, net=sum(i['net_g'] or 0 for i in rows))
+                      ready=ready, billing=billing, net=recorded_net(j, rows))
 
     @app.get('/binflow/pickups/<int:job_id>/evidence/<kind>')
     @access
@@ -1334,7 +1335,7 @@ def register_binflow(app, db, require):
     def bf_pod_pdf(job_id):
         j = job(job_id)
         ensure_pod_available(j)
-        if j['status'] in ('scheduled','cancelled'):
+        if j['status'] in ('scheduled','cancelled') and not j['pod_override_reason']:
             abort(400, 'Confirm the physical handover before creating a POD.')
         if not pod_weights_ready(db(), j):
             abort(409, 'POD pending. Complete all warehouse weights for this run first.')
@@ -1342,7 +1343,8 @@ def register_binflow(app, db, require):
 
     def render_pod_pdf(j, rows, *, example=False):
         from pathlib import Path
-        from binflow_pod_records import status as pod_status, qr_bytes, sign_location_label
+        from binflow_pod_records import status as pod_status, qr_bytes, sign_location_label, pod_copy, movement_label, recorded_net
+        j, rows = pod_copy(j, rows)
         import reportlab
         from reportlab.lib import colors
         from reportlab.lib.styles import getSampleStyleSheet
@@ -1387,12 +1389,16 @@ def register_binflow(app, db, require):
             if not example:
                 journey_url=app.config['APP_URL'].rstrip('/')+url_for('bf_pod_journey',token=j['pod_token'],item_id=item['id'])
                 bin_label=Paragraph('<link href="'+escape(journey_url, {'"':'&quot;'})+'">'+escape(item['bin_code'])+'</link>',styles['BodyText'])
-            table.append([bin_label,p(item['size_name']),p('Collected' if item['direction']=='collect' else 'Empty delivered'),p(item['material_name'] or ('Unclassified' if item['direction']=='collect' else 'Not applicable')),p(kg(item['gross_g'])),p(kg(item['tare_g']) if item['direction']=='collect' else '—'),p(kg(item['net_g']))])
+            table.append([bin_label,p(item['size_name']),p(movement_label(j, item)),p(item['material_name'] or ('Unclassified' if item['direction']=='collect' else 'Not applicable')),p(kg(item['gross_g'])),p(kg(item['tare_g']) if item['direction']=='collect' else '—'),p(kg(item['net_g']))])
         t = Table(table, colWidths=[24*mm,18*mm,25*mm,39*mm,24*mm,24*mm,24*mm], repeatRows=1, hAlign='LEFT')
         t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eaf1fa')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,-1),0.4,colors.HexColor('#d6deeb'))]))
-        story += [t,Spacer(1,5*mm),p(f'Recorded net weight: {kg(sum(i["net_g"] or 0 for i in rows))} kg','Heading2')]
+        net = recorded_net(j, rows)
+        story += [t,Spacer(1,5*mm),p('Recorded net weight: '+(f'{kg(net)} kg' if net is not None else 'Unverified'),'Heading2')]
         if example:
             story += [p('Warehouse final sign-off','Heading2'),p('Illustration only. A completed POD records the approving staff member, date, time, location and signature here.')]
+        elif j['pod_override_reason']:
+            story += [p('Administrator sign-off','Heading2'),p('Force-completed by '+j['pod_signed_name']),
+                      p('Signed at: '+timestamp(j['pod_signed_at'])),p('Reason: '+j['pod_override_reason'])]
         elif not j['pod_signed_at']:
             story.append(p('PROVISIONAL: warehouse weighing and a separate signed final approval are required. '+pod_status(j)))
         else:

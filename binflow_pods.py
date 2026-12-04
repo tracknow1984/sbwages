@@ -17,6 +17,12 @@ from binflow_permissions import can_view_job, is_office, is_warehouse
 from binflow_runs import valid_date
 
 
+POD_TOTALS_SQL = '''CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.collection_bins')
+    ELSE (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') END AS collection_bins,
+    CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
+    ELSE (SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') END AS net'''
+
+
 def send_smtp(config, msg):
     cls = smtplib.SMTP_SSL if config['SMTP_SSL'] else smtplib.SMTP
     with cls(config['SMTP_HOST'], config['SMTP_PORT'], timeout=15) as smtp:
@@ -171,15 +177,14 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                 WHERE p.job_id=j.id), (SELECT 16000 FROM bf_live_cycle x WHERE x.client_id=j.pod_client_id))'''
         rows = db().execute(f'''SELECT j.id,j.code,j.scheduled_date,j.state,j.site_name,j.site_address,j.client_name,j.warehouse_id,j.warehouse_name,
             j.driver_id,j.truck_id,j.status,j.schedule_live,j.approval_status,j.pod_client_id,j.collected_at,
-            j.pod_version,j.pod_deleted_at,j.pod_archived_at,j.pod_signed_at,j.pod_signed_name,{rate_sql} AS rate_units,
+            j.pod_override_reason,j.pod_version,j.pod_deleted_at,j.pod_archived_at,j.pod_signed_at,j.pod_signed_name,{rate_sql} AS rate_units,
             (SELECT i.id FROM bf_job_bins i JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=j.id AND i.direction='collect'
                 AND i.active=1 AND i.weighed_at IS NULL AND (i.returned_at IS NOT NULL OR (j.scan_mode=0 AND j.received_at IS NOT NULL))
                 AND b.status='received' AND b.location_id=j.warehouse_id AND b.truck_id IS NULL
                 ORDER BY i.bin_code LIMIT 1) AS next_weight_item,
-            (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS collection_bins,
-            (SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS net,
+            {POD_TOTALS_SQL},
             (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect' AND i.weighed_at IS NULL) AS unweighed
-            FROM bf_jobs j WHERE j.scheduled_date BETWEEN ? AND ? AND j.approval_status='approved' AND j.status!='cancelled' AND ''' + clause +
+            FROM bf_jobs j WHERE j.scheduled_date BETWEEN ? AND ? AND j.approval_status='approved' AND (j.status!='cancelled' OR j.pod_override_reason!='') AND ''' + clause +
             ' ORDER BY j.scheduled_date,j.client_name,j.site_name,j.id', (period['first'],period['last'])).fetchall()
         if view=='signed' and is_office(g.user) and not g.get('bf_demo_token'):
             test=db().execute('SELECT client_id FROM bf_live_cycle').fetchone()
@@ -190,7 +195,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
     def closed_job(job_id, require_signed=True):
         j = db().execute('SELECT * FROM bf_jobs WHERE id=?', (job_id,)).fetchone()
         if not j: abort(404)
-        if j['status'] != 'complete' or (require_signed and not j['pod_signed_at']) or j['approval_status'] != 'approved':
+        if (j['status'] != 'complete' and not j['pod_override_reason']) or (require_signed and not j['pod_signed_at']) or j['approval_status'] != 'approved':
             raise ValueError('Finish the handover, final weights, material classification and signed sign-off before filing or emailing this POD.')
         return j
 
@@ -199,11 +204,13 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
     def bf_daily_pods():
         run_date, view = selection()
         jobs = daily_jobs(run_date, view)
+        open_count = (sum(not j['pod_signed_at'] for j in jobs) if view in ('active','unfinished')
+                      else len(daily_jobs(run_date, 'unfinished')))
         progress = None
         if view == 'active' and not getattr(g, 'bf_demo_token', None) and (is_office(g.user) or is_warehouse(g.user)):
             progress = warehouse_progress(db(), g.user, now(), run_date)
         return render('daily_pods', period=reports.period_view(run_date,request.args.get('period','day')),progress=progress, section='pods', run_date=run_date, view=view, jobs=jobs,
-                      total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
+                      open_count=open_count,total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
 
     @app.post('/binflow/pods/export')
     @require('binflow_office')
@@ -232,7 +239,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             status = pod_status(j)
             cents = pickup_cents(j)
             writer.writerow([safe(v) for v in (j['code'], j['scheduled_date'], j['client_name'], j['site_name'],
-                j['state'], status, str(Decimal(j['net'] or 0) / 1000), view, j['pod_signed_name'],j['pod_signed_at'], '; '.join(r[0] for r in db().execute("SELECT DISTINCT material_name FROM bf_job_bins WHERE job_id=? AND direction='collect'",(j['id'],))),
+                j['state'], status, '' if j['pod_override_reason'] and j['net'] is None else str(Decimal(j['net'] or 0) / 1000), view, j['pod_signed_name'],j['pod_signed_at'], '; '.join(r[0] for r in db().execute("SELECT DISTINCT material_name FROM bf_job_bins WHERE job_id=? AND direction='collect'",(j['id'],))),
                 rate_text(j['rate_units']) if j['collection_bins'] else '',
                 f'{Decimal(cents)/100:.2f}' if cents is not None else '')])
         return send_file(io.BytesIO(stream.getvalue().encode('utf-8-sig')), mimetype='text/csv',
@@ -242,7 +249,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
     @require('binflow_office')
     def bf_file_pod(job_id):
         view = request.form.get('view', 'active')
-        if view not in ('active', 'archived', 'deleted'): abort(400)
+        if view not in ('active', 'signed', 'archived', 'deleted'): abort(400)
         run_date = now()[:10]
         try:
             db().execute('BEGIN IMMEDIATE')
@@ -304,7 +311,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                 cursor = db().execute('''INSERT OR IGNORE INTO bf_pod_emails
                     (job_id,user_id,request_key,recipient,status,created_at)
                     SELECT id,?,?,?,'sending',? FROM bf_jobs
-                    WHERE id=? AND pod_version=? AND status='complete' AND pod_signed_at IS NOT NULL AND pod_deleted_at IS NULL''',
+                    WHERE id=? AND pod_version=? AND (status='complete' OR pod_override_reason!='') AND pod_signed_at IS NOT NULL AND pod_deleted_at IS NULL''',
                     (g.user['id'], key, recipient, now(), job_id, j['pod_version']))
                 db().commit()
                 if not cursor.rowcount:

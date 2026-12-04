@@ -75,7 +75,8 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
             grp['issues'].add(issue)
 
     pods = conn.execute("""SELECT j.id,j.code,j.site_name,j.pod_client_id,j.client_name,j.pod_signed_at,
-        j.pod_version, SUM(i.net_g) AS net,COUNT(*) AS bins,COUNT(i.net_g) AS weighed,COALESCE(r.units,CASE WHEN test.id IS NOT NULL THEN 16000 END) AS units,
+        j.pod_version, CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
+            ELSE SUM(i.net_g) END AS net,COUNT(*) AS bins,COUNT(i.net_g) AS weighed,COALESCE(r.units,CASE WHEN test.id IS NOT NULL THEN 16000 END) AS units,
         test.id AS live_test,
         m.account_id,a.name AS payer FROM bf_jobs j JOIN bf_job_bins i ON i.job_id=j.id AND i.direction='collect'
         LEFT JOIN bf_job_pickup_rates p ON p.job_id=j.id LEFT JOIN bf_pickup_rates r ON r.id=p.rate_id
@@ -96,7 +97,7 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
         if j['live_test']:
             payer = 'live-test'
             problem = 'Live test collection. Internal draft only.'
-        if j['units'] is None or j['weighed'] != j['bins']:
+        if j['units'] is None or j['net'] is None or j['weighed'] != j['bins']:
             problem = 'A signed POD has no recorded collection rate or final weight. Review the source before billing.'
         net = ((j['net'] or 0)*(j['units'] or 0)+50000)//100000
         desc = f"{j['code']} · {j['site_name']} · {signed.isoformat()} · {(j['net'] or 0)/1000:g} kg × ${rate_text(j['units'])}/kg"

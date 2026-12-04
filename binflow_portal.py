@@ -14,7 +14,7 @@ import binflow_client_access as portal
 import binflow_warehouse_messages as warehouse_messages
 from binflow_management import pod_scope, permitted_pod, register as register_management
 from binflow_runs import valid_date
-from binflow_pods import migrate_pods, register_pods
+from binflow_pods import POD_TOTALS_SQL, migrate_pods, register_pods
 
 
 def migrate_portal(conn):
@@ -146,10 +146,9 @@ def register_portal(app, db, access, require, render, success, failure, now, act
         count=db().execute('SELECT COUNT(*) FROM bf_jobs j WHERE '+scope,params).fetchone()[0]
         pages=max(1,(count+49)//50)
         page=min(page,pages)
-        query="""SELECT j.id,j.code,j.pod_token,j.scheduled_date,j.client_name,j.site_name,j.state,j.warehouse_name,
-            j.status,j.collected_at,j.pod_signed_at,j.pod_signed_name,j.pod_deleted_at,
-            (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS collection_bins,
-            (SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS net
+        query=f"""SELECT j.id,j.code,j.pod_token,j.scheduled_date,j.client_name,j.site_name,j.state,j.warehouse_name,
+            j.status,j.collected_at,j.pod_override_reason,j.pod_signed_at,j.pod_signed_name,j.pod_deleted_at,
+            {POD_TOTALS_SQL}
             FROM bf_jobs j WHERE """+scope
         order=' ORDER BY j.scheduled_date DESC,j.client_name,j.site_name,j.id'
         if request.method=='POST':

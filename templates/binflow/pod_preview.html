@@ -14,5 +14,8 @@
     {% else %}<tr><td colspan="4">No bins allocated.</td></tr>{% endfor %}</tbody></table></div>
   </article>
   {% endif %}
+  {% if current_user.role=='admin' and not driver_demo and not job.pod_signed_at and not job.pod_archived_at and job.approval_status=='approved' and job.status!='cancelled' %}
+  <p><a class="button primary" href="{{ url_for('bf_force_complete_pod',job_id=job.id) }}">Open administrator sign-off</a></p>
+  {% endif %}
   <p><a href="{{ url_for('bf_pod' if ready else 'bf_job',job_id=job.id) }}">{{ 'Open full POD' if ready else 'Open docket' }}</a></p>
 </div>

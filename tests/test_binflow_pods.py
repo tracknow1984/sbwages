@@ -42,6 +42,90 @@ class DailyPODTests(unittest.TestCase):
         with client.session_transaction() as s:s['bf_client_uid']=1;s['bf_client_version']=1
         return client
 
+    def test_admin_force_completion_closes_only_the_selected_pod(self):
+        self.job(deliver=(1,))
+        self.job(deliver=(2,),site=4)
+        listing = '/binflow/pods?date=2026-10-19&view=unfinished'
+        self.assertIn('Awaiting sign off (2)', self.client.get(listing).text)
+        self.assertIn('Awaiting sign off (0)', self.client.get(listing+'&state=NSW').text)
+        self.assertIn('Awaiting sign off (0)', self.client.get(listing.replace('10-19','10-20')).text)
+        route = '/binflow/pods/1/force-complete?date=2026-10-19&period=week&state=QLD'
+        page = self.client.get(route)
+        self.assertEqual(page.status_code,200)
+        review = re.search(r'name="review" value="([^"]+)"',page.text)[1]
+        fields = dict(review=review, reason='Depot confirmed by phone.', confirm='yes')
+        self.assertEqual(self.client.post(route,data=fields).status_code,400)
+        for field, value, message in [('reason','','Enter a reason'),('confirm','','Confirm the administrator'),
+                                      ('review','old','This POD changed')]:
+            self.assertIn(message,self.post(route,{**fields,field:value}).text)
+        self.assertIsNone(self.rows('SELECT pod_signed_at FROM bf_jobs WHERE id=1')[0]['pod_signed_at'])
+        before = {t:self.rows('SELECT * FROM '+t) for t in ('bf_bins','bf_events','bf_job_bins')}
+        result = self.post(route,fields)
+        self.assertIn('Awaiting sign off (1)',result.text)
+        self.assertIn('BF-000002',result.text)
+        self.assertEqual(result.request.args['period'],'week')
+        self.assertEqual(result.request.args['state'],'QLD')
+        first, second = self.rows('SELECT * FROM bf_jobs ORDER BY id')
+        self.assertTrue(first['pod_signed_at'] and first['pod_signed_by'] and first['pod_signed_name'])
+        self.assertEqual(first['pod_override_reason'],fields['reason'])
+        self.assertIsNone(first['pod_signature'])
+        self.assertEqual(first['status'],'scheduled')
+        self.assertIsNone(first['collected_at'])
+        self.assertIsNone(second['pod_signed_at'])
+        for t, rows in before.items():
+            self.assertEqual(self.rows('SELECT * FROM '+t),rows)
+        self.assertIn('already been closed',self.post(route,fields).text)
+        self.assertEqual(len(self.rows("SELECT id FROM bf_pod_history WHERE action LIKE 'POD force-completed%'")),1)
+        self.assertIn('Admin force-completed',self.client.get(listing.replace('unfinished','signed')).text)
+        client = self.client_portal()
+        self.assertEqual(client.get('/binflow/client/pods/1.pdf').mimetype,'application/pdf')
+        self.assertEqual(client.get('/binflow/client/pods/2.pdf').status_code,404)
+        self.assertIn(fields['reason'],client.get('/binflow/pod/'+first['pod_token']).text)
+        self.exchange(1,(1,))
+        page = self.client.get('/binflow/pickups/1/pod').text
+        for expected in ('Administrator sign-off','Planned delivery','Unverified',fields['reason']):
+            self.assertIn(expected,page)
+        self.assertNotIn('agreed unattended exchange',page)
+
+    def test_force_completion_with_outstanding_warehouse_weights(self):
+        from pypdf import PdfReader
+        self.initial_delivery()
+        self.job(collect=(1,2))
+        self.exchange(2,(1,2))
+        self.post('/binflow/pickups/2/receive',dict(confirmed=[1,2]))
+        first = self.rows('SELECT id FROM bf_job_bins WHERE job_id=2 ORDER BY id')[0]['id']
+        self.post(f'/binflow/pickups/2/weigh/{first}',dict(gross=15,tare=5,confirm_tare='yes'))
+        route = '/binflow/pods/2/force-complete'
+        page = self.client.get(route).text
+        self.assertIn('1 of 2 collection bins',page)
+        review = re.search(r'name="review" value="([^"]+)"',page)[1]
+        self.post(route, dict(review=review,confirm='yes',reason='Site closed with one weight outstanding.'))
+        self.assertIn('Awaiting sign off (0)',self.client.get('/binflow/pods?date=2026-10-19').text)
+        self.assertEqual([r['net_g'] for r in self.rows('SELECT net_g FROM bf_job_bins WHERE job_id=2 ORDER BY id')],[10000,None])
+        pdf = self.client_portal().get('/binflow/client/pods/2.pdf')
+        self.assertEqual(pdf.mimetype,'application/pdf')
+        document = ' '.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.data)).pages)
+        self.assertIn('Administrator sign-off',document)
+        self.assertIn('Recorded net weight: Unverified',document)
+
+    def test_force_completion_requires_admin_and_current_handover(self):
+        self.job(deliver=(1,))
+        route='/binflow/pods/1/force-complete'
+        review=re.search(r'name="review" value="([^"]+)"',self.client.get(route).text)[1]
+        self.exchange(1,(1,))
+        data=dict(review=review,reason='Reviewed docket',confirm='yes')
+        self.assertIn('This POD changed',self.post(route,data).text)
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""INSERT INTO users(role,first_name,last_name,email,username,password_hash,extra_business_roles,working_state)
+                VALUES('employee','Warehouse','User','wh@example.com','wh',?,'warehouse','QLD')""",
+                         (generate_password_hash('test-admin-password'),))
+        self.post('/logout')
+        self.login('employee','wh')
+        self.assertEqual(self.client.get(route).status_code,403)
+        self.assertEqual(self.post(route,data).status_code,403)
+        self.assertNotIn('/force-complete',self.client.get('/binflow/pods?date=2026-10-19').text)
+        self.assertIsNone(self.rows('SELECT pod_signed_at FROM bf_jobs')[0]['pod_signed_at'])
+
     def test_phone_queue_does_not_take_bins_from_another_docket(self):
         self.initial_delivery()
         self.job(collect=(1,))

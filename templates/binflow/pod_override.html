@@ -1,0 +1,22 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}Open POD · {{ job.code }}{% endblock %}
+{% block subtitle %}{{ job.client_name }} · {{ job.site_name }} · {{ job.scheduled_date|display_date }}{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad">
+  <p><a href="{{ url_for('bf_daily_pods',view='unfinished',**filters) }}">← Awaiting sign off</a></p>
+  <h2>Administrator sign-off</h2>
+  <p><strong>Handover</strong> · {{ job.collected_at|display_datetime if job.collected_at else 'Awaiting client handover' }}<br>
+  <strong>Warehouse</strong> · {{ job.warehouse_name }}<br>
+  <strong>Warehouse receipt</strong> · {{ job.received_at|display_datetime if job.received_at else 'No receipt recorded' }}</p>
+  {% set pickups=items|selectattr('direction','equalto','collect')|list %}
+  {% if pickups %}<p><strong>Weights recorded</strong> · {{ pickups|selectattr('weighed_at')|list|length }} of {{ pickups|length }} collection bins</p>{% endif %}
+  <p><a href="{{ url_for('bf_job',job_id=job.id,_anchor='pod-finalisation') }}">Review docket and standard sign-off</a></p>
+  <form method="post" class="bf-form">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="review" value="{{ review }}">
+    <label>Reason shown on the completed POD<textarea name="reason" required maxlength="500" rows="3"></textarea></label>
+    <label class="bf-check"><input type="checkbox" name="confirm" value="yes" required>
+      <span>I authorise completion of {{ job.code }} with the handover and weights currently recorded. My name and reason will appear on the POD.</span></label>
+    <button class="primary">Force complete POD</button>
+  </form>
+</section>
+{% endblock %}
