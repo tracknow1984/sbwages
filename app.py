@@ -25,7 +25,7 @@ from owner_dashboard import owner_overview
 from employee_induction import EDITION, enforce_employee_induction, needs_signature, register_induction
 from entry_recording import migrate_recording, stamp_entry, recording_details, recording_datetime
 from work_weeks import WORK_WEEKS, profile_end, profile_start, saved_period
-from binflow_workday import active_entry
+from binflow_workday import active_entry, matching_day_unlock, pending_clock_reviews
 from binflow_permissions import (is_driver, is_manager, is_warehouse, has_binflow_access, can_manage_binflow, assigned_roles,
     role_fields, workspaces, current_workspace, BUSINESS_ROLES, WORKING_STATES)
 from prestart_config import ASSETS, DECLARATION, TRUCK_CHECKS, checklist
@@ -858,6 +858,7 @@ def create_app(test_config=None):
             (person['id'], days[0].isoformat(), ending.isoformat(), ending.isoformat())).fetchall()
         return dict(sheet=sheet, days=days, entries=by_day, total_units=units, rate=rate, total_cents=total,
                     entry_recordings={row['work_date']: recording_details(db(), row) for row in rows},
+                    clock_reviews=pending_clock_reviews(db(), sheet['id']) if sheet else {},
                     booked_days={row['work_date']: row['week_end'] for row in booked},
                     driver_dates={r['work_date'] for r in db().execute('''SELECT e.work_date FROM bf_workday_entries e JOIN bf_workdays d ON d.id=e.workday_id
                         WHERE d.user_id=? AND d.finished_at IS NULL''',(person['id'],))},
@@ -920,6 +921,8 @@ def create_app(test_config=None):
                 if action == 'submit':
                     rows = db().execute('SELECT * FROM entries WHERE sheet_id=?', (current['id'],)).fetchall() if current else []
                     units = sum(row['units'] for row in rows)
+                    if current and pending_clock_reviews(db(), current['id']):
+                        raise ValueError('Review and commit the date with an unlocked driver clock before submitting the week.')
                     if not units:
                         raise ValueError('Enter some worked hours before submitting.')
                     if any(not row['committed_at'] for row in rows if row['units'] or row['activity'] or row['start_time']):
@@ -954,6 +957,9 @@ def create_app(test_config=None):
                         units=excluded.units,activity=excluded.activity,start_time=excluded.start_time,
                         finish_time=excluded.finish_time,committed_at=excluded.committed_at,lunch_units=excluded.lunch_units""",
                         (person['id'], day.isoformat(), sid, units, activity, start, finish, committed, lunch_units))
+                    if committed:
+                        db().execute('UPDATE bf_workday_entries SET reviewed_at=? WHERE sheet_id=? AND work_date=? AND unlock_id IS NOT NULL AND reviewed_at IS NULL',
+                                     (committed, sid, day.isoformat()))
                     saved_entry = stamp_entry(db(), person['id'], day.isoformat(), old, person['id'])
                 db().commit()
                 if request.accept_mimetypes.best == 'application/json' and action != 'submit':
@@ -1050,6 +1056,16 @@ def create_app(test_config=None):
             return redirect(url_for('admin_timesheets',archived='1' if sheet['archived_at'] else '0'))
         return render_template('delete_sheet.html',sheet=sheet,payment=payment,tab='submissions')
 
+    @app.get('/admin/staff/<int:user_id>/timesheet')
+    @require('admin')
+    def staff_timesheet(user_id):
+        person = staff(user_id)
+        latest = db().execute('SELECT week_end FROM sheets WHERE user_id=? ORDER BY week_end DESC LIMIT 1',
+                              (user_id,)).fetchone()
+        ending = date.fromisoformat(latest['week_end']) if latest else profile_end(today(), person['work_week'])
+        return render_template('timesheet.html', **sheet_data(person, ending), person=person, ending=ending,
+                               tab='staff', admin_view=True, from_staff=True)
+
     @app.get('/admin/timesheets/<int:sheet_id>')
     @require('admin')
     def view_sheet(sheet_id):
@@ -1100,6 +1116,8 @@ def create_app(test_config=None):
                     db().execute('UPDATE entries SET start_time=?,finish_time=?,units=?,activity=?,committed_at=?,lunch_units=? WHERE sheet_id=? AND work_date=?',
                         (start, finish, units, activity, now, lunch_units, sheet_id, work_date))
                     stamp_entry(db(), person['id'], work_date, before, g.user['id'])
+                    db().execute('UPDATE bf_workday_entries SET reviewed_at=? WHERE sheet_id=? AND work_date=? AND unlock_id IS NOT NULL AND reviewed_at IS NULL',
+                                 (now, sheet_id, work_date))
                     if current['status'] == 'submitted':
                         total = db().execute('SELECT COALESCE(SUM(units),0) AS units FROM entries WHERE sheet_id=?', (sheet_id,)).fetchone()['units']
                         db().execute('UPDATE sheets SET total_units=?,total_cents=? WHERE id=?', (total, amount(total, current['rate_cents']), sheet_id))
@@ -1112,7 +1130,11 @@ def create_app(test_config=None):
         audit = db().execute('SELECT a.*,u.first_name,u.last_name FROM entry_audit a JOIN users u ON u.id=a.admin_id WHERE a.user_id=? AND a.work_date=? ORDER BY a.id DESC', (person['id'], work_date)).fetchall()
         active_driverday=db().execute('''SELECT d.* FROM bf_workdays d JOIN bf_workday_entries e ON e.workday_id=d.id
             WHERE e.sheet_id=? AND e.work_date=? AND d.finished_at IS NULL''',(sheet_id,work_date)).fetchone()
+        start_unlocked = (sheet['status'] == 'draft' and not sheet['archived_at'] and matching_day_unlock(db(), entry)
+                          and not db().execute('SELECT 1 FROM bf_workdays WHERE user_id=? AND work_date=?',
+                                               (person['id'], work_date)).fetchone())
         return render_template('day_edit.html', sheet=sheet, entry=entry, person=person, audit=audit,
+                               start_unlocked=start_unlocked, clock_review=pending_clock_reviews(db(), sheet_id).get(work_date),
                                recording=recording_details(db(), entry), active_driverday=active_driverday, tab='submissions')
 
     @app.route('/admin/timesheets/<int:sheet_id>/payment', methods=['GET','POST'])

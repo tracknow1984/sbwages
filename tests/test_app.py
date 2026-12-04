@@ -161,6 +161,28 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.query('SELECT start_date FROM leave_requests')[0][0],future.isoformat())
         self.assertIn(value.encode(),self.client.get('/employee/leave').data)
 
+    def test_staff_timesheet_quick_links_open_latest_week_by_person(self):
+        person, _ = self.add()
+        other, _ = self.add('jordan')
+        path = f'/admin/staff/{person["id"]}/timesheet'
+        self.assertIn(f'href="{path}"', self.client.get('/admin/staff').text)
+        self.assertIn('No timesheets yet', self.client.get(path).text)
+        self.assertFalse(self.query('SELECT * FROM sheets'))
+        end = self.last_week()
+        with sqlite3.connect(self.path) as conn:
+            for uid, ending in ((person['id'],end),(other['id'],end+timedelta(days=7)),(person['id'],end-timedelta(days=7))):
+                conn.execute('INSERT INTO sheets(user_id,week_end) VALUES(?,?)', (uid,ending.isoformat()))
+            conn.execute("UPDATE users SET status='terminated' WHERE id=?", (person['id'],))
+        self.assertIn(f'href="{path}"', self.client.get('/admin/staff?archived=1').text)
+        page = self.client.get(path).text
+        self.assertIn(end.strftime('%d.%m.%Y'), page)
+        self.assertNotIn((end+timedelta(days=7)).strftime('%d.%m.%Y'), page)
+        self.assertIn('href="/admin/staff?archived=1"', page)
+        self.assertEqual(self.client.get('/admin/staff/999999/timesheet').status_code, 404)
+        self.post('/logout')
+        self.login('jordan','test-staff-password')
+        self.assertEqual(self.client.get(path).status_code, 403)
+
     def test_timesheets_grouped_by_week_and_employee_isolation(self):
         alex,_=self.add()
         jordan,_=self.add('jordan')

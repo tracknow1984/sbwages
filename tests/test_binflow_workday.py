@@ -183,6 +183,65 @@ class DriverWorkdayTests(unittest.TestCase):
         self.assertIn(b'timesheet is locked',self.start().data)
         self.assertFalse(self.rows('SELECT * FROM bf_workdays'))
 
+    def test_admin_unlock_after_overnight_shift_allows_new_driver_day(self):
+        zone = 'Australia/Melbourne'
+        self.time = datetime(2026, 10, 19, 19, 0, tzinfo=ZoneInfo(zone))
+        self.start(zone)
+        self.time += timedelta(hours=16, minutes=19)
+        self.finish()
+        key = self.time.date().isoformat()
+        def payroll():
+            return self.rows('SELECT * FROM entries WHERE user_id=? AND work_date=?', (self.uid, key))[0]
+        earlier = payroll()
+        self.assertEqual((earlier['start_time'], earlier['finish_time']), ('00:00', '11:19'))
+        edit = f'/admin/timesheets/{earlier["sheet_id"]}/days/{key}'
+        self.assertIn(b'already has timesheet hours', self.start(zone).data)
+        self.post('/logout')
+        self.login()
+        self.post(edit, dict(action='unlock', reason='Driver has a new run today'))
+        self.assertIn('BinFlow start unlocked', self.client.get(edit).text)
+        unlocked = payroll()
+        self.post('/logout')
+        self.login('employee', 'phonedriver')
+        self.time += timedelta(hours=1)
+        result = self.post('/binflow/driver/start-day', dict(flow_version='2', **self.stamp(zone)))
+        self.assertIn('Your daily overview', result.text)
+        current = self.rows('SELECT * FROM bf_workdays WHERE user_id=? AND work_date=?', (self.uid,key))[0]
+        self.start(zone)
+        self.assertEqual(payroll(), unlocked)
+        self.time += timedelta(hours=2)
+        finish_route = f'/binflow/driver/my-day/{current["id"]}/finish'
+        self.assertIn('Review the new driver clock', self.post(finish_route, self.stamp(zone)).text)
+        self.post(finish_route, self.stamp(zone))
+        self.assertEqual(payroll(), unlocked)
+        page = self.client.get('/employee/timesheet').text
+        self.assertIn('Review driver clock', page)
+        self.assertIn('20.10.2026 · 12:19:00', page)
+        self.assertIn('20.10.2026 · 14:19:00', page)
+        self.assertIn('Review and commit', self.post('/employee/timesheet',dict(action='submit')).text)
+        self.post('/logout')
+        self.login()
+        self.assertIn('Review driver clock', self.client.get(edit).text)
+        self.post(edit, dict(action='correct', reason='Confirmed hours with driver', start_time='12:19',
+                             finish_time='14:19', activity='New run'))
+        self.assertNotIn('Review driver clock', self.client.get(edit).text)
+        self.assertEqual(payroll()['units'], 150)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_workdays WHERE user_id=?', (self.uid,))), 2)
+
+    def test_changed_hours_after_unlock_require_a_new_unlock(self):
+        form = dict(work_date=RUN_DATE,action='commit_day',start_time='04:00',finish_time='05:00')
+        self.post('/employee/timesheet',form)
+        entry = self.rows('SELECT * FROM entries WHERE user_id=?',(self.uid,))[0]
+        edit = f'/admin/timesheets/{entry["sheet_id"]}/days/{RUN_DATE}'
+        self.post('/logout')
+        self.login()
+        self.post(edit,dict(action='unlock',reason='Allow run'))
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.post('/employee/timesheet',dict(form, action='save_day',finish_time='06:00'))
+        self.assertIn('already has timesheet hours', self.start().text)
+        self.assertFalse(self.rows('SELECT * FROM bf_workdays WHERE user_id=?',(self.uid,)))
+
     def test_login_csrf_ownership_and_transport_access(self):
         self.assertEqual(self.client.post('/binflow/driver/start-day',data=self.stamp()).status_code,400)
         self.start()

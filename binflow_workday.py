@@ -1,4 +1,5 @@
 """Driver clock records, phone timestamps and daily timesheet commits."""
+import json
 import sqlite3
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -32,6 +33,11 @@ def migrate_workdays(conn):
         id INTEGER PRIMARY KEY,workday_id INTEGER NOT NULL REFERENCES bf_workdays(id),
         actor_id INTEGER NOT NULL REFERENCES users(id),action TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
     ''')
+    entry_columns = {r['name'] for r in conn.execute('PRAGMA table_info(bf_workday_entries)')}
+    if 'unlock_id' not in entry_columns:
+        conn.execute('ALTER TABLE bf_workday_entries ADD COLUMN unlock_id INTEGER REFERENCES entry_audit(id) ON DELETE SET NULL')
+    if 'reviewed_at' not in entry_columns:
+        conn.execute('ALTER TABLE bf_workday_entries ADD COLUMN reviewed_at TEXT')
     columns={r['name'] for r in conn.execute('PRAGMA table_info(bf_runs)')}
     if 'clock_required' not in columns:
         conn.execute('ALTER TABLE bf_runs ADD COLUMN clock_required INTEGER NOT NULL DEFAULT 1')
@@ -138,17 +144,47 @@ def sheet_for_day(conn,user,day):
     return sid,old
 
 
+def matching_day_unlock(conn, entry):
+    """An unlock authorises only the same employee, date and saved entry version."""
+    if not entry or entry['committed_at']:
+        return None
+    audit = conn.execute('''SELECT id, action, before_json FROM entry_audit
+        WHERE user_id=? AND work_date=? ORDER BY id DESC LIMIT 1''',
+        (entry['user_id'], entry['work_date'])).fetchone()
+    if not audit or audit['action'] != 'unlock':
+        return None
+    previous = json.loads(audit['before_json'])['entry']
+    fields = ('sheet_id', 'start_time', 'finish_time', 'units', 'lunch_units', 'activity',
+              'first_logged_at', 'last_updated_at')
+    if all(previous.get(key) == entry[key] for key in fields):
+        return audit['id']
+    return None
+
+
+def pending_clock_reviews(conn, sheet_id):
+    rows = conn.execute('''SELECT e.work_date, d.started_at, d.finished_at, d.timezone
+        FROM bf_workday_entries e JOIN bf_workdays d ON d.id=e.workday_id
+        WHERE e.sheet_id=? AND e.unlock_id IS NOT NULL AND e.reviewed_at IS NULL
+        AND d.finished_at IS NOT NULL''', (sheet_id,)).fetchall()
+    return {row['work_date']: row for row in rows}
+
+
 def start_entry(conn,user,day,stamp):
     sid,old=sheet_for_day(conn,user,date.fromisoformat(day['work_date']))
+    unlock_id = None
     if old and (old['start_time'] or old['finish_time'] or old['units'] or old['lunch_units'] or old['committed_at']):
-        raise ValueError('This date already has timesheet hours or a start time. Ask the office to reconcile it before starting; existing hours have been kept.')
-    activity=(old['activity'] if old else '')
-    conn.execute('''INSERT INTO entries(user_id,work_date,sheet_id,units,activity,start_time,lunch_units)
-        VALUES(?,?,?,0,?,?,0) ON CONFLICT(user_id,work_date) DO UPDATE SET start_time=excluded.start_time''',
-        (user['id'],day['work_date'],sid,activity,stamp.strftime('%H:%M')))
-    stamp_entry(conn, user['id'], day['work_date'], old, user['id'])
-    conn.execute('INSERT INTO bf_workday_entries(workday_id,work_date,sheet_id,start_time) VALUES(?,?,?,?)',
-                 (day['id'],day['work_date'],sid,stamp.strftime('%H:%M')))
+        unlock_id = matching_day_unlock(conn, old)
+        if not unlock_id:
+            raise ValueError('This date already has timesheet hours or a start time. Ask the office to select Unlock day on this date in your timesheet.')
+    else:
+        activity=(old['activity'] if old else '')
+        conn.execute('''INSERT INTO entries(user_id,work_date,sheet_id,units,activity,start_time,lunch_units)
+            VALUES(?,?,?,0,?,?,0) ON CONFLICT(user_id,work_date) DO UPDATE SET start_time=excluded.start_time''',
+            (user['id'],day['work_date'],sid,activity,stamp.strftime('%H:%M')))
+        stamp_entry(conn, user['id'], day['work_date'], old, user['id'])
+    conn.execute('''INSERT INTO bf_workday_entries(workday_id,work_date,sheet_id,start_time,unlock_id)
+        VALUES(?,?,?,?,?)''', (day['id'],day['work_date'],sid,stamp.strftime('%H:%M'),unlock_id))
+    return unlock_id
 
 
 def finish_entries(conn,user,day,finish,summary,actor_id=None):
@@ -167,6 +203,14 @@ def finish_entries(conn,user,day,finish,summary,actor_id=None):
         if cursor==end and cursor!=start: break
         key=cursor.date().isoformat();sid,old=sheet_for_day(conn,user,cursor.date())
         linked=conn.execute('SELECT * FROM bf_workday_entries WHERE workday_id=? AND work_date=?',(day['id'],key)).fetchone()
+        if linked and linked['unlock_id']:
+            # The prior interval stays on payroll. The new clock is available alongside it for review.
+            if not old or old['sheet_id'] != linked['sheet_id'] or old['committed_at']:
+                raise ValueError('The unlocked timesheet changed. Ask the office to review this date.')
+            if boundary == end:
+                break
+            cursor = midnight
+            continue
         if linked:
             if not old or old['sheet_id']!=linked['sheet_id'] or old['start_time']!=linked['start_time'] or old['finish_time'] or old['units'] or old['lunch_units'] or old['committed_at']:
                 raise ValueError('The timesheet changed while this day was open. Ask the office to reconcile it; existing hours have been kept.')
@@ -268,7 +312,7 @@ def register_workdays(app,db,access,require,render,success,failure,now):
         state=selected_state(g.user,request.args.get('state',day['state'] if day else getattr(g,'bf_demo_state','')))
         if state not in ('',)+STATES: abort(400)
         trucks = available_trucks(db(), day, state) if day and not day['finished_at'] and state else []
-        entries=db().execute('''SELECT e.*,s.week_end FROM bf_workday_entries x JOIN entries e ON e.sheet_id=x.sheet_id AND e.work_date=x.work_date
+        entries=db().execute('''SELECT e.*,s.week_end,x.unlock_id,x.reviewed_at FROM bf_workday_entries x JOIN entries e ON e.sheet_id=x.sheet_id AND e.work_date=x.work_date
             JOIN sheets s ON s.id=e.sheet_id WHERE x.workday_id=? ORDER BY e.work_date''',(day['id'],)).fetchall() if day else []
         can_change_vehicle=bool(day and not day['finished_at'])
         if can_change_vehicle and day['truck_id']:
@@ -307,8 +351,12 @@ def register_workdays(app,db,access,require,render,success,failure,now):
                 db().execute("UPDATE bf_jobs SET scheduled_date=? WHERE pod_client_id=? AND status='scheduled'",
                              (key,g.live_cycle['client_id']))
             day=owned(wid)
-            if g.user['role']=='employee' and not g.get('live_cycle') and not getattr(g,'bf_demo_token',None): start_entry(db(),g.user,day,stamp)
+            unlock_id = None
+            if g.user['role']=='employee' and not g.get('live_cycle') and not getattr(g,'bf_demo_token',None):
+                unlock_id = start_entry(db(),g.user,day,stamp)
             workday_event(db(),wid,g.user['id'],'Day started',received,source)
+            if unlock_id:
+                return success('Day started after the admin unlock. Your driver clock is recording separately from your existing hours.','bf_workday')
             return success('Day started. Review your daily overview.','bf_workday')
         except (ValueError,sqlite3.IntegrityError) as error:
             return failure(error if isinstance(error,ValueError) else ValueError('Your driver day changed. Refresh and continue.'),'bf_workday')
@@ -385,6 +433,8 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             db().execute('UPDATE bf_workdays SET finished_at=?,finish_received_at=?,phone_finished_at=?,notes=? WHERE id=?',
                          (finish.isoformat(),received,phone,notes,day_id))
             workday_event(db(),day_id,g.user['id'],'Day finalised',received,source)
+            if db().execute('SELECT 1 FROM bf_workday_entries WHERE workday_id=? AND unlock_id IS NOT NULL', (day_id,)).fetchone():
+                return success('Driver day finished. Review the new driver clock alongside the existing hours in your timesheet.', 'bf_workday', day=day_id, summary='1')
             return success('Live test day finished.' if g.get('live_cycle') else 'Sample day finished. No wages were changed.' if getattr(g,'bf_demo_token',None) else 'Day finalised. Your daily timesheet is committed.' if g.user['role']=='employee' else 'Driver day finalised. Admin accounts do not create wage entries.','bf_workday',day=day_id,summary='1')
         except ValueError as error:
             return failure(error,'bf_workday',summary='1')

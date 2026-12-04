@@ -18,6 +18,7 @@
     </a>
     {% endif %}
     <div><strong>{{ person.first_name }} {{ person.last_name }}</strong><small>{{ person.username }}</small>
+    <small><a href="{{ url_for('staff_timesheet', user_id=person.id) }}" aria-label="Timesheet for {{ person.first_name }} {{ person.last_name }}">Timesheet</a></small>
     {% if not person.licence_preview_side %}<small><a href="{{ url_for('edit_staff', user_id=person.id, _anchor='licence-photos') }}">Add licence photo</a></small>{% endif %}</div>
   </div>
   <div><span class="field-caption">Role / state</span>{{ assigned_roles(person)|map('upper')|join(' · ') or 'Not allocated' }} · {{ person.working_state or 'State not allocated' }}</div>
