@@ -545,14 +545,17 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 AND j.truck_id=? AND j.scheduled_date=? AND j.status!='cancelled'
                 AND i.direction=? ORDER BY i.active DESC,j.id DESC LIMIT 1''',
                 (value,value,truck_id,run_date,'deliver' if requested_action in ('load','deliver') else 'collect')).fetchone()
-            if data['stage']=='acceptance':
-                raise ValueError('Accept this schedule before scanning bins.')
             bid = request.form.get('stop_id',type=int)
-            if requested_action=='collect' and bid and (not row or row['job_id']!=bid):
-                raise ValueError('This bin is not allocated to the pickup stop where it was scanned.')
+            if data['stage']=='acceptance' and not (
+                requested_action=='deliver' and bid and request.form.get('device_scan_id')
+                and request.form.get('scan_step')==f'deliver:{bid}'
+            ):
+                raise ValueError('Accept this schedule before scanning bins.')
             if requested_action=='deliver' and bid:
                 # Keep camera retries on the stop the driver actually opened.
                 row = dict(job_id=bid)
+            elif requested_action=='collect' and bid and (not row or row['job_id']!=bid):
+                raise ValueError('This bin is not allocated to the pickup stop where it was scanned.')
             if not row and requested_action in ('load','deliver'):
                 if requested_action=='deliver' and data['current'] and rollout.planned(db(),data['current']['id']):
                     row=dict(job_id=data['current']['id'])
