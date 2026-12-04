@@ -151,7 +151,7 @@
       card.classList.toggle('is-baling',day.items.every(i=>i.kind==='baling'));
       card.classList.toggle('bf-calendar-dirty',dirtyDates.has(week.state+':'+day.date));
       const top=el('span',undefined,'bf-cal-event-top');top.append(el('strong',week.state),el('span',dirtyDates.has(week.state+':'+day.date)?'Unsaved':week.status==='published'?'Published':'Draft','bf-cal-event-hours'));
-      card.append(top,el('span',day.items.length+' scheduled '+(day.items.length===1?'item':'items'),'bf-cal-event-title'));
+      card.append(top,el('span',stopCount(day.items),'bf-cal-event-title'));
       const preview = el('span', undefined, 'bf-calendar-items-preview');
       preview.dataset.recordText = '';
       for (const [index, item] of day.items.slice(0, 3).entries()) {
@@ -184,10 +184,14 @@
       panel.querySelector('[data-expanded-close]').focus({preventScroll:true});
     } catch(error){say(error.message||'Unable to open this day.',true);}
   }
+  function stopCount(items) {
+    if(items.length && items.every(item=>item.bin_rollout)) return items.length+' bin roll-out '+(items.length===1?'stop':'stops');
+    return items.length+' scheduled '+(items.length===1?'item':'items');
+  }
   function drawPanel() {
     const {state,day:date}=expanded, day=dayAt(state,date), week=weeks.get(identity(state,date));
     document.getElementById('calendar-expanded-title').textContent=dateLabel(date);
-    panel.querySelector('[data-expanded-state]').textContent=state+' · '+day.items.length+' scheduled items';
+    panel.querySelector('[data-expanded-state]').textContent=state+' · '+stopCount(day.items);
     panel.querySelector('[data-expanded-region]').value=state;
     panel.querySelector('[data-expanded-status]').textContent=(week.status==='published'?'Published to '+week.driver:'Draft · approval required')+' · '+(day.estimate_valid&&day.estimate_minutes?(day.estimate_minutes/60).toFixed(1)+'h original estimate':'Review route and working hours after changes');
     const closeDay = panel.querySelector('[data-close-state-day]');
@@ -215,6 +219,15 @@
       list.append(card);
       if (!editable || locked || (day.baling_reserved && item.kind==='baling')) return;
       const actions=el('div',undefined,'bf-expanded-stop-actions');
+      if(item.kind==='visit'){
+        card.append(el('p','Needs bin allocation before this stop can be scanned.','bf-note'));
+        const rollout=el('a','Book empty-bin delivery','button secondary');
+        rollout.href='/binflow/pickups/new?'+new URLSearchParams({purpose:'empty_delivery',site:item.site_id,date,
+          register_state:state,register_date:date});
+        const pickup=el('a','Allocate collection','button secondary');
+        pickup.href='/binflow/pickups/new?'+new URLSearchParams({purpose:'scheduled_pickup',site:item.site_id,date,state,calendar:'1'});
+        if(!moves.length)actions.append(rollout,pickup);
+      }
       const up=button('↑',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n-1]?.id}));
       up.disabled=n===0;up.setAttribute('aria-label','Move '+stopTitle(item)+' earlier');
       const down=button('↓',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n+2]?.id||null}));

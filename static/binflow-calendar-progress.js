@@ -1,8 +1,8 @@
 'use strict';
 (()=>{
  const root=document.querySelector('[data-progress-url]');if(!root)return;
- const labels={booked:'Booked',on_route:'On route',completed:'Completed',cancelled:'Cancelled'};
- const symbols={booked:'○',on_route:'➜',completed:'✓',cancelled:'×'};
+ const labels={needs_allocation:'Needs bin allocation',booked:'Booked',on_route:'On route',completed:'Completed',cancelled:'Cancelled'};
+ const symbols={needs_allocation:'◇',booked:'○',on_route:'➜',completed:'✓',cancelled:'×'};
  const updated=root.querySelector('[data-progress-updated]');
  let data={},busy=false;
  const node=(tag,text,css)=>{const n=document.createElement(tag);n.textContent=text;if(css)n.className=css;return n;};
@@ -22,10 +22,12 @@
    }
    const details=node('details','','bf-calendar-progress');details.dataset.progressKey=key;details.open=opened.has(key);
    const summary=node('summary','');
-   summary.append(node('span',(root.dataset.state?'':day.state+' · ')+day.entries.length+' pickups','bf-progress-total'));
+   summary.append(node('span',(root.dataset.state?'':day.state+' · ')+day.entries.length+(day.entries.every(entry=>entry.bin_rollout)?(day.entries.length===1?' bin roll-out stop':' bin roll-out stops'):' pickups'),'bf-progress-total'));
    const counts=node('span','','bf-progress-counts');
    for(const status of Object.keys(labels)){
-    const count=day.counts[status],badge=node('span',symbols[status]+' '+count,'bf-progress-chip is-'+status+(count?'':' is-zero'));
+    const count=day.counts[status] || 0;
+    if(status==='needs_allocation' && !count)continue;
+    const badge=node('span',symbols[status]+' '+count,'bf-progress-chip is-'+status+(count?'':' is-zero'));
     badge.title=count+' '+labels[status].toLowerCase();badge.setAttribute('aria-label',badge.title);counts.append(badge);
    }
    summary.append(counts);details.append(summary);

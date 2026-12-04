@@ -166,6 +166,38 @@ class WeeklyScheduleTests(unittest.TestCase):
         plan['days'][4]['notes']='Friday instructions'
         response=self.save(plan,1);self.assertEqual(response.status_code,200,response.json)
 
+    def test_live_rollout_replaces_published_visit_on_its_date_only(self):
+        from binflow_schedule import get_plan
+        from binflow_runs import driver_plan_data
+        driver = self.user()
+        plan = self.visit_plan()
+        site_id = self.plan()['sites'][0]['site_id']
+        profile_id = self.plan()['sites'][0]['profile_id']
+        plan['days'][0]['items'][0].update(profile_id=profile_id, time='', notes='')
+        plan['days'][1]['items'] = [dict(id='next-visit', kind='visit', profile_id=profile_id, time='', notes='')]
+        self.assertEqual(self.save(plan, action='approve', driver=driver).status_code, 200)
+        for bid in (1,2):
+            self.job(deliver=(bid,))
+        self.post('/binflow/driver', dict(name='Published truck', state='QLD'))
+        with self.connection() as conn:
+            conn.execute("""UPDATE bf_jobs SET site_id=?,scheduled_date='2026-10-26',truck_id=1,
+                driver_id=?,approval_status='approved',schedule_live=1""", (site_id, driver))
+            _, current = get_plan(conn, 'QLD', '2026-10-26')
+            self.assertEqual([i.get('job_id') for i in current['days'][0]['items']], [1,2])
+            self.assertEqual(current['days'][1]['items'][0]['kind'], 'visit')
+            person = conn.execute('SELECT * FROM users WHERE id=?', (driver,)).fetchone()
+            driver_day = driver_plan_data(conn, person, '2026-10-26', 'QLD')
+            self.assertEqual(len(driver_day['groups'][0]['jobs']), 2)
+            self.assertFalse(driver_day['plans'])
+            stored = json.loads(conn.execute('SELECT plan_json FROM bf_schedule_weeks').fetchone()[0])
+            stored['days'][0]['items'][0].update(time='08:00', notes='Dock B')
+            conn.execute('UPDATE bf_schedule_weeks SET plan_json=?', (json.dumps(stored),))
+            first = get_plan(conn, 'QLD', '2026-10-26')[1]['days'][0]['items'][0]
+            self.assertEqual((first['job_id'],first['time'],first['notes']), (1,'08:00','Dock B'))
+            instruction = driver_plan_data(conn, person, '2026-10-26', 'QLD')['plans'][0]['day']['items'][0]
+            self.assertTrue(instruction['allocated_visit'])
+            self.assertEqual(instruction['notes'], 'Dock B')
+
     def test_pending_allocation_stock_failure_rolls_back_week_and_approval(self):
         driver=self.user();plan=self.prepare_job()
         with self.connection() as conn:

@@ -64,7 +64,8 @@ def add_stop_labels(conn, items):
     items = list(items)
     jobs = {row['id']: row for row in _records(conn, '''
         SELECT j.id,j.site_id,j.code,j.client_name,j.site_name,j.site_address,j.state,
-               c.name AS account,l.address AS location_address
+               c.name AS account,l.address AS location_address,
+               EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id) AS bin_rollout
         FROM bf_jobs j LEFT JOIN bf_locations l ON l.id=j.site_id
         LEFT JOIN bf_clients c ON c.id=l.client_id WHERE j.id''', (i.get('job_id') for i in items))}
     profile_query = '''
@@ -81,6 +82,7 @@ def add_stop_labels(conn, items):
         if profile or job:
             item['calendar_label'] = _label(profile, job)
             if job:
+                item['bin_rollout'] = bool(job['bin_rollout'])
                 item['calendar_reference'] = job['code']
                 if (item.get('title') or '').startswith('Empty-bin delivery · '):
                     item['calendar_reference'] = 'Empty-bin delivery · ' + job['code']

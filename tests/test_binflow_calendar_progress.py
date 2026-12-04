@@ -23,7 +23,7 @@ class CalendarProgressTests(unittest.TestCase):
         conn.execute("UPDATE bf_jobs SET status='cancelled' WHERE id=4")
         conn.commit()
         data=progress(conn,date(2026,10,19),date(2026,10,25),'QLD')['QLD:2026-10-19']
-        self.assertEqual(data['counts'],dict(booked=1,on_route=1,completed=1,cancelled=1))
+        self.assertEqual(data['counts'],dict(needs_allocation=0,booked=1,on_route=1,completed=1,cancelled=1))
         self.assertEqual([e['status'] for e in data['entries']],['completed','on_route','booked','cancelled'])
         self.assertEqual(progress(conn,date(2026,10,19),date(2026,10,25),'NSW'),{})
         response=self.client.get('/binflow/schedule/calendar-progress?first=2026-10-19&last=2026-10-25&state=QLD')
@@ -44,7 +44,8 @@ class CalendarProgressTests(unittest.TestCase):
         with patch('binflow_schedule.get_plan',return_value=(None,plan)):
             data=progress(conn,date(2026,10,26),date(2026,11,1),'QLD')['QLD:2026-10-26']
         self.assertEqual(len(data['entries']),2)
-        self.assertEqual(data['counts']['booked'],2)
+        self.assertEqual(data['counts']['booked'],1)
+        self.assertEqual(data['counts']['needs_allocation'],1)
         self.assertEqual(data['entries'][0]['title'],'Planned site')
 
     def test_validation_and_admin_only(self):

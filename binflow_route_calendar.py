@@ -434,8 +434,6 @@ def view_data(conn, start, end, state):
         monday += timedelta(weeks=1)
     # Saved state weeks are authoritative. Never regenerate over an admin's edits.
     from binflow_schedule import saved_week, get_plan
-    from binflow_rollout import state_starts
-    manual_starts = state_starts(conn)
     from binflow_calendar_cycles import active
     cycles=active(conn)
     cycle_states={p['state'] for p in people if p['profile_id'] in cycles}
@@ -444,11 +442,7 @@ def view_data(conn, start, end, state):
             saved = saved_week(conn, region, week['start'].isoformat())
             if not saved and region not in cycle_states:
                 continue
-            if region in cycle_states or region in manual_starts and week['start'].isoformat() >= manual_starts[region]:
-                _, plan = get_plan(conn, region, week['start'].isoformat())
-            else:
-                from binflow_calendar_limits import protect_baling
-                plan = protect_baling(json.loads(saved['plan_json']))
+            _, plan = get_plan(conn, region, week['start'].isoformat())
             days = [dict(date=d['date'], name=date.fromisoformat(d['date']).strftime('%A'),
                 profiles=[], trips=[], jobs=[], exceptions=[], baling=any(i['kind']=='baling' for i in d['items']),
                 minutes=d['estimate_minutes'] if d['estimate_valid'] else 0, over_limit=False,

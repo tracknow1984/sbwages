@@ -143,10 +143,23 @@ def get_plan(conn, state, start):
     plan = json.loads(row['plan_json'])
     # Live bookings made after a week was saved belong on its calendar in every state.
     placed = job_positions(plan)
-    by_date = {d['date']: d for d in plan['days']}
+    bookings = defaultdict(list)
     for job in unassigned_jobs(conn, state, start, plan['days'][-1]['date'], True):
         if job['id'] not in placed:
-            by_date[job['scheduled_date']]['items'].append(job_item(job))
+            bookings[job['scheduled_date']].append(job)
+    for day in plan['days']:
+        items = day['items']
+        visits = {item.get('site_id'): index for index, item in enumerate(items) if item['kind'] == 'visit'}
+        for job in bookings[day['date']]:
+            item = job_item(job)
+            index = visits.pop(job['site_id'], None)
+            if index is None:
+                items.append(item)
+            else:
+                visit = items[index]
+                item['time'] = item['time'] or visit.get('time', '')
+                item['notes'] = visit.get('notes', '')
+                items[index] = item
     from binflow_calendar_limits import protect_baling
     return row, protect_baling(add_visits(conn,plan,state))
 

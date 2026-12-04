@@ -291,11 +291,19 @@ def driver_plan_data(conn,user,run_date,state=''):
     if state: clauses.append('w.state=?');params.append(state)
     if not is_office(user): clauses.append('w.driver_id=?');params.append(user['id'])
     plans=[]
+    visible_sites = {job['site_id'] for group in groups.values() if group['truck_id'] for job in group['jobs']}
     for row in conn.execute("""SELECT w.*,u.first_name||' '||u.last_name AS driver_name
             FROM bf_schedule_weeks w JOIN users u ON u.id=w.driver_id WHERE """+' AND '.join(clauses),params):
         from binflow_calendar_limits import protect_baling
         plan=protect_baling(json.loads(row['plan_json']))
         day=next((d for d in plan['days'] if d['date']==run_date),None)
+        if day:
+            # The truck already shows the approved stop. Keep any separate instructions from dispatch.
+            for item in day['items']:
+                if item['kind'] == 'visit' and item.get('site_id') in visible_sites:
+                    item['allocated_visit'] = True
+            day['items'] = [item for item in day['items'] if not item.get('allocated_visit')
+                            or item.get('time') or item.get('notes')]
         if day and (day['items'] or day.get('notes')):
             plans.append(dict(day=day,state=row['state'],driver=row['driver_name'],resource=plan['resource']))
     return dict(groups=list(groups.values()),holds=[dict(h,checks=json.loads(h['checks_json'])) for h in holds],plans=plans)
