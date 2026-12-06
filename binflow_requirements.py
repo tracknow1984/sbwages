@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import date
 
 from binflow_permissions import is_office
+import binflow_qld_rollout as qld_rollout
 from flask import abort, g, request, url_for
 
 
@@ -134,6 +135,7 @@ def populate_requirements(conn, timestamp):
 
 def migrate_requirements(conn):
     conn.executescript(SCHEMA)
+    qld_rollout.migrate(conn)
     if 'active' not in {r['name'] for r in conn.execute('PRAGMA table_info(bf_site_profiles)')}:
         conn.execute('ALTER TABLE bf_site_profiles ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))')
     if 'bin_plan' not in {r['name'] for r in conn.execute('PRAGMA table_info(bf_jobs)')}:
@@ -152,7 +154,8 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
     if initial_delivery:
         collections = {}
         run_date = None  # Include all outstanding deliveries before reserving additional empties.
-    rows = conn.execute('''SELECT r.*,s.name,s.litres FROM bf_site_requirements r
+    targets = 'bf_rollout_targets' if initial_delivery else 'bf_site_requirements'
+    rows = conn.execute(f'''SELECT r.*,s.name,s.litres FROM {targets} r
         JOIN bf_sizes s ON s.id=r.size_id WHERE r.location_id=? ORDER BY s.litres,s.id''', (site_id,)).fetchall()
     onsite = Counter({r['size_id']:r['n'] for r in conn.execute('SELECT size_id,COUNT(*) AS n FROM bf_bins WHERE archived=0 AND location_id=? GROUP BY size_id', (site_id,))})
     outgoing, incoming = Counter(), Counter()
@@ -175,8 +178,15 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
         WHERE b.archived=0 AND b.location_id=? AND b.status IN ('full','at_client') AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)
         GROUP BY b.size_id''', (site_id,))})
     result = []
+    large_sizes = []
+    if initial_delivery and any(r['replaced'] for r in rows):
+        large_sizes = [z['id'] for z in conn.execute('SELECT id FROM bf_sizes WHERE litres=1100')]
     for r in rows:
         sid, target = r['size_id'], r['quantity']
+        replaced = r['replaced'] if initial_delivery else 0
+        if replaced:
+            covered = min(replaced, sum(onsite[i] + incoming[i] for i in large_sizes))
+            target -= qld_rollout.RATIO * covered
         collect = collections.get(sid,0) if collections is not None else min(target,collectable[sid])
         projected = onsite[sid] + incoming[sid] - (0 if initial_delivery else outgoing[sid])
         needed = max(0,target-projected+collect)
@@ -184,6 +194,8 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
         result.append(dict(size_id=sid,name=r['name'],target=target,onsite=onsite[sid],
             incoming=incoming[sid],outgoing=outgoing[sid],projected=projected,collect=collect,
             recommended=needed,available=available[sid],selected=selected,shortfall=max(0,needed-selected)))
+        if replaced:
+            result[-1].update(replaced=replaced, covered_large=covered)
     return profile, result
 
 
@@ -337,7 +349,7 @@ def register_requirements(app, db, require, access, location, render, success, a
             LEFT JOIN bf_site_profiles p ON p.location_id=l.id
             LEFT JOIN bf_client_site_profiles cp ON cp.location_id=l.id
             LEFT JOIN bf_allocation_workbook_rows a ON a.profile_id=cp.id AND a.active=1
-            LEFT JOIN bf_site_requirements r ON r.location_id=l.id
+            LEFT JOIN bf_rollout_targets r ON r.location_id=l.id
             LEFT JOIN bf_sizes s ON s.id=r.size_id
             WHERE l.kind='client' AND (?=0 OR p.active=1)
             ORDER BY l.state,c.name,l.name,s.litres''', (bool(reset),)).fetchall()
@@ -412,6 +424,7 @@ def register_requirements(app, db, require, access, location, render, success, a
         sort_urls = {key:url_for('bf_allocations',state=selected,q=query,group=group,status=status,sort=key,
                     direction='desc' if sort==key and direction=='asc' else 'asc',_anchor='client-allocations') for key,_ in columns}
         return render('allocations',section='allocations',selected=selected,pools=pools,sites=listed,
+            qld_temporary=selected in ('','QLD') and qld_rollout.enabled(db()),
             total_sites=total_sites,groups=groups,query=query,group=group,status_filter=status,
             status_labels=status_labels,columns=columns,sort=sort,direction=direction,sort_urls=sort_urls,
             review_count=sum(v for k,v in review_counts.items() if not selected or k==selected))

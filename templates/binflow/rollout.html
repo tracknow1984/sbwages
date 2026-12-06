@@ -12,6 +12,29 @@
   </form>
   <h2>{{ first|display_date }} – {{ last|display_date }}</h2>
   <div class="bf-chips"><span>{{ total }} current sites</span><span>{{ needing }} sites need delivery or setup</span><span>{{ missing }} due pickups to book</span><span>{{ first_dates }} first pickup dates to set</span></div>
+  {% if qld_mode and (qld_mode.enabled or selected=='QLD') %}
+  <div class="bf-note">
+    {% if qld_mode.enabled %}
+    <strong>QLD temporary rollout · 240 L</strong>
+    <p>While the SA freight is in transit, each 1100 L allocation adds four 240 L bins to the site’s existing 240 L quantity.</p>
+    <p>{{ qld_mode.available_240 }} × 240 L empty at QLD depots · {{ qld_mode.outstanding_240_today }} still to deliver today · {{ qld_mode.target_240 }} across all QLD site targets</p>
+    {% if qld_mode.other_sizes %}<p>{{ qld_mode.other_sizes }} bins of other sizes need review.</p>{% endif %}
+    {% else %}<strong>QLD standard rollout sizes</strong>{% endif %}
+    {% if selected=='QLD' and current_user.role=='admin' %}
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="qld_sizes">
+      {% if qld_mode.enabled %}
+      <p>When the freight arrives, restore saved client sizes for new bookings. Existing bookings keep their scheduled quantities.</p>
+      <button class="secondary" name="mode" value="standard">Restore standard QLD sizes</button>
+      {% else %}
+      <p>Use four 240 L bins per 1100 L for new rollouts and unstarted size-based bookings from today.</p>
+      <button class="secondary" name="mode" value="temporary">Use temporary QLD 240 L sizes</button>
+      {% endif %}
+    </form>
+    {% elif not selected %}<a href="{{ url_for('bf_collection_rollout',state='QLD',date=chosen) }}">View QLD rollout</a>{% endif %}
+  </div>
+  {% endif %}
   {% if selected and selected not in starts %}
   <form class="bf-form" method="post">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="start">
@@ -32,7 +55,7 @@
 <small><a href="{{ url_for('bf_job',job_id=r.booking.id) }}">{{ r.booking.code }}</a> · {{ r.booking.scheduled_date|display_date if r.booking.schedule_live else 'Draft week' }}</small>
 {% if r.booking.nested_rollout %}<small>Stacked empty bins</small>{% endif %}
 {% elif r.ready %}On site{% elif r.deliveries|selectattr('label','equalto','Needs rescheduling')|list %}Needs rescheduling{% else %}Unbooked{% endif %}</td>
-<td><strong>{{ r.stage }}</strong>{% for s in r.sizes %}<small>{{ s.name }} · {{ s.at }} of {{ s.target }} on site{% if s.incoming %} · {{ s.incoming }} scheduled for delivery{% endif %}</small>{% endfor %}
+<td><strong>{{ r.stage }}</strong>{% for s in r.sizes %}<small>{{ s.name }} · {{ s.at }} of {{ s.target }} on site{% if s.incoming %} · {{ s.incoming }} scheduled for delivery{% endif %}</small>{% if s.onsite_large %}<small>{{ s.onsite_large }} × 1100 L already on site credited</small>{% endif %}{% if s.incoming_large %}<small>{{ s.incoming_large }} × 1100 L already scheduled</small>{% endif %}{% endfor %}
 {% for job in r.deliveries %}<small><a href="{{ url_for('bf_job',job_id=job.id) }}">{{ job.code }}</a> · {{ job.label }}</small>{% endfor %}
 {% if p.location_id and not r.sizes %}<a href="{{ url_for('bf_requirements',location_id=p.location_id) }}">Set bin quantities</a>
 {% elif not r.booking and r.stage in ['Needs empty bins','More empties needed'] %}<a class="button secondary" href="{{ url_for('bf_new_job',purpose='empty_delivery',site=p.location_id,warehouse=r.warehouse.id if r.warehouse else none,date=default_day,register_state=selected,register_date=chosen,register_focus=focus) }}">Plan empty-bin delivery</a>{% endif %}

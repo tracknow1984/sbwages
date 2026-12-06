@@ -36,6 +36,44 @@ class ManualRolloutTests(unittest.TestCase):
         self.assertIn('Manual planning for QLD starts', response.text)
         self.assertIn('Needs empty bins', response.text)
 
+    def test_qld_freight_override_is_reversible_and_only_converts_open_rollouts_once(self):
+        from binflow_qld_rollout import activate_once
+        from binflow_requirements import site_plan
+        self.prepare()
+        self.save_target(3, 2, 3, version=3)
+        stamp = '2026-12-07T08:00:00+10:00'
+        data = dict(purpose='empty_delivery', request_key=secrets.token_urlsafe(24), scheduled_date=stamp[:10],
+                    site_id=3, warehouse_id=1, rollout_qty_1=1, rollout_qty_3=2)
+        self.assertIn('awaiting approval', self.post('/binflow/pickups/new', data).text)
+        original = self.rows('SELECT * FROM bf_site_requirements')
+        bins = self.rows('SELECT * FROM bf_bins')
+        with self.connection() as conn:
+            self.assertEqual(activate_once(conn,stamp)['converted_jobs'], 1)
+            self.assertEqual(activate_once(conn,stamp)['converted_jobs'], 0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM bf_rollout_slots WHERE size_id=1').fetchone()[0],9)
+            self.assertFalse(conn.execute('SELECT 1 FROM bf_rollout_slots WHERE size_id=3').fetchone())
+            _, plan = site_plan(conn,3,1,initial_delivery=True)
+            row = next(r for r in plan if r['size_id']==1)
+            self.assertEqual((row['target'],row['incoming'],row['recommended']), (14,9,5))
+            _, normal = site_plan(conn,3,1)
+            self.assertEqual(next(r['target'] for r in normal if r['size_id']==3),3)
+            other = conn.execute("""SELECT t.* FROM bf_rollout_targets t JOIN bf_locations l ON l.id=t.location_id
+                WHERE l.state!='QLD' AND t.replaced>0""").fetchall()
+            self.assertEqual(other,[])
+        page = self.client.get(self.route).text
+        self.assertIn('Restore standard QLD sizes', page)
+        self.assertIn('0 of 14 on site', page)
+        self.assertIn('QLD temporary rollout', self.client.get('/binflow/allocations?state=QLD').text)
+        self.assertNotIn('QLD temporary rollout', self.client.get('/binflow/allocations?state=NSW').text)
+        self.assertEqual(self.post(self.route.replace('QLD','NSW'),dict(action='qld_sizes',mode='standard')).status_code,403)
+        self.assertIn('Standard QLD sizes restored',self.post(self.route,dict(action='qld_sizes',mode='standard')).text)
+        with self.connection() as conn:
+            self.assertFalse(activate_once(conn,stamp)['enabled'])
+            self.assertEqual(conn.execute('SELECT quantity FROM bf_rollout_targets WHERE location_id=3 AND size_id=3').fetchone()[0],3)
+        self.assertEqual(original,self.rows('SELECT * FROM bf_site_requirements'))
+        self.assertEqual(bins,self.rows('SELECT * FROM bf_bins'))
+        self.assertEqual(len(self.rows('SELECT * FROM bf_rollout_slots')),9)
+
     def test_register_round_trip_and_duplicate_partial_booking(self):
         self.prepare()
         register = '/binflow/collection-calendar/rollout?state=QLD&date=2026-12-02&focus=bins'

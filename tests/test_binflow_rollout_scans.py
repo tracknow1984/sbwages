@@ -46,6 +46,35 @@ class RolloutScanTests(unittest.TestCase):
         self.start();self.accept_overview();self.choose();self.simple_prestart()
         self.assertEqual(self.stage(),'load')
 
+    def test_qld_temporary_rollout_driver_loads_and_delivers_four_small_per_large(self):
+        register = '/binflow/collection-calendar/rollout?state=QLD&date='+RUN_DATE
+        self.assertIn('QLD temporary 240 L rollout enabled', self.post(register,dict(action='qld_sizes',mode='temporary')).text)
+        page=self.client.get('/binflow/pickups/new?purpose=empty_delivery&site=3&warehouse=1').text
+        self.assertIn('name="rollout_qty_1" min="0" max="5" value="5"',page)
+        self.assertNotIn('name="rollout_qty_3"',page)
+        self.assertIn('exceed the remaining', self.book(3,rollout_qty_3=1).text)
+        self.post('/binflow/bins',dict(warehouse_id=1,size_id=1,quantity=2))
+        self.assertIn('awaiting approval',self.book(3,rollout_qty_1=5).text)
+        self.post('/binflow/pickups/3/review',dict(decision='approve'))
+        self.post('/binflow/pickups/3/truck',dict(truck_id=1))
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        self.assertEqual(self.stage(),'load')
+        self.assertEqual(self.scan('load','BF000007').status_code,409)
+        codes=['BF000004','BF000005','BF000006','BF000010','BF000011']
+        for code in codes:
+            self.assertTrue(self.scan('load',code).json['ok'],code)
+        self.action('depart')
+        self.action('client-arrival',job_id=3)
+        for code in codes:
+            self.assertTrue(self.scan('deliver',code).json['ok'],code)
+        self.assertEqual(self.stage(),'navigate_depot')
+        self.assertEqual(len(self.rows('SELECT * FROM bf_bins WHERE location_id=3 AND size_id=1')),7)
+
     def test_any_matching_empty_assigned_only_at_site(self):
         self.prepare_run()
         for code in ['BF000008','BF000009','BF000003','BF000001']:

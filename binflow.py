@@ -228,6 +228,8 @@ def register_binflow(app, db, require):
             except (ValueError, sqlite3.IntegrityError) as error:
                 app.logger.warning('BinFlow test retirement blocked: %s',error)
             clear_unconfirmed_sa(db(),now())
+            from binflow_qld_rollout import activate_once
+            app.logger.warning('BinFlow QLD rollout summary %s', json.dumps(activate_once(db(), now())))
             from binflow_test_inventory import inventory
             inventory(db(), app.logger)
             from binflow_client_access import rights_for
@@ -964,7 +966,9 @@ def register_binflow(app, db, require):
             rows = db().execute("""SELECT i.id,i.bin_id,b.size_id FROM bf_job_bins i
                 JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=?""",(job_id,)).fetchall()
             from collections import Counter
-            schedule_slots(db(),job_id,Counter(r['size_id'] for r in rows))
+            from binflow_qld_rollout import rollout_counts
+            counts = rollout_counts(db(), j['state'], Counter(r['size_id'] for r in rows))
+            schedule_slots(db(),job_id,counts)
             db().execute('DELETE FROM bf_job_bins WHERE job_id=?',(job_id,))
             for r in rows:
                 event(r['bin_id'],'Preselected empty released for size-based rollout',job_id)

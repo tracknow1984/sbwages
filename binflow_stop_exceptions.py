@@ -246,6 +246,8 @@ def rebook(conn, source, new_date, uid, who, stamp):
     flexible = {r['size_id']:r['n'] for r in conn.execute("""SELECT size_id,COUNT(*) AS n FROM bf_rollout_slots
         WHERE job_id=? AND item_id IS NULL GROUP BY size_id""", (source['id'],))}
     if flexible:
+        from binflow_qld_rollout import rollout_counts
+        flexible = rollout_counts(conn, source['state'], flexible)
         _, remaining = site_plan(conn,source['site_id'],source['warehouse_id'],initial_delivery=True)
         gaps = {r['size_id']:r['recommended'] for r in remaining}
         if any(count>gaps.get(sid,0) for sid,count in flexible.items()):
@@ -279,7 +281,10 @@ def rebook(conn, source, new_date, uid, who, stamp):
         counts[b['size_id']]=counts.get(b['size_id'],0)+1
         conn.execute("""INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g,active)
             VALUES(?,?,?,?,?,?,?)""",(jid,b['id'],item['direction'],b['code'],item['size_name'],b['tare_g'],int(reserve_now)))
-    _,loading=site_plan(conn,source['site_id'],source['warehouse_id'],quantity['collect'],new_date)
+    if flexible and not planned:
+        loading = remaining
+    else:
+        _,loading=site_plan(conn,source['site_id'],source['warehouse_id'],quantity['collect'],new_date)
     for row in loading:
         row['selected']=quantity['deliver'].get(row['size_id'],0)
         row['shortfall']=max(0,row['recommended']-row['selected'])

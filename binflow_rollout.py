@@ -7,6 +7,7 @@ from flask import abort, g, request
 
 from binflow_collections import INTERVALS, STATES, dated, occurs, parse_frequency, planning_resources
 from binflow_client_profiles import register_rows, site_bins
+import binflow_qld_rollout as qld_rollout
 
 
 def migrate(conn):
@@ -112,10 +113,14 @@ def order_register(conn, rows):
 def register_view(conn, first, state, starts):
     profiles = [p for p in register_rows(conn) if not p['archived'] and (not state or p['state'] == state)]
     targets = defaultdict(dict)
-    for r in conn.execute('''SELECT r.location_id,r.quantity,s.name FROM bf_site_requirements r
+    replacements = {}
+    for r in conn.execute('''SELECT r.location_id,r.quantity,r.replaced,s.name FROM bf_rollout_targets r
             JOIN bf_sizes s ON s.id=r.size_id JOIN bf_site_profiles sp ON sp.location_id=r.location_id
             WHERE sp.active=1 AND r.quantity>0 ORDER BY s.litres'''):
         targets[r['location_id']][r['name']] = r['quantity']
+        if r['replaced']:
+            replacements[r['location_id']] = (r['name'], r['replaced'])
+    large_names = [z['name'] for z in conn.execute('SELECT name FROM bf_sizes WHERE litres=1100')]
     stock = defaultdict(Counter)
     for b in site_bins(conn):
         stock[b['profile_id'], b['relationship']][b['size_name']] += 1
@@ -160,6 +165,14 @@ def register_view(conn, first, state, starts):
         pid, lid = p['id'], p['location_id']
         at, incoming = stock[pid, 'at_site'], stock[pid, 'allocated']
         sizes = [dict(name=k, target=n, at=at[k], incoming=incoming[k]) for k, n in targets[lid].items()]
+        if lid in replacements:
+            name, replaced = replacements[lid]
+            row = next(s for s in sizes if s['name']==name)
+            onsite_large = min(replaced, sum(at[k] for k in large_names))
+            incoming_large = min(replaced-onsite_large, sum(incoming[k] for k in large_names))
+            row['target'] -= qld_rollout.RATIO * onsite_large
+            row['onsite_large'] = onsite_large
+            row['incoming_large'] = incoming_large
         ready = bool(sizes) and all(s['at'] >= s['target'] for s in sizes)
         anchor = anchors.get(pid)
         cadence = parse_frequency({'frequency': p['schedule']})[0]
@@ -175,7 +188,7 @@ def register_view(conn, first, state, starts):
         elif not sizes:
             stage = 'Set bin quantities'
         elif not ready:
-            if all(s['at'] + s['incoming'] >= s['target'] for s in sizes):
+            if all(s['at'] + s['incoming'] + qld_rollout.RATIO*s.get('incoming_large',0) >= s['target'] for s in sizes):
                 stage = 'Awaiting empty-bin delivery'
             elif any(at.values()) or any(incoming.values()):
                 stage = 'More empties needed'
@@ -236,12 +249,26 @@ def register(app, db, require, render, success, failure, now):
                 WHERE week_start>=? AND (?='' OR state=?) ORDER BY week_start,state''', (first.isoformat(),state,state))]
             return render('rollout', section='collection_calendar', rows=order_register(conn, groups[focus]), focus=focus,
                           chosen=chosen.isoformat(),
+                          qld_mode=qld_rollout.summary(conn, today.isoformat()) if state in ('', 'QLD') else None,
                           total=len(rows), first_dates=len(groups['first']), default_day=default_day.isoformat(),
                           starts=starts, selected=state,
                           first=first.isoformat(), last=(first+timedelta(days=6)).isoformat(), saved=saved,
                           needing=sum(r['stage']!='Bins on site' for r in rows),
                           missing=sum(not d['jobs'] for r in rows for d in r['due']))
         try:
+            if request.form.get('action') == 'qld_sizes':
+                if state != 'QLD' or g.user['role'] != 'admin':
+                    abort(403)
+                mode = request.form.get('mode')
+                if mode not in ('temporary', 'standard'):
+                    raise ValueError('Choose a Queensland rollout size option.')
+                active = mode == 'temporary'
+                if active == qld_rollout.enabled(conn):
+                    return success('QLD rollout sizes are already set.', 'bf_collection_rollout', **back)
+                changed, skipped = qld_rollout.set_mode(conn, active, now(), g.user['id'])
+                message = (f'QLD temporary 240 L rollout enabled. {changed} bookings converted. {skipped} runs already started.'
+                           if active else 'Standard QLD sizes restored for new bookings. Review existing 240 L bookings separately.')
+                return success(message, 'bf_collection_rollout', **back)
             if request.form.get('action') == 'start':
                 today = date.fromisoformat(now()[:10])
                 if not state or first < START or first < today - timedelta(days=today.weekday()):
