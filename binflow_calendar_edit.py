@@ -38,7 +38,7 @@ def apply_move(plans, operation):
     if not isinstance(operation, dict):
         raise ValueError('Invalid calendar move.')
     state = operation.get('state')
-    if state not in STATES or operation.get('kind') not in ('day', 'item', 'cancel'):
+    if state not in STATES or operation.get('kind') not in ('day', 'move_day', 'item', 'cancel'):
         raise ValueError('Choose a state and a day or stop to move.')
     uid = operation.get('uid', '')
     if not isinstance(uid, str) or not re.fullmatch(r'[a-f0-9]{32}', uid):
@@ -50,11 +50,21 @@ def apply_move(plans, operation):
     target = next(d for d in plans[target_key]['days'] if d['date'] == target_date)
     cross_week = source_key != target_key
     from binflow_calendar_limits import baling_day
-    if operation['kind']=='day' and source_date!=target_date and (baling_day(source_date) or baling_day(target_date)):
+    if operation['kind'] in ('day', 'move_day') and source_date != target_date and (baling_day(source_date) or baling_day(target_date)):
         raise ValueError('Wednesday Warehouse baling day cannot be moved or replaced. Move individual existing bookings to another day.')
-    if operation['kind'] == 'day':
+    if operation['kind'] in ('day', 'move_day'):
         if source_date == target_date:
-            return
+            raise ValueError('Choose a different destination date.')
+        if not source['items'] and not source['notes'].strip():
+            raise ValueError('This day has no scheduled work or notes to move.')
+    if operation['kind'] == 'move_day':
+        if cross_week:
+            for n, item in enumerate(source['items']):
+                item['id'] = f'cal-{uid}-b{n}'
+        target['items'].extend(source['items'])
+        target['notes'] = '\n'.join(filter(None, (target['notes'], source['notes'])))
+        source['items'], source['notes'] = [], ''
+    elif operation['kind'] == 'day':
         source['items'], target['items'] = target['items'], source['items']
         source['notes'], target['notes'] = target['notes'], source['notes']
         if cross_week:
@@ -386,7 +396,7 @@ def register_calendar_edit(app, db, require, now, actor):
                 publish = row['status'] == 'published'
                 if identity not in order_weeks:
                     sync_jobs(conn, previous, plan, row, row['driver_id'], publish, uid, actor(), stamp,
-                              app.extensions['bf_review_allocation'], deferred_runs=changed_runs)
+                              app.extensions['bf_review_allocation'], deferred_runs=changed_runs, calendar_move=True)
                 label = 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft'
                 if identity in order_weeks:
                     label = 'Same-day stop order saved by admin'
@@ -402,7 +412,13 @@ def register_calendar_edit(app, db, require, now, actor):
             conn.commit()
             if order_weeks == affected:
                 return jsonify(message='Stop order saved. Drivers see the updated order on their run.')
-            return jsonify(message='Calendar changes saved. Published weeks updated; draft weeks still need approval.')
+            if len(operations) == 1 and operations[0]['kind'] in ('day', 'move_day'):
+                op = operations[0]
+                action = 'Days swapped' if op['kind'] == 'day' else 'Day moved'
+                target = rows[key(op['state'], op['target'])]
+                status = 'Published schedule updated.' if target and target['status'] == 'published' else 'Destination week is a draft. Approve it to publish the schedule.'
+                return jsonify(message=f"{action}. {op['state']} · {checked_day(op['target']):%a %d %b %Y}. {status}")
+            return jsonify(message='Calendar changes saved. Published weeks updated. Draft weeks still need approval.')
         except (ValueError, TypeError, sqlite3.IntegrityError) as exc:
             db().rollback()
             return jsonify(error=str(exc) if isinstance(exc, ValueError) else 'The calendar could not be saved. Reload and try again.'), 400

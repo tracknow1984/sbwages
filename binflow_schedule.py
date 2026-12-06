@@ -250,7 +250,7 @@ def ensure_job_editable(conn, job):
     ensure_run_unstarted(conn,job['truck_id'],job['scheduled_date'])
 
 
-def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, review, scope=None, extra_jobs=(), deferred_runs=None):
+def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, review, scope=None, extra_jobs=(), deferred_runs=None, *, calendar_move=False):
     previous=job_positions(old);positions=job_positions(plan)
     assigned=conn.execute('SELECT * FROM bf_jobs WHERE schedule_week_id=?',(row['id'],)).fetchall()
     records={j['id']:j for j in assigned}
@@ -262,8 +262,12 @@ def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, revie
         if scope and not any(scope[0]<=key<=scope[1] for key in
                 ([new[0]] if new else [])+([prior[0]] if prior else [])+([job['scheduled_date']] if jid in extra_jobs else [])):
             continue
-        if job['status']=='cancelled' and new==prior:
+        # A calendar edit must not republish or withdraw other bookings in the week.
+        if new == prior and (calendar_move or job['status']=='cancelled'):
             continue
+        # A separately released truck run stays released on a move within its draft week.
+        keep_live = (calendar_move and not publish and new and prior and job['schedule_live']
+                     and job['approval_status']=='approved' and job['driver_id'] is not None)
         # A no-op save must not disturb an active run, but any actual planning change is locked.
         changed = (new!=prior or (publish and (job['driver_id']!=driver_id or not job['schedule_live']))
                    or (not publish and job['schedule_live']) or (new is None))
@@ -271,14 +275,17 @@ def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, revie
             ensure_job_editable(conn,job)
             if job['truck_id']:
                 changed_runs.add((job['truck_id'],job['scheduled_date']))
-                if new and publish:
+                if new and (publish or keep_live):
                     ensure_run_unstarted(conn,job['truck_id'],new[0])
                     changed_runs.add((job['truck_id'],new[0]))
-        if new and publish:
+        if new and (publish or keep_live):
             conn.execute('''UPDATE bf_jobs SET schedule_week_id=?,schedule_live=1,scheduled_date=?,
                 run_order=?,scheduled_time=?,driver_id=? WHERE id=?''',
-                (row['id'],new[0],new[1],new[2],driver_id,jid))
+                (row['id'],new[0],new[1],new[2],driver_id if publish else job['driver_id'],jid))
             if job['approval_status']=='pending': review(jid,'approve','Approved with weekly schedule')
+        elif new and calendar_move:
+            conn.execute('''UPDATE bf_jobs SET schedule_week_id=?,schedule_live=0,scheduled_date=?,
+                run_order=?,scheduled_time=? WHERE id=?''', (row['id'],new[0],new[1],new[2],jid))
         elif new:
             conn.execute('UPDATE bf_jobs SET schedule_week_id=?,schedule_live=0 WHERE id=?',(row['id'],jid))
         else:

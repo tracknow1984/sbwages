@@ -16,8 +16,8 @@
 {% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">BIN ROLL OUT</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
 {% if expanded_calendar %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='state-close') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='move-date') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='move-date') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-calendar-progress.js') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
@@ -81,7 +81,14 @@
       <label><input type="checkbox" data-keep-first> Keep first stop</label>
       <small>Starts at each truck’s depot, then selects the nearest remaining stop from the previous stop. Appointments and stops already underway keep their positions. <a href="{{ url_for('bf_road_settings') }}">Google Maps settings</a></small>
     </div><p data-optimise-result role="status" aria-live="polite" hidden></p>
-    <form data-whole-day-move class="bf-calendar-date-move"><label>Move / swap whole day with<input type="date" data-whole-day-target min="2026-10-26" max="2100-12-31" required></label><button class="secondary">Move day</button></form>
+    <form data-whole-day-move>
+      <div class="bf-calendar-date-move">
+        <label>Destination date<input type="date" data-whole-day-target min="2026-10-26" max="2100-12-31" required></label>
+        <button type="submit" class="primary" value="move_day">Move date</button>
+        <button type="submit" class="secondary" value="day">Swap days</button>
+      </div>
+      <p class="bf-muted">Move date adds this day’s stops after any bookings on the selected date. Swap days exchanges both schedules. Both save immediately.</p>
+    </form>
     <p class="bf-muted">Use Move… to choose a stop position, or use the arrows or drag. Select Save changes to apply the order.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
     <div data-expanded-stops></div><div data-expanded-loads></div>
     <p data-expanded-notes></p>{% if calendar_edit %}<div class="bf-actions"><button type="button" class="secondary" data-day-action="add">Add work</button><button type="button" class="secondary" data-day-action="notes">Day notes</button><button type="button" class="secondary" data-day-action="options">Calendar options</button></div>{% endif %}

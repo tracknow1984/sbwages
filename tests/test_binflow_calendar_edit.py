@@ -71,6 +71,38 @@ class CalendarEditTests(unittest.TestCase):
         self.assertFalse(p['days'][4]['estimate_valid'])
         self.assertEqual(self.rows('SELECT status,revision FROM bf_schedule_weeks'),[dict(status='draft',revision=2)])
 
+    def test_move_date_appends_without_displacing_destination_and_rejects_an_empty_repeat(self):
+        p = self.visit_plan()
+        p['days'][0]['notes'] = 'Front gate'
+        p['days'][4].update(notes='Rear gate', items=[
+            dict(id='beta', kind='visit', profile_id=2, time='06:30', notes='First stop')])
+        self.assertEqual(self.save(p).status_code, 200)
+        result = self.calendar_save([self.move(kind='move_day')])
+        self.assertEqual(result.status_code, 200, result.json)
+        days = self.plan()['plan']['days']
+        self.assertEqual((days[0]['items'], days[0]['notes']), ([], ''))
+        self.assertEqual([item['profile_id'] for item in days[4]['items']], [2, 1])
+        self.assertEqual(days[4]['notes'], 'Rear gate\nFront gate')
+        before = self.rows('SELECT * FROM bf_schedule_weeks')
+        for source in ('2026-10-26', '2026-10-30'):
+            self.assertEqual(self.calendar_save([self.move(kind='move_day', source=source)]).status_code, 400)
+        self.assertEqual(before, self.rows('SELECT * FROM bf_schedule_weeks'))
+
+    def test_move_date_preserves_separately_approved_job_and_leaves_other_day_alone(self):
+        driver = self.user()
+        self.prepare_job()
+        self.job(deliver=[2], site=4, legacy=False)
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-10-27', driver_id=? WHERE id=1", (driver,))
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-10-29', driver_id=? WHERE id=2", (driver,))
+            conn.execute("UPDATE bf_job_bins SET loaded_at='2026-10-29' WHERE job_id=2")
+        other = self.rows('SELECT * FROM bf_jobs WHERE id=2')
+        response = self.calendar_save([self.move(kind='move_day', source='2026-10-27')])
+        self.assertEqual(response.status_code, 200, response.json)
+        job = self.rows('SELECT * FROM bf_jobs WHERE id=1')[0]
+        self.assertEqual((job['scheduled_date'], job['schedule_live'], job['driver_id']), ('2026-10-30', 1, driver))
+        self.assertEqual(self.rows('SELECT * FROM bf_jobs WHERE id=2'), other)
+
     def test_move_stop_across_weeks_then_reorder_and_undo_by_not_saving(self):
         p=self.visit_plan();p['days'][0]['items'].append(dict(id='second',kind='visit',profile_id=2,time='',notes=''))
         self.save(p)
@@ -107,9 +139,14 @@ class CalendarEditTests(unittest.TestCase):
 
     def test_transfer_into_draft_needs_approval_and_preserves_assigned_truck(self):
         driver=self.user();p=self.prepare_job();self.save(p,action='approve',driver=driver)
-        result=self.calendar_save([self.move(source='2026-10-27',target='2026-11-03')])
+        result=self.calendar_save([self.move(kind='move_day',source='2026-10-27',target='2026-11-03')])
         self.assertEqual(result.status_code,200,result.json)
-        self.assertEqual(self.rows('SELECT truck_id,schedule_live FROM bf_jobs'),[dict(truck_id=1,schedule_live=0)])
+        job = self.rows('SELECT * FROM bf_jobs')[0]
+        self.assertEqual((job['truck_id'],job['schedule_live'],job['scheduled_date'],job['scheduled_time'],job['run_order']),
+                         (1,0,'2026-11-03','08:00',1))
+        progress = self.client.get('/binflow/schedule/calendar-progress?first=2026-10-26&last=2026-11-08&state=QLD')
+        self.assertEqual([key for key, day in progress.json['days'].items()
+                          for entry in day['entries'] if entry['job_id']==job['id']], ['QLD:2026-11-03'])
         self.assertEqual(self.rows("SELECT status,driver_id FROM bf_schedule_weeks WHERE week_start='2026-11-02'"),[dict(status='draft',driver_id=None)])
         self.as_user(driver);self.assertNotIn(b'Job / allocation',self.client.get('/binflow/driver/my-day?summary=1&date=2026-11-03').data)
 

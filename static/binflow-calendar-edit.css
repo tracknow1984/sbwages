@@ -9,3 +9,4 @@
 .bf-day-optimise { margin: 12px 0; }
 .bf .bf-day-optimise label { flex-direction: row; align-items: center; margin: 0; }
 .bf-day-optimise small { flex-basis: 100%; }
+@media(max-width:600px){.bf-calendar-date-move{flex-wrap:wrap}.bf-calendar-date-move label{flex-basis:100%}.bf-calendar-date-move button{flex:1}}

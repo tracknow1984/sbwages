@@ -45,6 +45,9 @@
       optimise.disabled = saving || actionPending || Boolean(moves.length) || lockedDay(expanded.state, expanded.day)
         || !day || day.items.filter(i => i.kind === 'job' || i.kind === 'visit').length < 2;
     }
+    panel.querySelectorAll('[data-whole-day-move] button, [data-whole-day-target]').forEach(control => {
+      control.disabled = saving || actionPending;
+    });
     document.querySelectorAll('[data-calendar-save]').forEach(b => { b.disabled = saving || actionPending || !moves.length; });
     root.querySelector('[data-calendar-undo]').disabled = saving || actionPending || !moves.length;
   };
@@ -358,9 +361,14 @@
     dragged=null;clearDrop();stage(op);
   });
   panel.querySelector('[data-whole-day-move]').addEventListener('submit',async event=>{
-    event.preventDefault();const target=panel.querySelector('[data-whole-day-target]').value;
-    const op={kind:'day',state:expanded.state,source:expanded.day,target};
-    if(await stage(op)){expanded.day=target;drawPanel();}
+    event.preventDefault();
+    if (!expanded || saving || actionPending) return;
+    if (moves.length) return say('Save or undo your other changes before moving a whole day.',true);
+    const {state,day:source}=expanded;
+    const target=panel.querySelector('[data-whole-day-target]').value;
+    if (source===target) return say('Choose a different destination date.',true);
+    const kind=event.submitter?.value==='day'?'day':'move_day';
+    await save({kind,state,source,target,uid:crypto.randomUUID().replaceAll('-','')});
   });
   moveDialog.querySelector('[data-stop-target]').addEventListener('input',event=>{
     moveDialog.querySelector('[data-position-label]').hidden=event.target.value!==movingStop?.source;
@@ -378,22 +386,40 @@
   root.querySelector('[data-calendar-undo]').addEventListener('click',()=>{
     if(saving||actionPending)return;moves.pop();rebuild();draw();say(moves.length?'Last move undone. Remaining changes are unsaved.':'All moves undone. The saved schedule is unchanged.');
   });
-  async function save() {
-    if(saving||actionPending||!moves.length)return;
-    const tokens={};for(const op of moves)for(const day of [op.source,op.target])tokens[identity(op.state,day)]=weeks.get(identity(op.state,day)).token;
-    const form=new FormData();form.set('csrf',root.querySelector('[data-calendar-csrf]').value);form.set('moves',JSON.stringify(moves));form.set('tokens',JSON.stringify(tokens));
-    saving=true;changed();root.setAttribute('aria-busy','true');panel.classList.add('is-saving');say('Saving all calendar moves…');
+  async function save(dayMove=null) {
+    if(saving||actionPending||(!dayMove&&!moves.length))return;
+    saving=true;changed();root.setAttribute('aria-busy','true');panel.classList.add('is-saving');
+    say(dayMove?'Saving the new date…':'Saving all calendar moves…');
     try{
+      // A direct move never changes the preview until the server commits both weeks.
+      if(dayMove) await ensure(dayMove.state,dayMove.target);
+      const operations=dayMove?[dayMove]:moves;
+      const tokens={};
+      for(const op of operations)for(const day of [op.source,op.target]){
+        const key=identity(op.state,day);
+        tokens[key]=weeks.get(key).token;
+      }
+      const form=new FormData();
+      form.set('csrf',root.querySelector('[data-calendar-csrf]').value);
+      form.set('moves',JSON.stringify(operations));form.set('tokens',JSON.stringify(tokens));
       const response=await fetch(root.dataset.saveUrl,{method:'POST',body:form,headers:{Accept:'application/json'}});
-      const result=await response.json().catch(()=>({error:'Your session expired or the server could not save. Keep this page open and try again.'}));
-      if(!response.ok)throw Error(result.error||'The calendar could not be saved.');
-      moves=[];sessionStorage.setItem('bf-calendar-saved',result.message);
-      if(expanded)sessionStorage.setItem('bf-calendar-expanded',JSON.stringify(expanded));
-      location.reload();
-    }catch(error){say(error.message||'Connection failed. Your unsaved moves are still on this screen.',true);}
-    finally{saving=false;changed();root.removeAttribute('aria-busy');panel.classList.remove('is-saving');}
+      const result=await response.json().catch(()=>({error:'Your session expired or the server could not save. Reload to check the schedule.'}));
+      if(!response.ok||!result.message)throw Error(result.error||'The calendar could not be saved.');
+      moves=[];
+      const focus=dayMove?{state:dayMove.state,day:dayMove.target,moved:true}:expanded;
+      sessionStorage.setItem('bf-calendar-saved',result.message);
+      if(focus)sessionStorage.setItem('bf-calendar-expanded',JSON.stringify(focus));
+      if(dayMove){
+        const url=new URL(location.href);
+        url.searchParams.set('date',dayMove.target);
+        if(root.dataset.state)url.searchParams.set('state',dayMove.state);
+        location.assign(url.href);
+      }else location.reload();
+    }catch(error){
+      say(error instanceof TypeError?'Connection lost. Reload to check whether the change was saved.':error.message,true);
+    }finally{saving=false;changed();root.removeAttribute('aria-busy');panel.classList.remove('is-saving');}
   }
-  document.querySelectorAll('[data-calendar-save]').forEach(b=>b.addEventListener('click',save));
+  document.querySelectorAll('[data-calendar-save]').forEach(b=>b.addEventListener('click',()=>save()));
   window.addEventListener('beforeunload',event=>{if(moves.length){event.preventDefault();event.returnValue='';}});
   const saved=sessionStorage.getItem('bf-calendar-saved');if(saved){say(saved);sessionStorage.removeItem('bf-calendar-saved');}
   const restore=sessionStorage.getItem('bf-calendar-expanded');sessionStorage.removeItem('bf-calendar-expanded');
@@ -402,7 +428,7 @@
       const value = JSON.parse(restore);
       openDay(value.state,value.day).then(() => {
         if (saved) say(saved);
-        if (value.optimised && saved) {
+        if ((value.optimised || value.moved) && saved) {
           const status = panel.querySelector('[data-optimise-result]');
           status.textContent = saved;
           status.hidden = false;
