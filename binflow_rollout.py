@@ -1,4 +1,5 @@
 """Manual state rollout and site-by-site coverage against the current register."""
+import hashlib
 import json
 from collections import Counter, defaultdict
 from datetime import date, timedelta
@@ -73,6 +74,12 @@ def booked_rollouts(conn, site_id=None):
     return conn.execute(sql+' ORDER BY j.scheduled_date,j.id', (site_id,) if site_id is not None else ())
 
 
+def balance_token(loading):
+    """Detect a second booking or a target change since the office opened this form."""
+    values = sorted((r['size_id'], r['target'], r['onsite'], r['incoming']) for r in loading)
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
+
+
 def starting_warehouse(choices, assigned_id):
     if len(choices) == 1:
         return choices[0]
@@ -137,7 +144,7 @@ def register_view(conn, first, state, starts):
             ORDER BY j.scheduled_date,j.id"""):
         label = ('In draft week' if j['schedule_week_id'] else 'Needs rescheduling') if not j['schedule_live'] else (
             'Awaiting approval' if j['approval_status']=='pending' else 'Approved')
-        deliveries[j['site_id']].append(dict(id=j['id'],code=j['code'],label=label))
+        deliveries[j['site_id']].append(dict(id=j['id'],code=j['code'],label=label,day=j['scheduled_date']))
     anchors = {r['profile_id']: r for r in conn.execute('SELECT * FROM bf_rollout_sites')}
     visits = defaultdict(list)
     # A draft can move a linked job without changing its dispatch date until publication.
@@ -173,6 +180,10 @@ def register_view(conn, first, state, starts):
             row['target'] -= qld_rollout.RATIO * onsite_large
             row['onsite_large'] = onsite_large
             row['incoming_large'] = incoming_large
+        for size in sizes:
+            size['remaining'] = max(0, size['target'] - size['at'] - size['incoming']
+                                    - qld_rollout.RATIO * size.get('incoming_large', 0))
+        remaining = sum(size['remaining'] for size in sizes)
         ready = bool(sizes) and all(s['at'] >= s['target'] for s in sizes)
         anchor = anchors.get(pid)
         cadence = parse_frequency({'frequency': p['schedule']})[0]
@@ -188,7 +199,7 @@ def register_view(conn, first, state, starts):
         elif not sizes:
             stage = 'Set bin quantities'
         elif not ready:
-            if all(s['at'] + s['incoming'] + qld_rollout.RATIO*s.get('incoming_large',0) >= s['target'] for s in sizes):
+            if not remaining:
                 stage = 'Awaiting empty-bin delivery'
             elif any(at.values()) or any(incoming.values()):
                 stage = 'More empties needed'
@@ -207,7 +218,7 @@ def register_view(conn, first, state, starts):
         else:
             service = 'Allocated this week' if due else 'No pickup due this week'
         result.append(dict(profile=p, sizes=sizes, deliveries=deliveries[lid], booking=bookings.get(lid),
-                           stage=stage, ready=ready, service=service, due=due,
+                           stage=stage, ready=ready, remaining=remaining, service=service, due=due,
                            first_pickup=anchor['first_pickup'] if anchor else '',
                            can_set=ready and bool(pattern) and p['state'] in starts))
     return result
@@ -244,7 +255,7 @@ def register(app, db, require, render, success, failure, now):
             if focus not in groups:
                 abort(400)
             today = date.fromisoformat(now()[:10])
-            default_day = today if first <= today <= first+timedelta(days=6) else first
+            default_day = chosen
             saved = [dict(w) for w in conn.execute('''SELECT state,week_start,status FROM bf_schedule_weeks
                 WHERE week_start>=? AND (?='' OR state=?) ORDER BY week_start,state''', (first.isoformat(),state,state))]
             return render('rollout', section='collection_calendar', rows=order_register(conn, groups[focus]), focus=focus,

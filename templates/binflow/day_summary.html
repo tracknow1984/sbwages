@@ -1,0 +1,41 @@
+{% macro duration(m) -%}{{ m // 60 }}h {{ '%02d'|format(m % 60) }}m{%- endmacro %}
+<div class="bf-summary-metrics">
+  <div>Clients<strong>{{ s.clients }}</strong><small>{{ s.sites }} site{{ 's' if s.sites != 1 }} · {{ s.stops }} stop{{ 's' if s.stops != 1 }}</small></div>
+  <div>Booked bins<strong>{{ s.booked }}</strong><small>{{ s.totals.deliver.values()|sum }} out · {{ s.totals.collect.values()|sum }} in</small></div>
+  <div>Total distance<strong>{{ '%g km'|format(s.km) if s.km is not none else 'Unknown' }}</strong><small>All depot round trips</small></div>
+  <div>Expected day<strong>{{ duration(s.duration) if not s.issues else 'Incomplete' }}</strong><small>{{ 'Longest parallel run' if s.crews|length > 1 else 'Including depot time' }}</small></div>
+</div>
+{% if s.locked %}<p class="bf-note">Day closed · further bookings are locked.</p>
+{% elif s.baling %}<p class="bf-note">Includes 8 hours of warehouse baling. Check depot availability before adding work.</p>
+{% elif not s.issues %}
+<p class="{{ 'notice error' if s.margin < 0 else 'bf-note' }}"><strong>{{ duration(s.margin|abs) }} {{ 'over' if s.margin < 0 else 'left in' }} the 9-hour planning day</strong> · Allow for the extra driving and handling time of each new stop.</p>
+{% endif %}
+{% if s.issues %}<p class="bf-note"><strong>Estimate incomplete.</strong> {{ duration(s.duration) }} of known work. Spare time cannot be estimated.</p>
+<ul>{% for issue in s.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
+{% if s.visits %}<p>{{ s.visits }} planned {{ 'visit needs an allocation.' if s.visits==1 else 'visits need allocations.' }} The estimated {{ s.totals.visit.values()|sum }} bins count towards time only.</p>{% endif %}
+{% if s.sizes %}
+<table aria-label="Bin quantities by size"><thead><tr><th>Bin size</th><th>Drop off</th><th>Collect</th>{% if s.visits %}<th>Planned only</th>{% endif %}</tr></thead>
+<tbody>{% for size in s.sizes %}<tr><th>{{ size }}</th><td>{{ s.totals.deliver[size] }}</td><td>{{ s.totals.collect[size] }}</td>{% if s.visits %}<td>{{ s.totals.visit[size] }}</td>{% endif %}</tr>{% endfor %}</tbody></table>
+{% elif not s.stops and not s.baling %}<p>No scheduled stops for this state and date.</p>{% endif %}
+{% if s.routes %}
+<h3>Truck runs</h3>
+{% if s.crews|length > 1 and not s.issues %}
+{% for crew in s.crews %}
+<p><strong>{{ crew.name }}</strong> · {{ duration(crew.duration) }} expected{% if not s.locked and not s.baling %} · {{ duration(crew.margin|abs) }} {{ 'over' if crew.margin < 0 else 'left' }}{% endif %}</p>
+{% endfor %}
+{% endif %}
+{% for run in s.routes %}<details>
+  <summary><strong>{{ run.name }}</strong> · {{ run.stops }} stop{{ 's' if run.stops!=1 }} · {{ '%g km'|format(run.km) if run.km is not none else 'Distance unknown' }} · {{ run.basis }}</summary>
+  <p>{{ run.warehouse }} → {{ run.names|join(' → ') }} → {{ run.warehouse }}</p>
+</details>{% endfor %}
+<p><strong>Across all runs</strong> · Driving {{ duration(s.drive) if s.km is not none else 'incomplete' }} · On site {{ duration(s.service) }} · Loading and unloading {{ duration(s.handling) }} · Prep, break and waiting {{ duration(s.allowances) }}</p>
+{% if s.unassigned %}<p class="bf-note">Some stops have no truck assigned. Check their allocation before relying on the forecast.</p>{% endif %}
+<details><summary>How the estimate works</summary>
+<p>Saved calendar order, including pending jobs. Google Maps excludes live traffic. Location estimates use saved coordinates or suburb centres. Appointment delays and extra reloads are not predicted.</p>
+<p>Each stop allows 10 minutes plus 3 per bin. Depot handling allows 20 minutes per trip plus 4 per bin. For exchanges the larger of drop-offs and collections sets handling time. Booked bins count each delivery and collection separately.</p>
+<p>Each run group includes 15 minutes preparation, a 30-minute break and 30 minutes waiting. Separate crews are assumed to work in parallel. This is a planning estimate.</p></details>
+{% endif %}
+{% if not s.locked and not s.baling %}<div class="bf-actions">
+  <a class="button primary" href="{{ url_for('bf_collection_rollout',state=s.state,date=s.date,focus='bins') }}">Plan bin drop-offs</a>
+  <a class="button secondary" href="{{ url_for('bf_new_job',state=s.state,date=s.date,calendar='1') }}">Add allocation</a>
+</div>{% endif %}

@@ -779,11 +779,6 @@ def register_binflow(app, db, require):
                     raise ValueError('Choose a client and depot in the selected calendar state.')
                 if site['state'] != warehouse['state']:
                     raise ValueError('Choose a warehouse in the same state as the client site. Bin pools stay within their state.')
-                if rollout_register:
-                    existing = binflow_rollout.booked_rollouts(db(), site['id']).fetchone()
-                    if existing:
-                        return failure(f"{site['name']} is already booked on {existing['code']}.",
-                                       'bf_collection_rollout', **rollout_register)
                 scheduled = date.fromisoformat(text_field('scheduled_date'))
                 stacking = request.form.getlist('rollout_stacking')
                 if 'yes' in stacking and not empty_delivery:
@@ -841,6 +836,14 @@ def register_binflow(app, db, require):
                 profile, loading = site_plan(db(),site['id'],warehouse['id'],selected_collections,scheduled.isoformat(),
                                             initial_delivery=empty_delivery)
                 if empty_delivery:
+                    # The write lock covers both this balance check and the new slot reservations.
+                    token = request.form.get('rollout_balance')
+                    if token is not None and token != binflow_rollout.balance_token(loading):
+                        raise ValueError('The rollout balance changed. Review the quantities still needed before booking.')
+                    if token is None and rollout_register:
+                        existing = binflow_rollout.booked_rollouts(db(), site['id']).fetchone()
+                        if existing:
+                            raise ValueError(f"{site['name']} is already booked on {existing['code']}. Open the register to book the balance.")
                     # Old open forms may submit serials. Use them only to recover the requested size counts.
                     if any(k.startswith('rollout_qty_') for k in request.form):
                         if selected:
@@ -872,10 +875,12 @@ def register_binflow(app, db, require):
                 if empty_delivery:
                     from binflow_rollout_stock import schedule_slots
                     schedule_slots(db(),jid,selected_deliveries)
+                    balance = sum(r['shortfall'] for r in loading)
+                    outcome = f"{sum(selected_deliveries.values())} booked · {balance} remaining to schedule."
                     if rollout_register:
-                        return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval.",
+                        return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval. {outcome}",
                                        'bf_collection_rollout', **rollout_register)
-                    return success('Empty-bin delivery scheduled, awaiting approval. The driver assigns the bins at the client site.', 'bf_job', job_id=jid)
+                    return success(f'Empty-bin delivery scheduled, awaiting approval. {outcome} The driver assigns the bins at the client site.', 'bf_job', job_id=jid)
                 for direction,b in selected:
                     db().execute('INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g) VALUES(?,?,?,?,?,?)', (jid,b['id'],direction,b['code'],b['size_name'],b['tare_g']))
                     event(b['id'], 'Reserved for collection' if direction == 'collect' else 'Reserved for delivery', jid, b['location_id'], notes=f'Due {scheduled.isoformat()}')
@@ -948,7 +953,7 @@ def register_binflow(app, db, require):
             defaults['collect'].add(collection_request['bin_id'])
         from binflow_calendar_limits import preview
         capacity_preview=preview(db(),allocation_state or (site['state'] if site else ''),plan_date)
-        return render('new_job', booking_trucks=booking_trucks(db(),site['state'],plan_date) if empty_delivery and site else [],section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
+        return render('new_job', rollout_balance=binflow_rollout.balance_token(loading) if empty_delivery else None, booking_trucks=booking_trucks(db(),site['state'],plan_date) if empty_delivery and site else [],section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
                       source_profiles=source_profiles(db(), site['id']) if site else [])
 
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')

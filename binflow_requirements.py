@@ -161,7 +161,7 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
     outgoing, incoming = Counter(), Counter()
     for r in conn.execute('''SELECT b.size_id,i.direction,b.location_id FROM bf_job_bins i
         JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id
-        WHERE j.site_id=? AND j.status='scheduled' AND i.active=1
+        WHERE j.site_id=? AND j.status='scheduled' AND j.approval_status!='rejected' AND i.active=1
         AND (? IS NULL OR j.scheduled_date<=?)''', (site_id,run_date,run_date)):
         if r['direction']=='deliver' and r['location_id'] != site_id:
             incoming[r['size_id']] += 1

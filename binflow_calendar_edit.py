@@ -241,6 +241,21 @@ def register_calendar_edit(app, db, require, now, actor):
     def bf_calendar_edit_data():
         return calendar_weeks_response(db(), editable=True)
 
+    @app.post('/binflow/schedule/day-summary')
+    @require('binflow_office')
+    def bf_day_summary():
+        from flask import render_template
+        from binflow_day_summary import day_summary
+        state = request.form.get('state')
+        if state not in STATES:
+            return jsonify(error='Choose a calendar state.'), 400
+        try:
+            day = checked_day(request.form.get('date')).isoformat()
+            summary = day_summary(db(), state, day)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(html=render_template('binflow/day_summary.html', s=summary))
+
     @app.post('/binflow/schedule/optimise')
     @require('binflow_office')
     def bf_optimise_day():

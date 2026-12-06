@@ -89,7 +89,8 @@ class ManualRolloutTests(unittest.TestCase):
         self.assertEqual(urlsplit(saved.location).path, urlsplit(register).path)
         self.assertEqual(parse_qs(urlsplit(saved.location).query), parse_qs(urlsplit(register).query))
         booked = self.client.get(saved.location).text
-        self.assertIn('>Booked</strong>', booked)
+        self.assertIn('>Part booked</strong>', booked)
+        self.assertIn('Book remaining ', booked)
         self.assertIn('More empties needed', booked)
         self.assertNotIn('Plan empty-bin delivery', booked)
         retry = self.post(link, data, follow=False)
@@ -107,6 +108,29 @@ class ManualRolloutTests(unittest.TestCase):
         saved = self.post(legacy, dict(bare_data,request_key=secrets.token_urlsafe(24)),follow=False)
         self.assertEqual(urlsplit(saved.location).path, urlsplit(register).path)
         self.assertIn('state=QLD', saved.location)
+
+    def test_partial_follow_up_reserves_only_the_balance_and_rejects_a_stale_form(self):
+        self.prepare()
+        self.save_target(3, 2, 3, version=3)
+        url = '/binflow/pickups/new?purpose=empty_delivery&site=3&warehouse=1&date=2026-12-07'
+        def token():
+            return re.search(r'name="rollout_balance" value="([^"]+)"', self.client.get(url).text)[1]
+        def book(day, snapshot, small, large):
+            return self.post(url, dict(purpose='empty_delivery', site_id=3, warehouse_id=1,
+                scheduled_date=day, rollout_balance=snapshot, rollout_qty_1=small, rollout_qty_3=large,
+                request_key=secrets.token_urlsafe(24)))
+        first = token()
+        booked = book('2026-12-07', first, 1, 1)
+        self.assertIn('Book remaining 3', booked.text)
+        self.assertIn('balance changed', book('2026-12-08', first, 1, 0).text)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')), 1)
+        balance = token()
+        self.assertIn('exceed the remaining', book('2026-12-08', balance, 2, 2).text)
+        final = book('2026-12-08', balance, 1, 2)
+        self.assertIn('>Booked</strong>', final.text)
+        self.assertNotIn('Book remaining ', final.text)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_rollout_slots')), 5)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_jobs')), 2)
 
     def test_register_orders_sites_from_assigned_depot_with_unknowns_last(self):
         self.prepare()

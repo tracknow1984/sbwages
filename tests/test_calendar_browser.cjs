@@ -18,7 +18,16 @@ const screenshots = process.env.SBWAGES_SCREENSHOT_DIR || require('node:os').tmp
     const cell=date=>root.locator('td[data-date="'+date+'"]');
     // The national week view must follow a direct move across weeks and survive a fresh load.
     await page.goto(base+'/binflow/collection-calendar?view=week&date=2026-10-26');
+    const daySummary=page.locator('[data-summary-dialog]');
+    assert.equal(await root.locator('[data-day-summary]').count(),7);
+    await cell('2026-10-26').locator('[data-day-summary]').click();
+    await daySummary.locator('[data-summary-state]').selectOption('QLD');
+    await daySummary.getByText('2 sites · 2 stops',{exact:true}).waitFor();
+    await daySummary.locator('[data-summary-close]').click();
     await cell('2026-10-26').locator('.bf-cal-event[data-state="QLD"]').click();
+    await panel.locator('[data-day-summary]').click();
+    await daySummary.getByText('2 sites · 2 stops',{exact:true}).waitFor();
+    await daySummary.locator('[data-summary-close]').click();
     await panel.getByRole('button',{name:'Move date',exact:true}).click();
     await panel.getByText('Choose a different destination date.',{exact:true}).waitFor();
     await panel.locator('[data-whole-day-target]').fill('2026-11-03');

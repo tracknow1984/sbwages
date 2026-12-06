@@ -17,6 +17,25 @@
     let allowed = !save.disabled;
     let pending;
 
+    function preview() {
+      let selected = 0, remaining = 0;
+      for (const row of booking.querySelectorAll('[data-rollout-size]')) {
+        const count = Number(row.querySelector('select')?.value || 0);
+        const left = Number(row.dataset.needed) - count;
+        selected += count;
+        remaining += left;
+        row.querySelector('[data-size-left]').textContent = left;
+      }
+      const result = booking.querySelector('[data-balance-preview]');
+      if (result) result.textContent = selected
+        ? 'Deliver ' + selected + ' this run · ' + remaining + ' remaining to book'
+        : 'Choose at least one bin · ' + remaining + ' remaining to book';
+      save.disabled = !allowed || Boolean(pending) || !selected || date.value !== booking.dataset.previewDate;
+    }
+    booking.addEventListener('change', event => {
+      if (event.target.matches('[data-rollout-size] select')) preview();
+    });
+
     async function refresh() {
       const day = date.value;
       summary.textContent = day ? day.split('-').reverse().join('.') : '—';
@@ -30,7 +49,7 @@
       pending?.controller.abort();
       pending = null;
       if (day === booking.dataset.previewDate) {
-        save.disabled = !allowed;
+        preview();
         status.textContent = '';
         return;
       }
@@ -55,9 +74,11 @@
         if (!next || next.dataset.previewDate !== day) throw Error();
         if (controller.signal.aborted || !date.isConnected || date.value !== day) return;
         const quantities = next.querySelector('[data-rollout-quantities]');
-        for (const input of booking.querySelectorAll('[data-rollout-quantities] input')) {
+        for (const input of booking.querySelectorAll('[data-rollout-size] select')) {
           const replacement = quantities.querySelector('[name="' + input.name + '"]');
-          if (replacement && input.value !== input.defaultValue) replacement.value = input.value;
+          if (replacement && input.selectedIndex > 0) {
+            replacement.value = String(Math.min(Number(input.value), Number(replacement.options[0].value)));
+          }
         }
         const truck = booking.elements.truck_id;
         const choices = next.elements.truck_id;
@@ -81,14 +102,16 @@
         }
         booking.dataset.previewDate = day;
         allowed = !next.querySelector('[data-rollout-save]').disabled;
-        save.disabled = !allowed;
         status.textContent = '';
       } catch (error) {
         if (controller.signal.aborted || !date.isConnected) return;
         status.textContent = 'Could not refresh the site requirements for this date.';
         retry.hidden = false;
       } finally {
-        if (pending?.controller === controller) pending = null;
+        if (pending?.controller === controller) {
+          pending = null;
+          preview();
+        }
       }
     }
     retry.addEventListener('click', refresh);

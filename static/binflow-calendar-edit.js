@@ -294,6 +294,48 @@
     loadSelectedState();
     return;
   }
+  const summary = document.querySelector('[data-summary-dialog]');
+  const region = summary.querySelector('[data-summary-state]');
+  const content = summary.querySelector('[data-summary-body]');
+  const status = summary.querySelector('[data-summary-status]');
+  let summaryRequest;
+  async function showSummary() {
+    summaryRequest?.abort();
+    content.replaceChildren();
+    if (!region.value) {
+      status.textContent = 'Select a state to see its truck runs and the time left in the day.';
+      return;
+    }
+    const controller = new AbortController();
+    summaryRequest = controller;
+    status.textContent = 'Checking bookings and estimating depot round trips…';
+    const form = new FormData();
+    form.set('csrf',root.querySelector('[data-calendar-csrf]').value);
+    form.set('date',summary.dataset.date);
+    form.set('state',region.value);
+    try {
+      const response = await fetch(summary.dataset.url,{method:'POST',body:form,signal:controller.signal,headers:{Accept:'application/json'}});
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok || !result.html) throw Error(result.error || 'Summary unavailable.');
+      status.textContent = '';
+      content.innerHTML = result.html;
+    } catch (error) {
+      if (!controller.signal.aborted) status.textContent = 'Could not load the summary. Close and retry or refresh the calendar.';
+    }
+  }
+  document.querySelectorAll('[data-day-summary]').forEach(button=>button.addEventListener('click',()=>{
+    if (saving || actionPending || moves.length) return say('Save or undo your changes before checking the day summary.',true);
+    const day = button.dataset.daySummary || expanded.day;
+    summary.dataset.date = day;
+    region.value = button.dataset.daySummary ? root.dataset.state : expanded.state;
+    summary.querySelector('h2').textContent = dateLabel(day) + ' ' + day.slice(0,4);
+    summary.showModal();
+    showSummary();
+  }));
+  region.addEventListener('change',showSummary);
+  summary.querySelector('[data-summary-close]').addEventListener('click',()=>summary.close());
+  summary.addEventListener('close',()=>summaryRequest?.abort());
   const optimiseButton = panel.querySelector('[data-day-optimise]');
   optimiseButton.addEventListener('click', async () => {
     if (saving || actionPending || moves.length || !expanded) return;

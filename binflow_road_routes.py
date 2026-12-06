@@ -185,13 +185,14 @@ def round_trip(key, origin, stops):
         return None
     # Each request can have 25 intermediate stops. Continue from the previous
     # endpoint so a long run makes just one final return to the depot.
-    points = [origin, *stops, origin]
+    # Saved geofences can supply precise waypoints instead of a street address.
+    points = [p if isinstance(p, dict) else dict(address=p) for p in (origin, *stops, origin)]
     metres = seconds = 0
     try:
         for start in range(0,len(points)-1,26):
             segment = points[start:start+27]
-            result = call(key,'directions/v2:computeRoutes',dict(origin=dict(address=segment[0]),
-                destination=dict(address=segment[-1]),intermediates=[dict(address=s) for s in segment[1:-1]],
+            result = call(key,'directions/v2:computeRoutes',dict(origin=segment[0],
+                destination=segment[-1],intermediates=segment[1:-1],
                 travelMode='DRIVE',routingPreference='TRAFFIC_UNAWARE',regionCode='AU'),
                 'routes.distanceMeters,routes.duration')
             if not result.get('routes'):

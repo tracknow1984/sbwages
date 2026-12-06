@@ -2,7 +2,7 @@
 {% for key,value in rollout_register.items() %}<input type="hidden" name="register_{{ key }}" value="{{ value }}">{% endfor %}
 {% endmacro %}
 {% block title %}{{ 'Deliver empty bins' if empty_delivery else 'Create a bin allocation' }}{% endblock %}{% block subtitle %}{{ 'Schedule the client, date and quantities by bin size. Drivers scan the physical bins at the warehouse and again at delivery.' if empty_delivery else 'Choose a client site and the exact bins to collect or deliver, then submit for approval.' }}{% endblock %}{% block body %}{% set rollout_date = empty_delivery and site and warehouse and site.state == warehouse.state %}
-{% if empty_delivery %}<script src="{{ url_for('static',filename='binflow-rollout-date.js') }}" defer></script>{% endif %}
+{% if empty_delivery %}<script src="{{ url_for('static',filename='binflow-rollout-date.js',v='balance') }}" defer></script>{% endif %}
 <div data-allocation-content>
 <section class="bf-panel bf-pad"><h2>1. Client site & warehouse</h2>{% if calendar_allocation %}<form method="get" class="bf-filters" data-allocation-state-form><input type="hidden" name="calendar" value="1"><input type="hidden" name="date" value="{{ plan_date }}"><label>State<select name="state" required data-allocation-state><option value="">Choose state</option>{% for state in states %}<option value="{{ state }}" {{ 'selected' if state==allocation_state }}>{{ state }}</option>{% endfor %}</select></label><button class="secondary">Load state clients</button></form>{% endif %}<form method="get" action="{{ url_for('bf_new_job') }}" class="bf-filters">{{ register_fields() }}{% if calendar_allocation %}<input type="hidden" name="calendar" value="1"><input type="hidden" name="state" value="{{ allocation_state }}">{% endif %}{% if purpose %}<input type="hidden" name="purpose" value="{{ purpose }}">{% endif %}{% if collection_request %}<input type="hidden" name="collection_request" value="{{ collection_request.id }}">{% endif %}<label>Client / site<select name="site" required>{% include 'binflow/allocation_site_options.html' %}</select></label><label>Starting depot<select name="warehouse" {{ 'required' if calendar_allocation }} data-allocation-depot><option value="">Choose / use same-state warehouse</option>{% for w in warehouses %}<option value="{{ w.id }}" {{ 'selected' if warehouse and warehouse.id==w.id }}>{{ w.state }} · {{ w.name }} · {{ w.address or 'Depot address pending' }}</option>{% endfor %}</select></label>{% if rollout_date %}
 <input type="hidden" name="date" value="{{ plan_date }}" data-rollout-lookup-date disabled>
@@ -26,10 +26,27 @@
 {% if profile and profile.review_note %}<p>{{ profile.review_note }}</p>{% endif %}
 <div data-rollout-quantities>
 {% for r in loading if r.replaced %}<p class="bf-note"><strong>QLD temporary rollout</strong> · {{ r.replaced }} × 1100 L in the saved allocation. Each outstanding 1100 L converts to 4 × 240 L.{% if r.covered_large %} Already on site or scheduled · {{ r.covered_large }} × 1100 L.{% endif %}</p>{% endfor %}
-{% for r in loading if r.recommended %}<label>{{ r.name }} · quantity to deliver
-<input type="number" required name="rollout_qty_{{ r.size_id }}" min="0" max="{{ r.recommended }}" value="{{ r.recommended }}"></label>
-<p>{{ r.onsite }} on site · {{ r.incoming }} scheduled · {{ r.target }} required · {{ r.available }} available at {{ warehouse.name }}</p>
-{% else %}<p>{{ 'The site target is already covered.' if profile else 'Set this site’s bin requirements before scheduling its first delivery.' }}</p>{% endfor %}</div>
+<input type="hidden" name="rollout_balance" value="{{ rollout_balance }}">
+{% if loading %}
+<p><strong>Total required · {{ loading|sum(attribute='target') }} bins</strong> · {{ loading|sum(attribute='recommended') }} still to book</p>
+{% for r in loading if r.target or r.replaced %}
+<div class="bf-grid three" data-rollout-size data-needed="{{ r.recommended }}">
+  <div><strong>{{ r.name }} · {{ r.target }} required</strong><p>{{ r.onsite }} on site · {{ r.incoming }} scheduled</p></div>
+  {% if r.recommended %}<label>Deliver this run · {{ r.name }}
+    <select name="rollout_qty_{{ r.size_id }}" required>
+      {% for n in range(r.recommended, -1, -1) %}<option value="{{ n }}" {{ 'selected' if n==r.recommended }}>{{ n }}</option>{% endfor %}
+    </select>
+    <small>{{ r.available }} available at {{ warehouse.name }}</small>
+  </label>{% else %}<p>Already covered</p>{% endif %}
+  <div><strong><span data-size-left>0</span> remaining</strong><p>To book on a later run</p></div>
+</div>
+{% endfor %}
+{% if loading|sum(attribute='recommended') %}
+<p class="bf-note" role="status" data-balance-preview>Deliver {{ loading|sum(attribute='recommended') }} this run · 0 remaining to book</p>
+<p>Choose a smaller quantity for a partial drop-off. Book the balance later from the site rollout register.</p>
+{% else %}<p>The site target is already covered.</p>{% endif %}
+{% else %}<p>Set this site’s bin requirements before scheduling its first delivery.</p>{% endif %}
+</div>
 {% if binflow_office %}<a href="{{ url_for('bf_requirements',location_id=site.id) }}">Edit site bin requirements</a>{% endif %}</section>
 {% else %}{% include 'binflow/loading_suggestion.html' %}
 <div class="bf-columns equal">{% for direction,title,description,rows in [('collect','2. Collect from client','Full bins leaving ' ~ site.name,collect),('deliver','3. Deliver empty bins','Plan replacements from ' ~ warehouse.name ~ '. The driver scans each bin from warehouse to truck, then from truck to client.',deliver)] if not empty_delivery or direction=='deliver' %}<section class="bf-panel"><div class="bf-panel-head"><div><h2>{{ title }}</h2><p>{{ description }}</p></div><span class="bf-count" data-selected-count="{{ direction }}">0 selected</span></div><div class="bf-bin-choices">{% for group in rows|groupby('size_name') %}<div class="bf-choice-group" data-group="{{ direction }}-{{ loop.index }}" data-direction="{{ direction }}" data-size-id="{{ group.list[0].size_id }}"><div class="bf-choice-head"><strong>{{ group.grouper }} <small>{{ group.list|length }} available</small></strong><label>Quantity <input type="number" min="0" max="{{ group.list|length }}" value="0" data-quantity></label></div>{% for b in group.list %}<label class="bf-check"><input type="checkbox" name="{{ direction }}" value="{{ b.id }}" data-size-id="{{ b.size_id }}" {{ 'checked' if b.id in defaults[direction] }}><span class="bf-mono">{{ b.code }}</span><span class="bf-status {{ b.status }}">{{ 'Full' if b.status=='full' else ('At client' if direction=='collect' else 'Empty') }}</span></label>{% endfor %}</div>{% else %}<div class="bf-empty"><p>{{ 'No bins currently available at this client site. Select empties to make the initial allocation.' if direction=='collect' else 'No unreserved empty bins at this warehouse. Register bins or finish processing warehouse stock.' }}</p></div>{% endfor %}</div></section>{% endfor %}</div>

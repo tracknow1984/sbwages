@@ -50,7 +50,8 @@ class RolloutScanTests(unittest.TestCase):
         register = '/binflow/collection-calendar/rollout?state=QLD&date='+RUN_DATE
         self.assertIn('QLD temporary 240 L rollout enabled', self.post(register,dict(action='qld_sizes',mode='temporary')).text)
         page=self.client.get('/binflow/pickups/new?purpose=empty_delivery&site=3&warehouse=1').text
-        self.assertIn('name="rollout_qty_1" min="0" max="5" value="5"',page)
+        self.assertIn('<select name="rollout_qty_1"',page)
+        self.assertIn('<option value="5" selected>',page)
         self.assertNotIn('name="rollout_qty_3"',page)
         self.assertIn('exceed the remaining', self.book(3,rollout_qty_3=1).text)
         self.post('/binflow/bins',dict(warehouse_id=1,size_id=1,quantity=2))
