@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import binflow_road_routes as roads
 from binflow_day_optimise import location
+from binflow_calendar_bins import bin_lines, stop_counts
+from binflow_calendar_labels import add_stop_labels
 from binflow_route_calendar import BREAK, DAY_LIMIT, PREP, WAIT, leg
 from binflow_schedule import get_plan, monday
 from binflow_stop_exceptions import closeouts
@@ -22,21 +24,6 @@ def travel(key, places):
     return round(sum(k for _, k in legs), 1), sum(m for m, _ in legs), 'Location estimate'
 
 
-def bin_counts(conn, job):
-    # A scanned rollout slot now has a serial in bf_job_bins. Count it only once.
-    counts = {'collect': Counter(), 'deliver': Counter()}
-    for r in conn.execute("""SELECT direction,size_name,COUNT(*) AS n FROM bf_job_bins
-            WHERE job_id=? AND (active=1 OR delivered_at IS NOT NULL OR picked_up_at IS NOT NULL)
-            GROUP BY direction,size_name""", (job['id'],)):
-        counts[r['direction']][r['size_name']] += r['n']
-    if job['status'] == 'scheduled':
-        for r in conn.execute("""SELECT z.name,COUNT(*) AS n FROM bf_rollout_slots s
-                JOIN bf_sizes z ON z.id=s.size_id WHERE s.job_id=? AND s.item_id IS NULL
-                GROUP BY z.id""", (job['id'],)):
-            counts['deliver'][r['name']] += r['n']
-    return counts
-
-
 def day_summary(conn, state, date):
     week, plan = get_plan(conn, state, monday(date))
     day = next(d for d in plan['days'] if d['date'] == date)
@@ -52,10 +39,14 @@ def day_summary(conn, state, date):
     clients, sites, issues = set(), set(), set()
     routes, latest = [], {}
     visits = baling = stops = 0
-    for item in day['items']:
+    add_stop_labels(conn, day['items'])
+    by_client = []
+    for item, counts in stop_counts(conn, day['items']):
         if item['kind'] == 'baling':
             baling = 480
             latest.clear()
+            continue
+        if counts is None:
             continue
         job = None
         if item['kind']=='job':
@@ -70,18 +61,14 @@ def day_summary(conn, state, date):
         clients.add(('client', row['client_id']) if row.get('client_id') else ('site', site or item['id']))
         sites.add(site or item['id'])
         stops += 1
-        if job:
-            counts = bin_counts(conn, job)
-            for direction, sizes in counts.items():
-                totals[direction].update(sizes)
-            # Existing planner treats an exchange as one bin position handled at both ends.
-            units = max(sum(sizes.values()) for sizes in counts.values())
-        else:
+        by_client.append(dict(name=item.get('calendar_label') or name, code=job['code'] if job else '',
+                              lines=bin_lines(counts)))
+        for direction, sizes in counts.items():
+            totals[direction].update(sizes)
+        if not job:
             visits += 1
-            sizes = Counter({r['name']: r['quantity'] for r in conn.execute("""SELECT z.name,r.quantity
-                FROM bf_site_requirements r JOIN bf_sizes z ON z.id=r.size_id WHERE r.location_id=?""", (site,))})
-            totals['visit'].update(sizes)
-            units = sum(sizes.values())
+        # The larger side of an exchange sets the planner's handling allowance.
+        units = max(sum(sizes.values()) for sizes in counts.values())
         if not units:
             issues.add('Confirm bin quantities for ' + name)
         depot = (job['warehouse_id'] if job else row.get('warehouse_id')) or (depots[0] if len(depots)==1 else None)
@@ -145,7 +132,7 @@ def day_summary(conn, state, date):
                           duration=total, margin=DAY_LIMIT-total))
     duration = max((c['duration'] for c in crews), default=baling)
     sizes = sorted(set().union(*totals.values()))
-    return dict(state=state, date=date, clients=len(clients), sites=len(sites), stops=stops,
+    return dict(state=state, date=date, by_client=by_client, clients=len(clients), sites=len(sites), stops=stops,
                 visits=visits, sizes=sizes, totals=totals, booked=sum(totals['deliver'].values())+sum(totals['collect'].values()),
                 km=round(distance, 1) if all(r['km'] is not None for r in routes) else None,
                 routes=routes, crews=crews, duration=duration, margin=DAY_LIMIT-duration,

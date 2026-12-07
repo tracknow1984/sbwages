@@ -174,7 +174,7 @@ def write_week_revision(conn, row, state, start, plan, action, uid, stamp):
         VALUES(?,?,?,?,?,?)""", (row['id'],revision,action,uid,stamp,json.dumps(snapshot)))
 
 
-def calendar_progress_response(conn):
+def calendar_progress_response(conn, *, editable=False):
     from binflow_schedule import STATES
     from binflow_calendar_progress import progress
     try:
@@ -184,6 +184,9 @@ def calendar_progress_response(conn):
         if not 0 <= (last-first).days <= 41 or state not in ('',*STATES):
             raise ValueError('Choose one calendar month and a valid state.')
         days=progress(conn,first,last,state)
+        if editable:
+            from binflow_calendar_bins import add_stop_bins
+            add_stop_bins(conn, (entry for day in days.values() for entry in day['entries']))
         if not g.get('bf_client'):
             from binflow_stop_exceptions import closeouts
             for (region,day),info in closeouts(conn,first.isoformat(),last.isoformat(),state).items():
@@ -221,7 +224,11 @@ def calendar_weeks_response(conn, editable=False):
                     weeks[-1]['token'] = fingerprint(row,plan)
             first += timedelta(days=7)
         from binflow_calendar_labels import add_stop_labels, plan_items
-        add_stop_labels(conn, (item for week in weeks for item in plan_items(week['plan'])))
+        items = [item for week in weeks for item in plan_items(week['plan'])]
+        add_stop_labels(conn, items)
+        if editable:
+            from binflow_calendar_bins import add_stop_bins
+            add_stop_bins(conn, items)
         return jsonify(weeks=weeks)
     except (ValueError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
@@ -234,7 +241,7 @@ def register_calendar_edit(app, db, require, now, actor):
     @app.get('/binflow/schedule/calendar-progress')
     @require('binflow_office')
     def bf_calendar_progress():
-        return calendar_progress_response(db())
+        return calendar_progress_response(db(), editable=True)
 
     @app.get('/binflow/schedule/calendar-data')
     @require('binflow_office')

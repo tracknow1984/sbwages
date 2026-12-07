@@ -21,6 +21,13 @@ const path = require('node:path');
       await page.locator('[name=username]').fill('admin');
       await page.locator('[name=password]').fill('test-admin-password');
       await page.getByRole('button',{name:'Sign in',exact:true}).click();
+      await page.goto(base+'/binflow/collection-calendar?state=NSW&date=2026-12-07&view=week');
+      await page.locator('td[data-date="2026-12-07"] .bf-cal-mobile-open').tap();
+      const rollout=page.locator('.bf-expanded-stop').filter({hasText:'Alpha NSW'}).locator('.bf-stop-bins');
+      await rollout.getByText('Drop off · 5 bins',{exact:true}).waitFor();
+      assert.match(await rollout.innerText(),/3 × 240 L · 2 × 1100 L/);
+      assert(await rollout.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      if(process.env.SBWAGES_SCREENSHOT_DIR)await rollout.locator('..').screenshot({path:path.join(process.env.SBWAGES_SCREENSHOT_DIR,phone.replaceAll(' ','-')+'-bins.png')});
       await page.goto(base+'/binflow/collection-calendar?view=week&state=QLD&date=2026-11-09');
 
       const root = page.locator('[data-mobile-calendar]');

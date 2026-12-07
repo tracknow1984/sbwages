@@ -20,9 +20,9 @@
 </div>
 {% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='individual-job-1') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='individual-job-1') }}" defer></script>
-<script src="{{ url_for('static',filename='binflow-calendar-progress.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='client-bins-1') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='client-bins-1') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='client-bins-1') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
 <nav class="bf-state-tabs bf-calendar-state-tabs" aria-label="Collection calendar state">

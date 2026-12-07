@@ -38,6 +38,43 @@ class DaySummaryTests(unittest.TestCase):
         self.assertEqual(len(payload['intermediates']),1)
         self.assertEqual(before, self.rows('SELECT * FROM bf_schedule_weeks'))
 
+    def test_stop_details_match_progress_and_summary_without_double_counting_scans(self):
+        p = self.prepare_job()
+        self.job(deliver=[2],site=4,legacy=False)
+        p['days'][1]['items'].append(dict(id='job-2',kind='job',job_id=2,time='10:00',notes=''))
+        self.assertEqual(self.save(p,action='approve',driver=self.user()).status_code,200)
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_job_bins SET active=0,delivered_at='now' WHERE job_id=1")
+            conn.execute("INSERT INTO bf_rollout_slots(job_id,size_id,item_id) VALUES(1,1,1)")
+            conn.executemany('INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(1,?)',[(1,),(3,),(3,)])
+            conn.execute("UPDATE bf_job_bins SET direction='collect' WHERE job_id=2")
+            conn.execute('INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(2,3)')
+        saved = self.rows('SELECT * FROM bf_schedule_weeks')
+        qs = '?state=QLD&first=2026-10-27&last=2026-10-27'
+        data = self.client.get('/binflow/schedule/calendar-data'+qs).json['weeks'][0]
+        stops = data['plan']['days'][1]['items']
+        self.assertEqual(stops[0]['bin_lines'],[dict(kind='deliver',label='Drop off',total=4,detail='2 × 240 L · 2 × 1100 L')])
+        self.assertEqual([line['detail'] for line in stops[1]['bin_lines']],['1 × 1100 L','1 × 240 L'])
+        self.assertEqual([line['kind'] for line in stops[1]['bin_lines']],['deliver','collect'])
+        progress = self.client.get('/binflow/schedule/calendar-progress'+qs).json['days']['QLD:2026-10-27']
+        self.assertEqual([s['bin_lines'] for s in stops],[e['bin_lines'] for e in progress['entries']])
+        html = self.summary().json['html']
+        self.assertIn('Drop off · 4 bins · 2 × 240 L · 2 × 1100 L',html)
+        self.assertIn('Collect · 1 bin · 1 × 240 L',html)
+        self.assertEqual(self.rows('SELECT * FROM bf_schedule_weeks'),saved)
+        self.assertEqual(data['token'],self.plan()['plan_token'])
+
+    def test_estimates_use_current_profile_and_cancelled_job_has_no_booked_bins(self):
+        p = self.prepare_job()
+        p['days'][0]['items'] = [dict(id='p2',kind='visit',profile_id=2,time='',notes='')]
+        self.assertEqual(self.save(p,action='approve',driver=self.user()).status_code,200)
+        self.post('/binflow/locations/4/requirements',dict(version=0,quantity_1=3,quantity_2=1,quantity_3=0))
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET status='cancelled' WHERE id=1")
+        days = self.client.get('/binflow/schedule/calendar-data?state=QLD&first=2026-10-26&last=2026-11-01').json['weeks'][0]['plan']['days']
+        self.assertEqual(days[0]['items'][0]['bin_lines'],[dict(kind='visit',label='Estimated',total=4,detail='3 × 240 L · 1 × 660 L')])
+        self.assertNotIn('bin_lines',days[1]['items'][0])
+
     def test_repeated_client_counts_once_multiple_stops_pending_cancelled_and_other_state(self):
         p = self.prepare_job()
         for jid in (2,3):

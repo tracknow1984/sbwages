@@ -30,6 +30,11 @@ if __name__ == '__main__':
         assert fixture.save(target,week='2026-11-16').status_code == 200
         with fixture.connection() as conn:
             conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','2026-10-23')", (RESET_ID,'2026-10-26'))
+        # Mixed-size partial rollout in the NSW week, without serial reservations.
+        fixture.post('/binflow/locations/5/requirements',dict(version=0,quantity_1=8,quantity_2=0,quantity_3=4))
+        fixture.post('/binflow/pickups/new',dict(purpose='empty_delivery',request_key='nsw-calendar-example-20261207',
+                     site_id=5,warehouse_id=2,scheduled_date='2026-12-07',rollout_qty_1=3,rollout_qty_3=2))
+        assert len(fixture.rows('SELECT * FROM bf_rollout_slots')) == 5
         fixture.app.run(host='127.0.0.1', port=5093, debug=False)
     finally:
         fixture.tearDown()

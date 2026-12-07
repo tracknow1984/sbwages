@@ -36,3 +36,13 @@
 #calendar-stop-move p{margin:0;overflow-wrap:anywhere}
 #calendar-stop-move p:empty{display:none}
 #calendar-stop-move [data-move-error]{color:#a72b21}
+.bf-stop-bins{display:grid;gap:5px;margin:9px 0;font-size:13px}
+.bf-stop-bins-row{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;border-radius:7px;padding:8px 10px;background:#e7f5f2;color:#075a54}
+.bf-stop-bins-row[data-bin-direction=collect]{background:#ecf3ff;color:#234c82}
+.bf-stop-bins-row[data-bin-direction=visit]{background:#f1f4f6;color:#455b69}
+.bf-stop-bins-row span{font-weight:600}
+.bf-stop-bins-row strong{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bf-progress-client{min-width:0}
+.bf-progress-client>span{display:block;font-weight:600;margin-top:3px;color:#234c58}
+.bf-client-bin-list ol{padding-left:22px;font-size:14px;line-height:1.5}
+.bf-client-bin-list li{margin:9px 0;overflow-wrap:anywhere}

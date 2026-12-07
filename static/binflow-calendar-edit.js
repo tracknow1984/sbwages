@@ -203,6 +203,18 @@
     if(items.length && items.every(item=>item.bin_rollout)) return items.length+' bin roll-out '+(items.length===1?'stop':'stops');
     return items.length+' scheduled '+(items.length===1?'item':'items');
   }
+  function showBins(card,lines) {
+    const group=el('div',undefined,'bf-stop-bins');
+    for(const line of lines){
+      const row=el('div',undefined,'bf-stop-bins-row');
+      row.dataset.binDirection=line.kind;
+      row.append(el('span',line.label+' · '+line.total+(line.total===1?' bin':' bins')),
+                 el('strong',line.detail));
+      group.append(row);
+    }
+    if(!lines.length)group.append(el('span','Bin quantities to confirm','bf-muted'));
+    card.append(group);
+  }
   function drawPanel() {
     const {state,day:date}=expanded, day=dayAt(state,date), week=weeks.get(identity(state,date));
     document.getElementById('calendar-expanded-title').textContent=dateLabel(date);
@@ -229,7 +241,9 @@
     day.items.forEach((item,n)=>{
       const card=el('article',undefined,'bf-expanded-stop');card.dataset.stopId=item.id;card.dataset.recordText='';
       if (editable && !locked && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
-      card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',stopTitle(item)),el('p',item.address),el('p',item.detail));
+      card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',stopTitle(item)),el('p',item.address));
+      if(item.bin_lines)showBins(card,item.bin_lines);
+      if(item.kind!=='visit' || !item.bin_lines)card.append(el('p',item.detail));
       if(item.notes)card.append(el('p',item.notes));
       list.append(card);
       if (!editable || locked || (day.baling_reserved && item.kind==='baling')) return;

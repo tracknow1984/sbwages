@@ -18,6 +18,13 @@
 <tbody>{% for size in s.sizes %}<tr><th>{{ size }}</th><td>{{ s.totals.deliver[size] }}</td><td>{{ s.totals.collect[size] }}</td>{% if s.visits %}<td>{{ s.totals.visit[size] }}</td>{% endif %}</tr>{% endfor %}</tbody></table>
 {% elif not s.stops and not s.baling %}<p>No scheduled stops for this state and date.</p>{% endif %}
 {% if s.routes %}
+<details class="bf-client-bin-list">
+  <summary><strong>Bins by client</strong> · {{ s.stops }} stop{{ 's' if s.stops != 1 }}</summary>
+  <ol>{% for client in s.by_client %}<li><strong>{{ client.name }}</strong>{% if client.code %} · {{ client.code }}{% endif %}
+    {% for line in client.lines %}<div>{{ line.label }} · {{ line.total }} bin{{ 's' if line.total!=1 }} · {{ line.detail }}</div>
+    {% else %}<div>Bin quantities to confirm</div>{% endfor %}
+  </li>{% endfor %}</ol>
+</details>
 <h3>Truck runs</h3>
 {% if s.crews|length > 1 and not s.issues %}
 {% for crew in s.crews %}
