@@ -1,0 +1,13 @@
+{% set active = p.booking_active %}
+{% set label = 'ACTIVE' if active else 'NON ACTIVE' %}
+{% set editable = not portal_status or 'profiles.edit' in g.client_rights %}
+<td data-label="Client status" id="client-status-{{ p.id }}">
+{% if editable %}<form method="post" action="{{ url_for('bf_portal_profile_status' if portal_status else 'bf_profile_status',pid=p.id) }}{% if request.query_string %}?{{ request.query_string.decode('ascii') }}{% endif %}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="version" value="{{ p.version }}">
+  <input type="hidden" name="active" value="{{ 0 if active else 1 }}">
+{% endif %}
+<button type="submit" class="bf-profile-light {{ 'enabled' if active else 'disabled' }}" aria-pressed="{{ 'true' if active else 'false' }}"
+ aria-label="{{ p.customer_site }} · {{ label }}{% if editable %} · Click to {{ 'deactivate' if active else 'activate' }}{% endif %}" {% if not editable %}disabled{% endif %}><span aria-hidden="true"></span>{{ label }}</button>
+{% if editable %}</form>{% endif %}
+</td>

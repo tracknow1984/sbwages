@@ -14,6 +14,8 @@
 {% endmacro %}
 {% macro state_select(name,label) %}<label>{{ label }}<select name="{{ name }}" required><option value="">Select state</option>{% for state in regions %}<option {{ 'selected' if places.get(values.get(name),('',''))[1]==state }}>{{ state }}</option>{% endfor %}</select></label>{% endmacro %}
 {% block transfer_content %}
+{% if reissue %}<div class="bf-panel bf-pad"><h2>Reissue IT-{{ '%06d'|format(reissue.id) }}</h2>
+<p>Check dates, details and pricing. The new job goes to Awaiting confirmation. Add a fresh PO once confirmed.</p></div>{% endif %}
 <a href="{{ transfer_url('calendar',external) }}">← Transfer calendar</a>
 <section class="bf-panel bf-pad"><h2>{{ 'Modify load' if row and not external else 'Review booking details' if row else 'Request a transfer' }}</h2>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
@@ -43,7 +45,7 @@
   {{ entry('email','Booking confirmation email',true,'email') }}
   <label><span data-goods-label>{{ 'Goods and quantities' if bulk_only or values.handling=='bulk' else 'Load notes (optional)' }}</span><textarea rows="3" name="goods" maxlength="4000" placeholder="e.g. 24 pallets of mixed textiles" {{ 'required' if bulk_only or values.handling=='bulk' }}>{{ values.get('goods','') }}</textarea></label>
   {% if row and not external %}<label>Reason for modification<textarea name="reason" rows="2" maxlength="1000" required>{{ request.form.get('reason','') }}</textarea></label>{% if row.locked_at and not row.bulk_dispatched_at %}<p class="bf-muted">Changes before dispatch return the booking to awaiting confirmation. The purchase order stays attached.</p>{% endif %}{% endif %}
-  <button type="submit" class="primary">{{ 'Save changes' if row else 'Submit transfer request' }}</button>
+  <button type="submit" class="primary">{{ 'Save changes' if row else 'Reissue job' if reissue else 'Submit transfer request' }}</button>
 </form></section><script src="{{ url_for('static',filename='binflow-interstate.js') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-address-search.js') }}" defer></script>
 {% endblock %}

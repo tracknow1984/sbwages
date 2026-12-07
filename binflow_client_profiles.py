@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS bf_client_profile_imports (
 def migrate(conn):
     conn.executescript(SCHEMA)
     schedules.migrate(conn)
+    if 'booking_active' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_client_site_profiles)')}:
+        conn.execute('ALTER TABLE bf_client_site_profiles ADD COLUMN booking_active INTEGER NOT NULL DEFAULT 1 CHECK(booking_active IN (0,1))')
     if 'driver_instructions' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_client_site_profiles)')}:
         conn.execute("ALTER TABLE bf_client_site_profiles ADD COLUMN driver_instructions TEXT NOT NULL DEFAULT ''")
 
@@ -351,7 +353,36 @@ def update_site(conn, profile, values, lid, stamp, who):
     activate_pending(conn, profile['id'], stamp, who)
 
 
+def require_active_site(conn, site_id):
+    if conn.execute('SELECT 1 FROM bf_client_site_profiles WHERE location_id=? AND booking_active=0', (site_id,)).fetchone():
+        raise ValueError('This client is non active. Reactivate the client profile before booking.')
+
+
+def set_booking_status(conn, pid, who, stamp, endpoint):
+    desired = request.form.get('active')
+    if desired not in ('0','1'):
+        abort(400)
+    conn.execute('BEGIN IMMEDIATE')
+    row = conn.execute('SELECT * FROM bf_client_site_profiles WHERE id=?', (pid,)).fetchone()
+    if not row:
+        abort(404)
+    if request.form.get('version', type=int) != row['version']:
+        abort(409, 'This profile has changed. Refresh the register and check its status.')
+    conn.execute('INSERT INTO bf_client_profile_history(profile_id,snapshot,changed_at,changed_by) VALUES(?,?,?,?)',
+                 (pid, json.dumps(dict(row)), stamp, who))
+    conn.execute("""UPDATE bf_client_site_profiles SET booking_active=?,version=version+1,
+                    updated_at=?,updated_by=? WHERE id=?""",(int(desired),stamp,who,pid))
+    conn.commit()
+    return redirect(url_for(endpoint) +
+                    ('?' + request.query_string.decode('ascii') if request.query_string else '') + f'#client-status-{pid}')
+
+
 def register_profiles(app, db, require, render, now, actor):
+    @app.post('/binflow/client-profiles/<int:pid>/status')
+    @require('binflow_office')
+    def bf_profile_status(pid):
+        return set_booking_status(db(), pid, actor(), now(), 'bf_client_profiles')
+
     app.jinja_env.globals.update(schedule_form_state=schedules.form_state, schedule_options=schedules.OPTIONS,
                                  schedule_weekdays=schedules.DAYS, profile_schedule=schedules.stored)
     @app.get('/binflow/client-profiles')

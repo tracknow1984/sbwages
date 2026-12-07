@@ -69,10 +69,10 @@
 .bf-portal:has(.bf-client-register),.bf-portal:has(.bf-portal-calendar) {max-width:1540px}
 .bf-directory-filters {flex-wrap:wrap}
 .bf-portal .bf-client-register table {table-layout:fixed;width:100%;white-space:normal}
-.bf-client-register thead th:first-child {width:20%}
+.bf-client-register thead th:first-child {width:10%}
 .bf-client-register thead th:nth-child(2) {width:20%}
-.bf-client-register thead th:nth-child(3) {width:23%}
-.bf-client-register thead th:nth-child(6) {width:10%}
+.bf-client-register thead th:nth-child(3) {width:18%}
+.bf-client-register thead th:nth-child(7) {width:10%}
 .bf .bf-client-register tbody th,.bf .bf-client-register td {padding:.85rem .7rem;border-bottom:1px solid #dce5ed;background:transparent;font-size:.87rem;text-transform:none;letter-spacing:normal;font-weight:400;vertical-align:top;color:#18344d;white-space:normal;overflow-wrap:anywhere}
 .bf-client-register tbody tr:nth-child(even) {background:#f6f9fc}
 .bf-client-register tbody th>a:first-child {font-weight:700}
@@ -93,7 +93,11 @@
 .bf-client-month td>a {display:flex;align-items:center;flex-wrap:wrap;gap:.2rem;min-height:2rem;text-decoration:none;font-weight:700}
 .bf-client-count {padding:.1rem .35rem;border-radius:1rem;background:#e1eff4;color:#17495c;font-size:.75rem}
 .bf-client-month-stop {display:block;overflow-wrap:anywhere;line-height:1.25;margin:.25rem 0}
-@media(max-width:600px){.bf-client-month .bf-client-month-stop {display:none}}
+.bf-client-month-agenda{display:none}
+@media(max-width:600px){
+ .bf-client-month .bf-client-month-stop {display:none}
+ .bf-client-month-agenda{display:grid;gap:.6rem;margin-top:1rem;white-space:normal;overflow-wrap:anywhere}
+}
 
 /* Shared type scale for both client directory registers. */
 .bf .bf-client-directory-page {font-family:inherit;font-size:14px;line-height:1.45}

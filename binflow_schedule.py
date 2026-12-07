@@ -216,12 +216,16 @@ def clean_plan(conn, raw, original, state, start, week_id):
                     raise ValueError('A selected job is unavailable. Reload and review the schedule.')
                 if job['schedule_week_id'] and job['schedule_week_id']!=week_id:
                     raise ValueError('This job belongs to another saved week. Remove it there before adding it here.')
+                if not any(i.get('job_id')==jid for i in old_days[expected]['items']):
+                    from binflow_client_profiles import require_active_site
+                    require_active_site(conn,job['site_id'])
                 value=job_item(job,key)
             elif kind=='visit':
                 pid=item.get('profile_id')
-                if type(pid)!=int or pid not in people or pid in visit_ids:
+                existing = next((i for i in old_days[expected]['items'] if i['id']==key and i.get('profile_id')==pid), None)
+                if type(pid)!=int or (pid not in people and not existing) or pid in visit_ids:
                     raise ValueError('Choose a current client in this state, once per day.')
-                visit_ids.add(pid);value=visit_item(people[pid],key)
+                visit_ids.add(pid);value=visit_item(people[pid],key) if pid in people else dict(existing)
             elif kind=='baling':
                 baling+=1
                 if baling>1: raise ValueError('Only one baling block is needed per day.')
@@ -432,6 +436,7 @@ def register(app,db,access,require,render,now,actor):
         from binflow_route_calendar import clients
         people=[visit_item(p,'') for p in clients(db()) if p['id'] and p['state']==state]
         candidates=[job_item(j) for j in db().execute("""SELECT j.*,NOT EXISTS (SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS delivery_only FROM bf_jobs j WHERE state=? AND status='scheduled'
+             AND NOT EXISTS(SELECT 1 FROM bf_client_site_profiles cp WHERE cp.location_id=j.site_id AND cp.booking_active=0)
             AND approval_status!='rejected' AND (schedule_week_id IS NULL OR schedule_week_id=?) ORDER BY scheduled_date,id""",(state,row['id'] if row else 0))]
         history=db().execute('''SELECT h.revision,h.action,h.created_at,u.first_name||' '||u.last_name actor
             FROM bf_schedule_history h JOIN users u ON u.id=h.actor_id WHERE week_id=? ORDER BY h.revision DESC''',

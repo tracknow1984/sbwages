@@ -222,6 +222,8 @@ def calendar_data(conn,start,end,state=''):
     from binflow_rollout import state_starts
     starts = state_starts(conn)
     profiles=profile_rows(conn,state);by_id={p['id']:p for p in profiles}
+    inactive={r[0] for r in conn.execute('SELECT location_id FROM bf_client_site_profiles WHERE booking_active=0')}
+    profiles=[p for p in profiles if p['id'] not in inactive]
     jobs=conn.execute('''SELECT j.*,
         EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') AS collects,
         EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND (i.loaded_at IS NOT NULL OR i.picked_up_at IS NOT NULL)) AS moved
@@ -315,6 +317,9 @@ def register_collections(app,db,access,require,render,success,now,actor):
                 (start.isoformat(),end.isoformat(),data['selected'],data['selected'])):
             dropoffs.setdefault(row['day'],[]).append(row)
         hours=warehouse_hours.calendar_hours(db(),start,end,data['selected'])
+        if request.args.get('export')=='excel':
+            from binflow_calendar_export import download
+            return download(db(),data,hours=hours,dropoffs=dropoffs,office=True)
         return render(template, warehouse_hours=hours, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])

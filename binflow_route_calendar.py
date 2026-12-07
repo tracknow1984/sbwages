@@ -55,7 +55,7 @@ def clients(conn):
         "SELECT profile_id,reviewed_at FROM bf_client_site_requests WHERE status='approved'")}
     profiles = []
     for r in register_rows(conn):
-        if r['archived']:
+        if r['archived'] or not r['booking_active']:
             continue
         p = dict(r)
         p.update(profile_id=p['id'], id=p['location_id'], name=p['customer_site'], client_name=p['group_name'],
@@ -488,6 +488,13 @@ def view_data(conn, start, end, state):
         if awaiting:
             backlog.append(dict(start=week['start'], items=awaiting))
     add_stop_labels(conn, calendar_items)
+    for entries in events.values():
+        for entry in entries:
+            day = entry['day']
+            for stop in day['calendar_stops']:
+                if not stop.get('job_id'):
+                    stop['driver_name'] = entry['group'].get('driver_name') or 'Unassigned'
+            day['drivers'] = list(dict.fromkeys(i['driver_name'] for i in day['calendar_stops'] if i.get('kind')!='baling'))
     grid = [[start+timedelta(days=n+d) for d in range(7)] for n in range(0,(end-start).days+1,7)]
     return dict(route_weeks=weeks, route_clients=filtered, route_start=START,
                 calendar_weeks=grid, calendar_events=events, calendar_backlog=backlog, client_cycles=cycles,

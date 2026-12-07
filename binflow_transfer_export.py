@@ -18,7 +18,7 @@ GROUPS = (
         ('reference', 'Transfer ID', 17), ('status', 'Status', 18),
         ('pickup_date', 'Pickup date', 16), ('delivery_date', 'Delivery date', 16),
         ('billing_name', 'Billing client', 29), ('client_name', 'Client on booking', 29),
-        ('job_type', 'Job type', 18), ('vehicle', 'Vehicle', 19))),
+        ('job_type', 'Job type', 18), ('vehicle', 'Vehicle', 19), ('driver_name', 'Driver full name', 30))),
     ('Pickup', (
         ('origin_name', 'Pickup location', 24), ('origin_state', 'Pickup state', 15),
         ('pickup_company', 'Pickup company', 27), ('pickup_address', 'Pickup address', 44),
@@ -95,7 +95,7 @@ def booking_values(booking, places):
 
 
 def collection_values(collection):
-    return dict(reference=f"AC-{collection['id']}", status=collection['status'],
+    return dict(reference=f"AC-{collection['id']}", status=collection['status'], driver_name='Unassigned',
                 pickup_date=date.fromisoformat(collection['collection_date']), billing_name=collection['account'],
                 client_name=collection['client'], job_type='Adhoc collection', pickup_company=collection['site'],
                 pickup_address=collection['address'], origin_state=collection['state'],
@@ -103,7 +103,7 @@ def collection_values(collection):
                                 for item in collection['lines']))
 
 
-def monthly_workbook(bookings, chosen, places, external, brand='BinFlow', *, collections=()):
+def monthly_workbook(bookings, chosen, places, external, brand='BinFlow', *, collections=(), period_label=None):
     book = Workbook()
     sheet = book.active
     sheet.title = 'All Transfers'
@@ -113,7 +113,7 @@ def monthly_workbook(bookings, chosen, places, external, brand='BinFlow', *, col
     columns = [column for _, group in groups for column in group]
     sheet.merge_cells('A1:H1')
     title = sheet['A1']
-    title.value = f'{brand}  /  All Transfers  /  {chosen:%B %Y}'
+    title.value = f'{brand}  /  All Transfers  /  ' + (period_label or chosen.strftime('%B %Y'))
     title.font = Font(name='Calibri', size=18, bold=True, color='173650')
     sheet.row_dimensions[1].height = 36
     sheet.merge_cells('A2:H2')
@@ -154,7 +154,7 @@ def monthly_workbook(bookings, chosen, places, external, brand='BinFlow', *, col
                 cell.number_format = FORMATS[key]
             cell.alignment = Alignment(vertical='top', wrap_text=True)
 
-    sheet['A2'] = f'{count:,} transfer{"s" if count != 1 else ""}  ·  All states  ·  Pickup or delivery in {chosen:%B %Y}'
+    sheet['A2'] = f'{count:,} transfer{"s" if count != 1 else ""}  ·  ' + (period_label or f'All states  ·  Pickup or delivery in {chosen:%B %Y}')
     last_column = get_column_letter(len(columns))
     area = f'A4:{last_column}{4 + count}'
     if count:

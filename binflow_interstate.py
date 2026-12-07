@@ -5,7 +5,6 @@ import json
 import secrets
 import smtplib
 import sqlite3
-from calendar import monthrange
 from collections import defaultdict
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -105,6 +104,15 @@ def migrate(conn):
             CHECK(length(trim(number))>0 OR document IS NOT NULL),
             CHECK((document IS NULL AND filename IS NULL AND mime_type IS NULL)
                OR (length(document)>0 AND filename IS NOT NULL AND mime_type IS NOT NULL)));
+        CREATE TABLE IF NOT EXISTS bf_reissued_bookings (
+            original_id INTEGER PRIMARY KEY REFERENCES bf_interstate_bookings(id),
+            replacement_id INTEGER UNIQUE NOT NULL REFERENCES bf_interstate_bookings(id),
+            created_at TEXT NOT NULL, created_by TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS bf_po_archive (
+            booking_id INTEGER NOT NULL REFERENCES bf_interstate_bookings(id),
+            number TEXT NOT NULL, filename TEXT, mime_type TEXT, document BLOB, revision INTEGER NOT NULL,
+            updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, removed_at TEXT NOT NULL, removed_by TEXT NOT NULL,
+            PRIMARY KEY(booking_id,revision));
         CREATE INDEX IF NOT EXISTS bf_interstate_pickups ON bf_interstate_bookings(pickup_date);
         CREATE INDEX IF NOT EXISTS bf_interstate_deliveries ON bf_interstate_bookings(delivery_date);
         CREATE TABLE IF NOT EXISTS bf_interstate_manifests (
@@ -369,16 +377,22 @@ def register(app, db, access, require, render, client_access, now, actor):
         if external:
             scope += ' AND b.account_id=?'
             args += (g.bf_client['id'],)
-        dispatch_fields = dispatch_join = ''
+        dispatch_fields = ''
         if not external:
             dispatch_fields = """,d.event AS handoff_event,d.target AS handoff_target,d.recipient AS handoff_recipient,
                 d.status AS send_status,d.sent_at AS handed_at,d.decision AS dispatch_decision,d.decided_at"""
-            dispatch_join = """LEFT JOIN bf_load_dispatches d ON d.id=(
-                SELECT MAX(k.id) FROM bf_load_dispatches k WHERE k.booking_id=b.id)"""
+        dispatch_join = """LEFT JOIN bf_load_dispatches d ON d.id=(
+                SELECT MAX(k.id) FROM bf_load_dispatches k WHERE k.booking_id=b.id)
+                LEFT JOIN users driver ON d.target='driver:'||driver.id"""
         select = f"""SELECT b.*, COALESCE(a.name,b.client_name) AS billing_name,
                        t.status AS manifest_status, t.code AS manifest_code, m.expected_bales, changes.id AS date_change_id,
                        po.booking_id IS NOT NULL AS po_received, po.number AS po_number, po.filename AS po_filename, po.mime_type AS po_mime_type,
-                       pod.signed_at AS pod_signed_at
+                       pod.signed_at AS pod_signed_at,
+                       CASE WHEN b.locked_at IS NOT NULL AND b.cancelled_at IS NULL
+                           AND d.event IN ('Assigned','Updated','Reassigned') AND COALESCE(d.decision,'')!='denied'
+                           THEN CASE WHEN d.target LIKE 'supplier:%' THEN 'External supplier'
+                                ELSE COALESCE(NULLIF(trim(driver.first_name||' '||driver.last_name),''),'Unassigned') END
+                           ELSE 'Unassigned' END AS driver_name
                        {dispatch_fields}
                 FROM bf_interstate_bookings b LEFT JOIN bf_client_accounts a ON a.id=b.account_id
                 {dispatch_join}
@@ -394,31 +408,34 @@ def register(app, db, access, require, render, client_access, now, actor):
             return adhoc.requests_for(db(), account_id=g.bf_client['id'] if external else None,
                                       state=region,calendar_period=(first,last))
 
-        if request.args.get('export') == 'month':
+        start,end,previous,following,title,weeks = calendar_period(chosen,view)
+        whole_month=request.args.get('export')=='month'
+        if state and not whole_month:
+            points = [key for key,(_,region) in PLACES.items() if region==state]
+            marks = ','.join('?' for _ in points)
+            scope += f' AND (origin IN ({marks}) OR destination IN ({marks}))'
+            args += (*points,*points)
+        if vehicle_filter and not whole_month:
+            scope += " AND COALESCE(b.vehicle,'')=?"
+            args += ('' if vehicle_filter == 'unassigned' else vehicle_filter,)
+        if request.args.get('export') in ('month','excel'):
+            from binflow_calendar_export import bounds
             from binflow_transfer_export import monthly_workbook
-            first = chosen.replace(day=1).isoformat()
-            last = chosen.replace(day=monthrange(chosen.year, chosen.month)[1]).isoformat()
+            first,last=(d.isoformat() for d in bounds(chosen,'month' if whole_month else view))
+            label=None if whole_month else f"{first} – {last} · {state or 'All states'} · {vehicle_filter or 'All vehicles'}"
+            extras = approved_collections(first,last,region='' if whole_month else state) if whole_month or vehicle_filter in ('','unassigned') else []
             bookings = db().execute(select + """ WHERE
                 (b.pickup_date BETWEEN ? AND ? OR b.delivery_date BETWEEN ? AND ?)""" + scope +
                 ' ORDER BY b.pickup_date,b.delivery_date,b.id', (first,last,first,last,*args))
             records = (dict(b, status=booking_status(b, b['manifest_status'], b['date_change_id'])) for b in bookings)
             brand = 'SBTX' if sbtx.is_sbtx() else 'BinFlow'
             response = send_file(monthly_workbook(records, chosen, PLACES, external, brand,
-                                                  collections=approved_collections(first,last)),
-                                 download_name=f"{brand}-All-Transfers-{chosen:%Y-%m}.xlsx",
+                                                  collections=extras, period_label=label),
+                                 download_name=f"{brand}-All-Transfers-{chosen:%Y-%m}.xlsx" if whole_month else f"{brand}-Transfers-{first}-{last}.xlsx",
                                  mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                  as_attachment=True)
             response.cache_control.no_store = True
             return response
-        start,end,previous,following,title,weeks = calendar_period(chosen,view)
-        if state:
-            points = [key for key,(_,region) in PLACES.items() if region==state]
-            marks = ','.join('?' for _ in points)
-            scope += f' AND (origin IN ({marks}) OR destination IN ({marks}))'
-            args += (*points,*points)
-        if vehicle_filter:
-            scope += " AND COALESCE(b.vehicle,'')=?"
-            args += ('' if vehicle_filter == 'unassigned' else vehicle_filter,)
         vehicle_order = "CASE b.vehicle WHEN 'RIGID' THEN 1 WHEN 'SEMI TRAILER' THEN 2 WHEN 'B-DOUBLE' THEN 3 ELSE 4 END"
         limits = (start.isoformat(),end.isoformat())
         rows = db().execute(select+""" WHERE b.locked_at IS NOT NULL
@@ -496,17 +513,55 @@ def register(app, db, access, require, render, client_access, now, actor):
         db().execute("""UPDATE bf_rental_invoices SET status='cancelled',error='Booking changed before issue'
             WHERE booking_id=? AND status='preview'""",(before['id'],))
 
-    def form_page(external, row=None):
+    def team_access():
+        return not sbtx.is_sbtx() and g.get('client_site_approval') and 'bookings.edit' in g.client_rights
+
+    def invoice_locked(bid):
+        return bool(db().execute("""SELECT 1 FROM bf_rental_invoices WHERE booking_id=?
+            AND status IN ('sending','created','uncertain')
+            UNION ALL SELECT 1 FROM bf_auto_claims WHERE source='transfer:'||?""",(bid,bid)).fetchone())
+
+    def protected(bid):
+        return invoice_locked(bid) or db().execute(
+            'SELECT 1 FROM bf_transfer_pods WHERE booking_id=? AND signed_at IS NOT NULL',(bid,)).fetchone()
+
+    def replacement(bid):
+        return db().execute('SELECT replacement_id FROM bf_reissued_bookings WHERE original_id=?',(bid,)).fetchone()
+
+    def reissue_source(bid):
+        if not team_access() or 'bookings.add' not in g.client_rights:
+            abort(403)
+        source=booking(bid,True)
+        manifest=current_manifest(bid)
+        if (not source['cancelled_at'] or source['bulk_dispatched_at'] or source['bulk_delivered_at']
+                or protected(bid) or manifest and manifest['status'] in ('loading','transit','received','handed_over')):
+            abort(409,'Only cancelled jobs without started work or billing can be reissued.')
+        return source
+
+    @app.route('/binflow/client/interstate-transfers/<int:bid>/reissue',methods=['GET','POST'])
+    @client_access
+    def bf_client_reissue(bid):
+        source=reissue_source(bid)
+        linked=replacement(bid)
+        if linked:
+            return redirect(details_url(linked['replacement_id'],True))
+        return form_page(True,reissue=source)
+
+    def form_page(external, row=None, reissue=None):
         values = dict(row) if row else dict(job_type='internal',handling='bulk' if external else 'scanned',client_name=g.bf_client['name'] if external else '')
+        if reissue:
+            values=dict(reissue)
+            if reissue['rigid_hours_units'] is not None:
+                values['hours']=f"{reissue['rigid_hours_units']/100:g}"
         aid = g.bf_client['id'] if external else (row['account_id'] if row else None)
         payers = []
         can_assign = not aid and can_manage_binflow(g.user)
         if sbtx.is_sbtx():
             can_assign = not row or not row['locked_at'] or not row['origin']
         if not external and can_assign:
-            account_scope = ""
+            account_scope = " AND id NOT IN (SELECT account_id FROM bf_invoice_readers)"
             if sbtx.is_sbtx():
-                account_scope = ''' AND EXISTS (SELECT 1 FROM bf_client_permissions p, json_each(p.rights) r
+                account_scope += ''' AND EXISTS (SELECT 1 FROM bf_client_permissions p, json_each(p.rights) r
                     WHERE p.account_id=bf_client_accounts.id AND r.value='sbtx.view')'''
             payers = db().execute('SELECT id,name FROM bf_client_accounts WHERE active=1' +
                                   account_scope + ' ORDER BY name,id').fetchall()
@@ -535,7 +590,7 @@ def register(app, db, access, require, render, client_access, now, actor):
             if row and row['vehicle']=='RIGID' and row['rigid_hours_units'] is None:
                 legacy_route = (PLACES[row['origin']][1],PLACES[row['destination']][1])
             hourly, bps = freight.rigid_terms(db(), aid, previous_terms)
-            return page('interstate_form',external,values=values,key=key,row=row,error=error,rates=rate_card(db()),
+            return page('interstate_form',external,reissue=reissue,values=values,key=key,row=row,error=error,rates=rate_card(db()),
                         hourly=hourly,bps=bps,minimum=freight.MIN_RIGID_HOURS,
                         booking_vehicles=('RIGID', *freight.MATRIX_VEHICLES),
                         legacy_route=legacy_route,billing_name=billing_name,payers=payers,payer_id=aid,
@@ -565,6 +620,12 @@ def register(app, db, access, require, render, client_access, now, actor):
                         data['client_notes']=notes
                 conn = db()
                 conn.execute('BEGIN IMMEDIATE')
+                if reissue:
+                    reissue=reissue_source(reissue['id'])
+                    linked=replacement(reissue['id'])
+                    if linked:
+                        conn.rollback()
+                        return redirect(details_url(linked['replacement_id'],True))
                 route = ':'.join((PLACES[data['origin']][1], PLACES[data['destination']][1], data['vehicle']))
                 data['rigid_hourly_cents'] = None
                 if data['rigid_hours_units'] is not None:
@@ -622,7 +683,7 @@ def register(app, db, access, require, render, client_access, now, actor):
                     who = g.bf_client['name'] if external else actor()
                     old = conn.execute('SELECT id,account_id,created_by,portal FROM bf_interstate_bookings WHERE request_key=?',(key,)).fetchone()
                     if old:
-                        if old['portal']!=portal_name() or old['account_id']!=aid or old['created_by']!=who:
+                        if reissue or old['portal']!=portal_name() or old['account_id']!=aid or old['created_by']!=who:
                             abort(409)
                         bid = old['id']
                     else:
@@ -631,6 +692,10 @@ def register(app, db, access, require, render, client_access, now, actor):
                         marks = ','.join('?' for _ in data)
                         bid = conn.execute(f'INSERT INTO bf_interstate_bookings(request_key,account_id,created_by,created_at,{columns}) VALUES(?,?,?,?,{marks})',
                                            (key,aid,who,now(),*data.values())).lastrowid
+                        if reissue:
+                            username=g.bf_client['username']
+                            conn.execute('INSERT INTO bf_reissued_bookings VALUES(?,?,?,?)',(reissue['id'],bid,now(),username))
+                            record_change(reissue,'Reissued',f'Replaced by IT-{bid:06d}',username,supersede=False)
                 conn.commit()
                 if row and not external:
                     dispatch.deliver_mail(conn,bid,app.config,now())
@@ -677,6 +742,8 @@ def register(app, db, access, require, render, client_access, now, actor):
             abort(409,'The booking has changed. Reopen it and try again.')
         notice=booking_notice(row,now(),pending_change(bid))
         cancel=request.endpoint=='bf_client_interstate_cancel'
+        if cancel and team_access() and protected(bid):
+            abort(409,'This job already has a signed POD or invoice.')
         try:
             if cancel:
                 reason=office_change_reason()
@@ -684,6 +751,13 @@ def register(app, db, access, require, render, client_access, now, actor):
                     raise ValueError('Cancellation within 24 hours of pickup may incur charges. Please acknowledge this to cancel.')
                 if notice['late']:
                     reason += ' (Client acknowledged possible short-notice cancellation charges.)'
+                if request.form.get('remove_po')=='yes':
+                    if not team_access():
+                        abort(403)
+                    if request.form.get('po_revision',type=int)!=po_revision(bid) or not po_metadata(bid):
+                        abort(409,'The purchase order has changed. Reopen the booking.')
+                    archive_po(bid,g.bf_client['username'])
+                    reason += ' Purchase order removed.'
                 conn.execute('UPDATE bf_interstate_bookings SET cancelled_at=?,locked_at=NULL,locked_by=NULL,version=version+1 WHERE id=?',(now(),bid))
             else:
                 if notice['late']:
@@ -772,7 +846,13 @@ def register(app, db, access, require, render, client_access, now, actor):
             route_options['preferred'] = handoff['target']
         notice = booking_notice(row,now(),change) if not sbtx.is_sbtx() and row['origin'] else None
         client_actions = external and notice and booking_right('edit') in g.client_rights and can_move_dates(row,manifest_status) and manifest_status!='loading'
-        return page('interstate_detail',external,notice=notice,client_actions=client_actions,transfer_pod=transfer_pods.record(db(),bid),handoff=handoff,route_options=route_options,history=history,invoice=invoice,billed=billed,change_error=change_error,
+        team=external and team_access()
+        if team and protected(bid):
+            client_actions=False
+        reissue_allowed=team and 'bookings.add' in g.client_rights and row['cancelled_at'] and not protected(bid) and not row['bulk_dispatched_at'] and not row['bulk_delivered_at'] and manifest_status not in ('loading','transit','received','handed_over')
+        return page('interstate_detail',external,notice=notice,team=team,po_revision=po_revision(bid),
+                    replacement=replacement(bid) if reissue_allowed else None,reissue_allowed=reissue_allowed,
+                    po_locked=team and invoice_locked(bid),client_actions=client_actions,transfer_pod=transfer_pods.record(db(),bid),handoff=handoff,route_options=route_options,history=history,invoice=invoice,billed=billed,change_error=change_error,
                     editable=not row['cancelled_at'] and not has_delivered(row,manifest),b=row,manifest=manifest,status=status,po=po_metadata(bid),
                     po_error=po_error,can_update_booking=can_update_booking(external), change=change,
                     movable=bool(row['delivery_date']) and can_move_dates(row, manifest_status), date_error=date_error,
@@ -839,18 +919,34 @@ def register(app, db, access, require, render, client_access, now, actor):
         dispatch.deliver_mail(conn,bid,app.config,now())
         return redirect(details_url(bid, True))
 
+    def po_revision(bid):
+        current=po_metadata(bid)
+        if current:
+            return current['revision']
+        return db().execute('SELECT COALESCE(MAX(revision)+1,0) FROM bf_po_archive WHERE booking_id=?',(bid,)).fetchone()[0]
+
+    def archive_po(bid,who):
+        db().execute("""INSERT INTO bf_po_archive SELECT booking_id,number,filename,mime_type,document,
+            revision,updated_at,updated_by,?,? FROM bf_interstate_purchase_orders WHERE booking_id=?""",(now(),who,bid))
+        db().execute('DELETE FROM bf_interstate_purchase_orders WHERE booking_id=?',(bid,))
+
     def save_po(bid, external):
         row = booking(bid,external)
         if not can_update_booking(external):
             abort(403)
         if not row['locked_at']:
             abort(409,'A purchase order can be supplied once the booking dates are confirmed.')
+        action=request.form.get('po_action','save')
+        if action!='save' and (action not in ('delete','reissue') or not external or not team_access()):
+            abort(403)
+        if action=='delete' and request.form.get('confirm_delete')!='yes':
+            abort(400,'Confirm deletion of the purchase order.')
         number = request.form.get('po_number','').strip()
         upload = request.files.get('po_file')
         try:
             if len(number)>100 or (number and not number.isprintable()):
                 raise ValueError('Enter a PO number of up to 100 characters on one line.')
-            if not number and not upload:
+            if action!='delete' and not number and not upload:
                 raise ValueError('Enter a PO number or choose a PO file.')
             filename,mime,document = read_document(upload,app.config['DOCUMENT_MAX_BYTES'],verify_contents=True) if upload else (None,None,None)
         except ValueError as error:
@@ -861,11 +957,22 @@ def register(app, db, access, require, render, client_access, now, actor):
         if not booking(bid,external)['locked_at']:
             abort(409,'The dates have changed. Review the booking before updating its purchase order.')
         previous=po_metadata(bid)
-        revision=previous['revision'] if previous else 0
+        if external and team_access() and invoice_locked(bid):
+            abort(409,'This purchase order is linked to an invoice.')
+        revision=po_revision(bid)
         if request.form.get('po_revision',type=int)!=revision:
             conn.rollback()
             return detail(bid,external,'This PO changed. Review the saved details before submitting again.'),409
         who = 'Client login '+g.bf_client['username'] if external else actor()
+        if action!='save':
+            if not previous:
+                abort(409,'This purchase order has already been removed.')
+            archive_po(bid,who)
+            record_change(row,'PO deleted' if action=='delete' else 'PO reissued',
+                          f"Archived PO revision {revision}",who,supersede=False)
+            if action=='delete':
+                conn.commit()
+                return redirect(details_url(bid,external)+'#purchase-order')
         conn.execute("""INSERT INTO bf_interstate_purchase_orders
             (booking_id,number,filename,mime_type,document,revision,updated_at,updated_by)
             VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(booking_id) DO UPDATE SET
@@ -1052,6 +1159,36 @@ def register(app, db, access, require, render, client_access, now, actor):
         db().commit()
         return redirect(details_url(bid,False))
 
+    @app.post('/binflow/interstate-transfers/access/<int:aid>/invoice-reader')
+    @require('binflow_office')
+    def bf_invoice_reader_access(aid):
+        if g.user['role']!='admin':
+            abort(403)
+        conn=db()
+        conn.execute('BEGIN IMMEDIATE')
+        owner=portal.reader_owner(conn,aid)
+        if not owner:
+            abort(404)
+        action=request.form.get('action')
+        password=request.form.get('password','')
+        if action not in ('disable','activate'):
+            abort(400)
+        if action=='activate' and (not owner['active'] or not 12<=len(password)<=200):
+            abort(400,'Check the billing account is enabled and choose a password of 12–200 characters.')
+        stamp=now()
+        who=actor()
+        changed=conn.execute("""UPDATE bf_client_accounts SET active=?,password_hash=?,auth_version=auth_version+1,
+            updated_at=?,updated_by=? WHERE id=? AND auth_version=?""",
+            (int(action=='activate'),generate_password_hash(password if action=='activate' else secrets.token_urlsafe(48)),
+             stamp,who,aid,request.form.get('version',type=int)))
+        if not changed.rowcount:
+            abort(409,'Refresh this login before making another change.')
+        conn.execute("""INSERT INTO bf_client_access_history(account_id,action,scopes,actor,created_at)
+            VALUES(?,?,'[]',?,?)""",(aid,'Invoice reader '+action,who,stamp))
+        conn.commit()
+        flash('Invoice-only login updated.','success')
+        return redirect(url_for('bf_interstate_accounts',_anchor='invoice-reader'),code=303)
+
     @app.route('/sbtx/customers',endpoint='sbtx_accounts',methods=['GET','POST'])
     @app.route('/binflow/interstate-transfers/access',methods=['GET','POST'])
     @require('binflow_office')
@@ -1099,7 +1236,8 @@ def register(app, db, access, require, render, client_access, now, actor):
                 db().rollback()
                 error = str(exc) if isinstance(exc,ValueError) else 'That username is already in use.'
                 attempted = dict(id=request.form.get('account_id',type=int),name=name,username=username,active=request.form.get('active')=='yes')
-        accounts = db().execute("""SELECT a.id,a.name,a.username,a.active,a.created_at,
+        accounts = db().execute("""SELECT a.id,a.name,a.username,a.active,a.created_at,a.auth_version,
+            (SELECT owner_id FROM bf_invoice_readers WHERE account_id=a.id) AS invoice_owner,
             i.account_id IS NOT NULL AS transfer_only FROM bf_client_accounts a
             LEFT JOIN bf_interstate_accounts i ON i.account_id=a.id
             ORDER BY a.created_at DESC,a.id DESC""").fetchall()

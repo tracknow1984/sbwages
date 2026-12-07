@@ -20,7 +20,7 @@
     const node = el('button', text, css); node.type = 'button';
     node.addEventListener('click', action); return node;
   };
-  const stopTitle = item => [item.calendar_label || item.title, item.calendar_reference].filter(Boolean).join(' · ');
+  const stopTitle = item => [item.calendar_label || item.title, item.calendar_reference, item.driver_name && 'Driver · '+item.driver_name].filter(Boolean).join(' · ');
   const iso = date => date.toISOString().slice(0, 10);
   const shift = (day, count) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + count); return iso(d); };
   const monday = day => { const d = new Date(day + 'T12:00:00Z'); return shift(day, -((d.getUTCDay() + 6) % 7)); };

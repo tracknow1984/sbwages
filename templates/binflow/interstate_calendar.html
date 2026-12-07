@@ -14,13 +14,14 @@
 <section class="bf-panel bf-pad"><h2>Awaiting confirmation <small>({{ pending|length }})</small></h2>
 {% for b in pending %}{% set info=previews[b.id] %}
 <a class="it-pending it-awaiting-transfer" {{ preview_link(info) }}>
-  {{ vehicle_tag(b.vehicle) }}<strong>{{ info.billing_name }}</strong><span>{{ reference(b) }} · {{ route(b) }}</span>
+  {{ vehicle_tag(b.vehicle) }}<strong>{{ info.billing_name }}</strong><span>Driver · {{ info.driver_name }}</span><span>{{ reference(b) }} · {{ route(b) }}</span>
   {% if not external %}{{ invoice_badge() }}{% endif %}
   {{ pod_badge(b) }}
   {% if b.date_change_id %}<strong>Date change requested</strong>{% if b.po_received %}{{ po_badge(true) }}{% endif %}{% endif %}
   <span>Pickup {{ b.pickup_date|display_date }} · Delivery {{ b.delivery_date|display_date }}</span>
 </a>{% else %}<p>No pending requests.</p>{% endfor %}</section>
 <div class="it-tools">
+  <a class="button secondary" href="{{ transfer_url('calendar',external,date=chosen,state=state,view=view,vehicle=vehicle_filter,export='excel') }}" data-bf-icon="download">Export Excel</a>
   {% if can_add %}<a class="button primary" href="{{ transfer_url('new',external) }}">{{ 'Request a transfer' if external else 'New transfer booking' }}</a>{% endif %}
   <a class="button secondary" href="{{ transfer_url('calendar',external, date=chosen, export='month') }}" data-bf-icon="download" title="Download all {{ chosen.strftime('%B %Y') }} transfers across all states as an Excel table">Export month</a>
   {% if not external and binflow_office %}<a class="button secondary" href="{{ url_for('bf_invoices',_anchor='transport-drafts') }}">Invoice drafts</a>
@@ -54,9 +55,10 @@
       <td class="{{ 'outside' if view=='month' and day.month!=chosen.month }} {{ 'today' if iso==today }}"><div class="bf-date-heading">{% if view=='week' %}<span class="it-mobile-day">{{ day.strftime('%a') }}</span>{% endif %}{% if can_add %}<a href="{{ transfer_url('new',external,pickup=iso) }}" aria-label="Request pickup on {{ day.strftime('%d %B %Y') }}"><time datetime="{{ iso }}">{{ day.day }}</time></a>{% else %}<time datetime="{{ iso }}">{{ day.day }}</time>{% endif %}</div>
         {% for b in events[iso] %}
           <a class="it-event pickup" data-vehicle="{{ b.vehicle }}" data-po-status="{{ 'received' if b.po_received else 'required' }}"{% if b.status=='Delivered' %} data-delivered="true"{% endif %} {{ preview_link(b) }}>
+            <strong class="it-job-number">{{ reference(b) }}</strong>
             {{ vehicle_tag(b.vehicle) }}
             {% if b.status=='Delivered' %}<span class="it-delivered-badge">Delivered</span>{% endif %}
-            <strong>{{ b.billing_name }}</strong>
+            <strong>{{ b.billing_name }}</strong><span class="bf-calendar-driver">Driver · {{ b.driver_name }}</span>
             {% if b.pickup_company and b.pickup_company!=b.billing_name %}<span>{{ b.pickup_company }}</span>{% endif %}
             <span class="it-card-meta">{{ route(b) }}</span>
             {{ po_badge(b.po_received) }}
@@ -66,12 +68,12 @@
             {% set answer=dispatch_response_label(b.handoff_event,b.handoff_target,b.send_status,b.dispatch_decision) %}
             <span class="it-reply {{ b.dispatch_decision or 'pending' }}" data-dispatch-label {% if not answer %}hidden{% endif %}>{{ answer }}</span>
             {% endif %}
-            {% if view=='week' %}<span class="it-card-meta">{{ reference(b) }}{% if b.status!='Delivered' %} · {{ b.status }}{% endif %}</span>{% endif %}
+            {% if view=='week' and b.status!='Delivered' %}<span class="it-card-meta">{{ b.status }}</span>{% endif %}
           </a>
         {% endfor %}
         {% for collection in collections_by_day[iso] %}
           <details class="it-event pickup" id="adhoc-{{ collection.id }}"><summary>
-            <strong>Adhoc collection · AC-{{ collection.id }}</strong><span>{{ collection.client }}{% if collection.site!=collection.client %} · {{ collection.site }}{% endif %}</span>
+            <strong>Adhoc collection · AC-{{ collection.id }}</strong><span>Driver · Unassigned</span><span>{{ collection.client }}{% if collection.site!=collection.client %} · {{ collection.site }}{% endif %}</span>
           </summary>
           <p>{{ collection.address }} · {{ collection.state }}</p>
           <ul>{% for item in collection.lines %}<li>{{ item.quantity }} × {{ item.size_name ~ ' bin' if item.kind=='Bin' else 'bag' }}</li>{% endfor %}</ul>
@@ -97,7 +99,7 @@
     <p data-reply-field="responded" {% if not b.decided_at %}hidden{% endif %}>{% if b.decided_at %}Responded {{ b.decided_at|display_datetime }}{% endif %}</p>
   </section>
   {% endif %}
-  <div class="it-preview-stops">{% for label,company,address,date,contact,phone in [
+  <p>Driver · {{ b.driver_name }}</p><div class="it-preview-stops">{% for label,company,address,date,contact,phone in [
       ('Pickup',b.pickup_company,b.pickup_address,b.pickup_date,b.pickup_contact,b.pickup_phone),
       ('Delivery',b.delivery_company,b.delivery_address,b.delivery_date,b.delivery_contact,b.delivery_phone)] %}
     <section><h4>{{ label }} · {{ date|display_date }}</h4>{% if company %}<strong>{{ company }}</strong>{% endif %}

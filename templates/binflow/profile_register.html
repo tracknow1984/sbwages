@@ -23,8 +23,9 @@
 <label>Rows per page<select name="per_page">{% for n in (10,20,50) %}<option {{ 'selected' if per_page==n }}>{{ n }}</option>{% endfor %}</select></label>
 </div></form></section>
 <section class="bf-panel"><div class="bf-panel-head bf-profile-results"><h2>{{ register_title }}</h2><span role="status">{{ first }}–{{ last }} of {{ filtered }} matching · {{ total }} total</span></div>
-<div class="bf-profile-table-wrap"><table class="bf-client-profiles{{ ' bf-supplier-profiles' if supplier }}"><thead><tr><th scope="col">{{ site_label }} / Group</th><th scope="col">Address / Suburb / State / Post Code</th><th scope="col">Contact Name / Email / Number</th><th scope="col">Schedule</th><th scope="col">ASIC Required</th><th scope="col">Contact Verified?</th>{% if not supplier %}<th scope="col">Bins</th>{% endif %}<th scope="col"><span class="bf-profile-sr-only">Actions</span></th></tr></thead><tbody>
+<div class="bf-profile-table-wrap"><table class="bf-client-profiles{{ ' bf-supplier-profiles' if supplier }}"><thead><tr>{% if not supplier %}<th scope="col">Client status</th>{% endif %}<th scope="col">{{ site_label }} / Group</th><th scope="col">Address / Suburb / State / Post Code</th><th scope="col">Contact Name / Email / Number</th><th scope="col">Schedule</th><th scope="col">ASIC Required</th><th scope="col">Contact Verified?</th>{% if not supplier %}<th scope="col">Bins</th>{% endif %}<th scope="col"><span class="bf-profile-sr-only">Actions</span></th></tr></thead><tbody>
 {% for p in profiles %}<tr>
+{% if not supplier %}{% set portal_status=false %}{% include 'binflow/profile_status.html' %}{% endif %}
 <td data-label="{{ site_label }} / Group"><strong>{{ p.customer_site }}</strong><small>Group: {{ p.group_name or 'Not assigned' }}</small>{% if p.client_name and p.client_name!=p.customer_site %}<small>Client: {{ p.client_name }}</small>{% endif %}{% if not supplier and not p.location_id %}<small class="bf-profile-review">Site link needed</small>{% endif %}</td>
 <td data-label="Address"><span>{{ p.address or 'Address not provided' }}</span><small>{{ p.suburb or 'Suburb not provided' }}{% if p.state %} · {{ p.state }}{% endif %}{% if p.postcode %} {{ p.postcode }}{% endif %}</small>{% if not p.state or not p.postcode %}<small>{{ 'State not confirmed' if not p.state }}{{ ' · ' if not p.state and not p.postcode }}{{ 'Post Code not provided' if not p.postcode }}</small>{% endif %}</td>
 <td data-label="Contact"><span>{{ p.contact_name or 'Contact not provided' }}</span><small>{{ p.contact_email or 'Email not provided' }}</small><small>{{ p.contact_number or 'Number not provided' }}</small></td>
@@ -35,7 +36,7 @@
 {% endif %}<td data-label="Profile"><div class="bf-actions">
 {% if supplier and bf_is_transport_supplier(p) %}<a class="button secondary" href="{{ url_for('bf_supplier_rates',profile_id=p.id) }}" aria-label="Rate card for {{ p.customer_site }}">Rate card</a>{% endif %}
 {% if can_edit|default(true) %}<a class="button secondary" href="{{ url_for(edit_endpoint,profile_id=p.id) }}" aria-label="Edit profile for {{ p.customer_site }}">Edit</a>{% endif %}</div></td>
-</tr>{% else %}<tr><td colspan="{{ 7 if supplier else 8 }}" class="bf-empty">No profiles match these filters. <a href="{{ clear_url }}">Clear filters</a></td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="{{ 7 if supplier else 9 }}" class="bf-empty">No profiles match these filters. <a href="{{ clear_url }}">Clear filters</a></td></tr>{% endfor %}
 </tbody></table></div>
 <nav class="bf-profile-pagination" aria-label="{{ register_title }} pages"><span>Page {{ page }} of {{ pages }}</span><div class="bf-actions">{% if previous_url %}<a class="button secondary" href="{{ previous_url }}">Previous</a>{% endif %}{% if next_url %}<a class="button secondary" href="{{ next_url }}">Next</a>{% endif %}</div></nav>
 </section>

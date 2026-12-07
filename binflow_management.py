@@ -88,18 +88,20 @@ def calendar(conn, aid, grid, state):
     if not sites:
         return days
     start,end = grid[0][0].isoformat(),grid[-1][0].isoformat()
-    weeks=conn.execute("""SELECT id,plan_json FROM bf_schedule_weeks WHERE status='published'
-        AND week_start BETWEEN ? AND ?"""+(' AND state=?' if state else ''),
+    weeks=conn.execute("""SELECT w.id,w.plan_json,trim(u.first_name||' '||u.last_name) AS driver_name
+        FROM bf_schedule_weeks w LEFT JOIN users u ON u.id=w.driver_id WHERE w.status='published'
+        AND week_start BETWEEN ? AND ?"""+(' AND w.state=?' if state else ''),
         (start,end,state) if state else (start,end)).fetchall()
     if not weeks:
         return days
     week_ids=[w['id'] for w in weeks]
     marks=','.join('?' for _ in week_ids)
-    jobs={r['id']:r for r in conn.execute(f"""SELECT j.*,r.departed_at,
+    jobs={r['id']:r for r in conn.execute(f"""SELECT j.*,r.departed_at,trim(u.first_name||' '||u.last_name) AS driver_name,
           EXISTS(SELECT 1 FROM bf_job_bins b WHERE b.job_id=j.id AND (b.delivered_at IS NOT NULL OR b.picked_up_at IS NOT NULL)) AS started,
           (SELECT n.id FROM bf_jobs n WHERE n.truck_id=j.truck_id AND n.scheduled_date=j.scheduled_date
            AND n.status='scheduled' AND n.schedule_live=1 AND n.approval_status='approved' ORDER BY n.run_order,n.id LIMIT 1) AS active_job
           FROM bf_jobs j JOIN bf_client_site_scope s ON s.site_id=j.site_id AND s.account_id=?
+          LEFT JOIN users u ON u.id=j.driver_id
           LEFT JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=j.scheduled_date
           WHERE j.schedule_week_id IN ({marks}) AND j.schedule_live=1""",(aid,*week_ids))}
     for week in weeks:
@@ -118,7 +120,8 @@ def calendar(conn, aid, grid, state):
                     if job['status']=='cancelled' or job['approval_status']=='rejected':status='cancelled'
                     elif job['status'] in ('collected','received','complete'):status='completed'
                     elif job['driver_arrived_at'] or job['started'] or (job['departed_at'] and job['id']==job['active_job']):status='on_route'
-                days[day['date']]['entries'].append(dict(site=sites[sid]['name'],state=sites[sid]['state'],status=status))
+                days[day['date']]['entries'].append(dict(site=sites[sid]['name'],state=sites[sid]['state'],status=status,
+                    driver_name=(job['driver_name'] if job else week['driver_name']) or 'Unassigned'))
     return days
 
 
@@ -139,15 +142,22 @@ def register(app, db, client_access, now):
         except ValueError:
             abort(400,'Choose a valid calendar date.')
         _,_,previous,following,title,grid = calendar_period(chosen,view)
+        days=calendar(db(),g.bf_client['id'],grid,state)
+        if request.args.get('export')=='excel':
+            from binflow_calendar_export import download
+            return download(db(),dict(chosen=chosen,view=view,selected=state),days=days)
         return render_template('binflow/client_calendar.html',account=g.bf_client,states=STATES,state=state,
             view=view,chosen=chosen,today=today,previous=previous,following=following,title=title,grid=grid,
-            days=calendar(db(),g.bf_client['id'],grid,state))
+            days=days)
 
     @app.get('/binflow/client/local-pickups')
     @client_access
     def bf_client_national():
         from binflow_collections import collection_calendar_view, STATES as calendar_states
         template, data = collection_calendar_view(db(), request.args, now()[:10],default_view='month')
+        if request.args.get('export')=='excel':
+            from binflow_calendar_export import download
+            return download(db(),data)
         return render_template('binflow/'+template+'.html',account=g.bf_client,states=calendar_states,
                                portal_calendar=True, **data)
 

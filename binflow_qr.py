@@ -176,6 +176,8 @@ def register_qr(app,db,access,require,allowed,render,success,failure,now,actor):
                 if pending or booked:
                     return success('A collection is already requested or booked for this bin. Please contact the office for changes.','bf_qr_open',token=token)
                 stamp=now()
+                from binflow_client_profiles import require_active_site
+                require_active_site(db(),b['location_id'])
                 rid=db().execute('''INSERT INTO bf_collection_requests(request_key,bin_id,site_id,client_id,bin_code,requester,contact,preferred_date,notes,created_at,updated_at)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(key,b['id'],b['location_id'],b['client_id'],b['code'],values['requester'],values['contact'],values['preferred_date'],values['notes'],stamp,stamp)).lastrowid
                 request_history(db(),rid,'Public QR collection requested','Public QR request',stamp)

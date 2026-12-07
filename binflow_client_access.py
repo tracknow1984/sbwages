@@ -19,6 +19,7 @@ MODULES = (
     ('requests','Approved-site collection requests',('view',)),
 )
 ENDPOINTS = {
+    'bf_portal_profile_status':'profiles.edit',
     'bf_client_interstate_pod':'bookings.view', 'bf_client_interstate_pod_pdf':'bookings.view',
     'sbtx_client.pod':'sbtx.view', 'sbtx_client.pod_pdf':'sbtx.view',
     'sbtx_client.calendar':'sbtx.view', 'sbtx_client.new_job':'sbtx.add',
@@ -29,7 +30,7 @@ ENDPOINTS = {
     'bf_client_decomm_edit':'decomm.edit',
     'bf_client_communications':'communications.view', 'bf_client_message_attachment':'warehouses.view',
     'bf_client_dropoffs':'warehouses.view', 'bf_client_warehouses':'warehouses.view', 'bf_client_warehouse_chat':'warehouses.view',
-    'bf_client_booking_details':'bookings.edit','bf_client_interstate_cancel':'bookings.edit',
+    'bf_client_reissue':'bookings.add', 'bf_client_booking_details':'bookings.edit','bf_client_interstate_cancel':'bookings.edit',
     'bf_client_interstate_reschedule':'bookings.view',
     'bf_client_rigid_quote':'bookings.view', 'bf_client_interstate':'bookings.view', 'bf_client_interstate_detail':'bookings.view',
     'bf_client_interstate_po':'bookings.view','bf_client_interstate_po_file':'bookings.view',
@@ -45,6 +46,9 @@ ENDPOINTS = {
 
 def migrate(conn):
     conn.executescript("""
+        CREATE TABLE IF NOT EXISTS bf_invoice_readers (
+          account_id INTEGER PRIMARY KEY REFERENCES bf_client_accounts(id),
+          owner_id INTEGER NOT NULL REFERENCES bf_client_accounts(id), CHECK(account_id!=owner_id));
         CREATE TABLE IF NOT EXISTS bf_client_permissions (
           account_id INTEGER PRIMARY KEY REFERENCES bf_client_accounts(id), rights TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS bf_client_named_defaults (
@@ -98,7 +102,40 @@ def defaults(booking_login, national_reader=False):
         rights.update(('pods.view','pods.all','profiles.view','profiles.add','profiles.edit','profiles.schedule','national.view'))
     return rights
 
+def stage_invoice_reader(conn, stamp):
+    """Reserve a disabled invoice-only login. Only an administrator can activate it."""
+    owner=conn.execute("""SELECT n.account_id FROM bf_client_named_defaults n
+        JOIN bf_client_accounts a ON a.id=n.account_id
+        WHERE n.name='blocktexx1' AND a.username='blocktexx1'""").fetchone()
+    if not owner:
+        return
+    if not conn.execute("INSERT OR IGNORE INTO bf_portal_migrations VALUES('blocktexx-invoice-reader-v1',?)",(stamp,)).rowcount:
+        return
+    if conn.execute("SELECT 1 FROM bf_client_accounts WHERE username='jo'").fetchone():
+        return 'username already occupied, no changes'
+    import secrets
+    from werkzeug.security import generate_password_hash
+    aid=conn.execute("""INSERT INTO bf_client_accounts(name,username,password_hash,active,created_at,updated_at,updated_by)
+        VALUES('Jo · BlockTexx invoices','jo',?,0,?,?,'Portal setup')""",
+        (generate_password_hash(secrets.token_urlsafe(48)),stamp,stamp)).lastrowid
+    conn.execute('INSERT INTO bf_invoice_readers VALUES(?,?)',(aid,owner[0]))
+    conn.execute('INSERT INTO bf_client_permissions VALUES(?,?)',(aid,json.dumps(['invoices.view'])))
+    conn.execute("""INSERT INTO bf_client_access_history(account_id,action,scopes,actor,created_at)
+        VALUES(?,'Invoice reader pending activation','[]','Portal setup',?)""",(aid,stamp))
+    linked=conn.execute("""SELECT 1 FROM bf_invoice_contacts c JOIN bf_xero_config x ON x.tenant_id=c.tenant_id
+        WHERE x.id=1 AND c.account_id=?""",(owner[0],)).fetchone()
+    return 'pending activation, billing contact '+('linked' if linked else 'missing')
+
+
+def reader_owner(conn,aid):
+    return conn.execute("""SELECT r.owner_id,a.active FROM bf_invoice_readers r
+        JOIN bf_client_accounts a ON a.id=r.owner_id WHERE r.account_id=?""",(aid,)).fetchone()
+
+
 def rights_for(conn, aid):
+    owner=reader_owner(conn,aid)
+    if owner:
+        return {'invoices.view'} if owner['active'] else set()
     row = conn.execute("""SELECT p.rights,i.account_id IS NOT NULL AS booking_login,
         n.account_id IS NOT NULL AS national_reader FROM bf_client_accounts a
         LEFT JOIN bf_client_permissions p ON p.account_id=a.id
@@ -108,12 +145,14 @@ def rights_for(conn, aid):
 
 def set_context(conn, account):
     g.bf_client=account
+    reader=reader_owner(conn,account['id'])
+    g.invoice_owner_id=reader['owner_id'] if reader else None
     g.client_site_approval = conn.execute(
         "SELECT 1 FROM bf_client_named_defaults WHERE name='blocktexx1' AND account_id=?",
         (account['id'],)).fetchone() is not None
     g.client_rights=rights_for(conn,account['id'])
     # The warehouse directory and the account's own conversations accompany any active portal access.
-    if any(not right.startswith('sbtx.') for right in g.client_rights):
+    if not reader and any(not right.startswith('sbtx.') for right in g.client_rights):
         g.client_rights.update(('warehouses.view','communications.view'))
     if 'requests.view' in g.client_rights or (g.client_site_approval and 'profiles.view' in g.client_rights):
         g.client_rights.add('adhoc.view')
@@ -126,11 +165,15 @@ def revision(rights):
     return hashlib.sha256(json.dumps(sorted(rights)).encode()).hexdigest()
 
 def can_edit_credentials(conn, aid):
+    if reader_owner(conn,aid):
+        return False
     # A password reset on a shared login would also grant entry to SBTX.
     return g.user['role'] == 'admin' or not (rights_for(conn, aid) & SBTX_RIGHTS)
 
 
 def save_rights(conn, aid, form):
+    if reader_owner(conn,aid):
+        abort(403)
     rights=set(form.getlist('permission'))
     allowed={module+'.'+action for module,_,actions in MODULES for action in actions}
     if rights-allowed or form.get('pod_scope','scoped') not in ('scoped','national'):

@@ -53,7 +53,7 @@
     const row=node('li',''),icon=node('span',symbols[entry.status],'bf-progress-chip is-'+entry.status);
     icon.title=labels[entry.status];icon.setAttribute('aria-label',labels[entry.status]);row.append(icon);
     const link=entry.job_id && !root.hasAttribute('data-calendar-readonly');
-    const name=node(link?'a':'span',entry.calendar_label || entry.title);name.dataset.recordText='';name.title=labels[entry.status]+' · '+entry.note;
+    const name=node(link?'a':'span',(entry.calendar_label || entry.title)+(entry.driver_name?' · Driver · '+entry.driver_name:''));name.dataset.recordText='';name.title=labels[entry.status]+' · '+entry.note;
     if(link)name.href='/binflow/pickups/'+entry.job_id;
     name.dataset.noIcon='';
     if(entry.status==='completed'||entry.status==='cancelled'){

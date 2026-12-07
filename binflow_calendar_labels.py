@@ -74,8 +74,9 @@ def add_stop_labels(conn, items):
     jobs = {row['id']: row for row in _records(conn, '''
         SELECT j.id,j.site_id,j.status,j.approval_status,j.code,j.client_name,j.site_name,j.site_address,j.state,
                c.name AS account,l.address AS location_address,
+               trim(u.first_name||' '||u.last_name) AS driver_name,
                EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id) AS bin_rollout
-        FROM bf_jobs j LEFT JOIN bf_locations l ON l.id=j.site_id
+        FROM bf_jobs j LEFT JOIN users u ON u.id=j.driver_id LEFT JOIN bf_locations l ON l.id=j.site_id
         LEFT JOIN bf_clients c ON c.id=l.client_id WHERE j.id''', (i.get('job_id') for i in items))}
     profile_query = '''
         SELECT p.id,p.location_id,p.customer_site,p.group_name,p.suburb,p.address,p.state,c.name AS account
@@ -88,6 +89,12 @@ def add_stop_labels(conn, items):
     for item in items:
         job = jobs.get(item.get('job_id'), {})
         profile = by_profile.get(item.get('profile_id')) or by_site.get(job.get('site_id') or item.get('site_id'), {})
+        if item.get('kind')=='baling':
+            continue
+        if job:
+            item['driver_name'] = job.get('driver_name') or 'Unassigned'
+        else:
+            item.setdefault('driver_name','Unassigned')
         if profile or job:
             item['calendar_label'] = _label(profile, job)
             if job:

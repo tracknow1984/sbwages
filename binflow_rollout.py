@@ -118,7 +118,7 @@ def order_register(conn, rows):
 
 
 def register_view(conn, first, state, starts):
-    profiles = [p for p in register_rows(conn) if not p['archived'] and (not state or p['state'] == state)]
+    profiles = [p for p in register_rows(conn) if p['booking_active'] and not p['archived'] and (not state or p['state'] == state)]
     targets = defaultdict(dict)
     replacements = {}
     for r in conn.execute('''SELECT r.location_id,r.quantity,r.replaced,s.name FROM bf_rollout_targets r

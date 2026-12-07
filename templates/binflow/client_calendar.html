@@ -4,7 +4,7 @@
   <a class="button secondary" href="{{ url_for(request.endpoint,date=previous,state=state,view=view) }}" aria-label="Previous {{ view }}">‹</a>
   <a class="button secondary" href="{{ url_for(request.endpoint,date=following,state=state,view=view) }}" aria-label="Next {{ view }}">›</a>
 </div><h2>{{ title }}</h2></div>
-<div class="bf-calendar-controls">
+<div class="bf-calendar-controls"><a class="button secondary" data-mobile-date-link href="{{ url_for(request.endpoint,state=state,view=view,date=chosen.isoformat(),export='excel') }}" data-bf-icon="download">Export Excel</a>
   <a class="button secondary" href="{{ url_for(request.endpoint,state=state,view=view) }}">Today</a>
   <nav class="bf-calendar-switch" aria-label="Calendar view">{% for mode in ['month','week'] %}<a class="{{ 'active' if view==mode }}" {% if view==mode %}aria-current="page"{% endif %} href="{{ url_for(request.endpoint,date=chosen,state=state,view=mode) }}">{{ mode|capitalize }}</a>{% endfor %}</nav>
   <form method="get" class="bf-calendar-jump"><input type="hidden" name="view" value="{{ view }}"><input type="date" name="date" aria-label="Calendar date" value="{{ chosen }}" required><select name="state" aria-label="Filter by state"><option value="">All states</option>{% for s in states %}<option {{ 'selected' if state==s }}>{{ s }}</option>{% endfor %}</select><button class="secondary">Go</button></form>
@@ -16,9 +16,17 @@
 <tbody>{% for week in grid %}<tr>{% for d in week %}{% set iso=d.isoformat() %}{% set entries=days[iso].entries %}
 <td class="{{ 'outside' if d.month!=chosen.month }} {{ 'today' if iso==today }}">
 <a href="{{ url_for(request.endpoint,date=iso,state=state,view='week',_anchor='day-'+iso) }}" aria-label="{{ d.strftime('%A %d %B') }}, {{ entries|length }} approved collections"><time datetime="{{ iso }}">{{ d.day }}</time>{% if entries %}<span class="bf-client-count">{{ entries|length }}</span>{% endif %}</a>
-{% for entry in entries %}<small class="bf-client-month-stop">{{ entry.site }}</small>{% endfor %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% for entry in entries %}<small class="bf-client-month-stop">{{ entry.site }}<br>Driver · {{ entry.driver_name }}</small>{% endfor %}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+<div class="bf-client-month-agenda">
+  {% for day in days.values() if day.entries and day.date[:7]==chosen.isoformat()[:7] %}
+    <section class="bf-panel bf-pad">
+      <a href="{{ url_for(request.endpoint,date=day.date,state=state,view='week',_anchor='day-'+day.date) }}"><strong>{{ day.label }}</strong> · {{ day.entries|length }} {{ 'stop' if day.entries|length==1 else 'stops' }}</a>
+      <p>Driver · {{ day.entries|map(attribute='driver_name')|unique|join(', ') }}</p>
+    </section>
+  {% endfor %}
+</div></div>
 {% else %}
-<div data-client-calendar-days class="bf-client-week">{% for day in days.values() %}<details id="day-{{ day.date }}" class="bf-panel bf-pad" {{ 'open' if day.entries }}><summary><strong>{{ day.label }}</strong><span>{{ day.entries|length }} {{ 'collection' if day.entries|length==1 else 'collections' }}</span></summary>{% for entry in day.entries %}<div class="bf-client-stop"><span class="bf-client-status {{ entry.status }}" aria-label="{{ entry.status|replace('_',' ') }}" title="{{ entry.status|replace('_',' ') }}">{{ {'booked':'○','on_route':'➜','completed':'✓','cancelled':'×'}[entry.status] }}</span><div><strong>{{ entry.site }}</strong><small>{{ entry.state }}</small></div></div>{% else %}<p class="bf-muted">No approved collections.</p>{% endfor %}</details>{% endfor %}</div>
+<div data-client-calendar-days class="bf-client-week">{% for day in days.values() %}<details id="day-{{ day.date }}" class="bf-panel bf-pad" {{ 'open' if day.entries }}><summary><strong>{{ day.label }}</strong><span>{{ day.entries|length }} {{ 'collection' if day.entries|length==1 else 'collections' }}</span></summary>{% for entry in day.entries %}<div class="bf-client-stop"><span class="bf-client-status {{ entry.status }}" aria-label="{{ entry.status|replace('_',' ') }}" title="{{ entry.status|replace('_',' ') }}">{{ {'booked':'○','on_route':'➜','completed':'✓','cancelled':'×'}[entry.status] }}</span><div><strong>{{ entry.site }}</strong><small>{{ entry.state }} · Driver · {{ entry.driver_name }}</small></div></div>{% else %}<p class="bf-muted">No approved collections.</p>{% endfor %}</details>{% endfor %}</div>
 {% endif %}
 <p class="bf-muted">Only approved weeks are shown. Collection completion means the driver has finished the stop; the final POD follows warehouse weighing and sign-off.</p>
 <script src="{{ url_for('static',filename='binflow-client.js') }}" defer></script>{% endblock %}

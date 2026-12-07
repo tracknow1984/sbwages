@@ -46,6 +46,16 @@
   <article id="login-{{ a.id }}" class="it-login">
     <div class="it-login-heading"><strong>{{ a.name }}</strong><span class="bf-badge">{{ 'Enabled' if a.active else 'Disabled' }}</span></div>
     <div>Username <strong>{{ a.username }}</strong></div>
+    {% if a.invoice_owner %}
+    <div id="invoice-reader"><p>BlockTexx invoices only. No bookings, PODs or other portal access.</p>
+    {% if current_user.role=='admin' %}
+    <form method="post" action="{{ url_for('bf_invoice_reader_access',aid=a.id) }}" class="bf-form">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ a.auth_version }}">
+      <label>New password · minimum 12 characters<input type="password" name="password" minlength="12" maxlength="200" autocomplete="new-password" required></label>
+      <button class="primary" name="action" value="activate">{{ 'Reset password' if a.active else 'Activate Jo' }}</button>
+      {% if a.active %}<button class="secondary" name="action" value="disable" formnovalidate>Disable login</button>{% endif %}
+    </form>{% endif %}</div>
+    {% else %}
     <small class="bf-muted">{{ 'Booking login' if a.transfer_only else 'Client portal' }} · Created {{ a.created_at|display_datetime }}</small>
     {% if a.transfer_only and (current_user.role == 'admin' or 'sbtx.view' not in policies[a.id]) %}
     <details {{ 'open' if attempted and attempted.id==a.id }}><summary>Edit login</summary>
@@ -57,6 +67,7 @@
     {{ permission_matrix(policies[a.id]) }}<button class="primary">Save permissions</button></form></details>
   {% if not sbtx_setup and a.transfer_only %}<a href="{{ url_for('bf_portal_sites',aid=a.id) }}">Edit approved sites</a>{% endif %}
   <a href="{{ url_for('bf_interstate_rates',aid=a.id) }}">Pricing matrix</a>
+  {% endif %}
   </article>
   {% else %}<p>No customer logins have been saved yet.</p>{% endfor %}
   {% if sbtx_setup %}<p><a href="{{ url_for('bf_interstate_accounts') }}">Manage permissions for an existing portal login</a></p>{% endif %}

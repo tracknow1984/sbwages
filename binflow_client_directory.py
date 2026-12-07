@@ -21,6 +21,12 @@ def register(app, db, client_access, now):
             abort(404)
         return row
 
+    @app.post('/binflow/client/profiles/<int:pid>/status')
+    @client_access
+    def bf_portal_profile_status(pid):
+        from binflow_client_profiles import set_booking_status
+        return set_booking_status(db(),pid,'Portal · '+g.bf_client['username'],now(),'bf_client_profiles_portal')
+
     @app.get('/binflow/client/profiles')
     @client_access
     def bf_client_profiles_portal():

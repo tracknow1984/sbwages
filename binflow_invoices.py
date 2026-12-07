@@ -54,7 +54,7 @@ def categories(conn):
 
 def contacts(conn, tenant):
     return conn.execute("""SELECT a.id,a.name,a.username,c.contact_id,c.contact_name FROM bf_client_accounts a
-        LEFT JOIN bf_invoice_contacts c ON c.account_id=a.id AND c.tenant_id=? WHERE a.active=1 ORDER BY a.name,a.username""",
+        LEFT JOIN bf_invoice_contacts c ON c.account_id=a.id AND c.tenant_id=? WHERE a.active=1 AND a.id NOT IN (SELECT account_id FROM bf_invoice_readers) ORDER BY a.name,a.username""",
                         (tenant,)).fetchall()
 
 
@@ -401,7 +401,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     def client_link(conn):
         cfg = xero.config(conn)
         return conn.execute('SELECT * FROM bf_invoice_contacts WHERE tenant_id=? AND account_id=?',
-                            (cfg['tenant_id'],g.bf_client['id'])).fetchone()
+                            (cfg['tenant_id'],g.get('invoice_owner_id') or g.bf_client['id'])).fetchone()
 
     @app.route('/binflow/client/invoices',methods=['GET','POST'])
     @client_access
@@ -428,7 +428,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         else:
             try:
                 rows=client_invoice_rows(app,conn,link,period,sort,selected)
-                supporting=invoice_pods.documents(conn,[r['key'] for r in rows],g.bf_client)
+                supporting={} if g.get('invoice_owner_id') else invoice_pods.documents(conn,[r['key'] for r in rows],g.bf_client)
                 for row in rows:
                     row['pods']=supporting.get(row['key'],[])
                 if selected is not None:
@@ -458,11 +458,13 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         except xero.XeroError:
             abort(503,'The invoice PDF is temporarily unavailable. Please try again.')
         return link,dict(key=identifier,iid=iid,number=rows[0].get('InvoiceNumber') or 'Invoice',
-                         pods=invoice_pods.documents(conn,[identifier],g.bf_client).get(identifier,[]))
+                         pods=[] if g.get('invoice_owner_id') else invoice_pods.documents(conn,[identifier],g.bf_client).get(identifier,[]))
 
     @app.get('/binflow/client/invoices/<identifier>/pods/<any(job,file,transfer):kind>/<int:doc_id>')
     @client_access
     def bf_client_invoice_pod(identifier,kind,doc_id):
+        if g.get('invoice_owner_id'):
+            abort(403)
         _,row=issued_invoice(identifier)
         doc=next((p for p in row['pods'] if p['id']==doc_id and p['kind']==kind),None)
         if not doc: abort(404)
@@ -477,7 +479,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     def bf_client_invoice_pdf(identifier):
         link,row=issued_invoice(identifier)
         try:
-            data=(pdf_bytes(app,db(),link['tenant_id'],row['iid']) if request.args.get('invoice_only')=='1'
+            data=(pdf_bytes(app,db(),link['tenant_id'],row['iid']) if g.get('invoice_owner_id') or request.args.get('invoice_only')=='1'
                   else client_document(app,db(),link,row,pdf))
         except (ValueError,xero.XeroError):
             abort(503,'The invoice PDF is temporarily unavailable. Please try again.')

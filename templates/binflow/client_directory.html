@@ -16,8 +16,9 @@
 </form>
 <section class="bf-panel bf-client-register">
   <div class="bf-panel-head"><span>{% if filtered %}{{ first }}–{{ last }} of {{ filtered }} sites{% else %}0 sites{% endif %}</span></div>
-  <table aria-label="Client site profiles"><thead><tr>{% for heading in ['Client / site','Address','Contact','Schedule','Bin requirements','ASIC required'] %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
+  <table aria-label="Client site profiles"><thead><tr>{% for heading in ['Client status','Client / site','Address','Contact','Schedule','Bin requirements','ASIC required'] %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
   <tbody>{% for p in profiles %}<tr>
+    {% set portal_status=true %}{% include 'binflow/profile_status.html' %}
     <th scope="row"><a href="{{ url_for('bf_client_site_portal',pid=p.id) }}">{{ p.customer_site }}</a>
       {% if p.client_name and p.client_name!=p.customer_site %}<span>{{ p.client_name }}</span>{% endif %}
       <small>Group · {{ p.group_name or '—' }}</small>{% if view=='all' or p.archived %}<small>{{ 'Archived' if p.archived else 'Current' }}</small>{% endif %}
@@ -29,6 +30,6 @@
     {% if 'profiles.schedule' in g.client_rights %}<a href="{{ url_for('bf_client_site_schedule',pid=p.id) }}" aria-label="Edit schedule for {{ p.customer_site }}">Edit schedule</a>{% endif %}</td>
     <td data-label="Bin requirements"><div>{% for b in bins.get(p.location_id,[]) %}<span>{{ b.quantity }} × {{ b.name }}</span>{% else %}None recorded{% endfor %}</div></td>
     <td data-label="ASIC required"><div>{{ {'yes':'Yes','no':'No','unknown':'Not confirmed'}.get(p.asic_required,'Not confirmed') }}</div></td>
-  </tr>{% else %}<tr><td colspan="6" class="bf-directory-empty">No sites match your search.</td></tr>{% endfor %}</tbody></table>
+  </tr>{% else %}<tr><td colspan="7" class="bf-directory-empty">No sites match your search.</td></tr>{% endfor %}</tbody></table>
 </section>
 {% if pages>1 %}<nav aria-label="Client profile pages" class="bf-chips">{% if previous_url %}<a href="{{ previous_url }}">Previous</a>{% endif %} Page {{ page }} of {{ pages }} {% if next_url %}<a href="{{ next_url }}">Next</a>{% endif %}</nav>{% endif %}{% endblock %}

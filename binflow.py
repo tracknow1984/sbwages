@@ -149,6 +149,7 @@ def register_binflow(app, db, require):
         upgrade_profile_edit_access(db(), now())
         from binflow_client_access import upgrade_named_profile_rights
         upgrade_named_profile_rights(db(),now(),'blocktexx1-booking-edit-v1',{'bookings.view','bookings.edit'})
+        upgrade_named_profile_rights(db(),now(),'blocktexx1-reissue-v1',{'bookings.view','bookings.edit','bookings.add'})
         from binflow_supplier_profiles import migrate as migrate_supplier_profiles
         migrate_supplier_profiles(db())
         migrate_allocation_import(db())
@@ -179,7 +180,11 @@ def register_binflow(app, db, require):
         migrate_stop_exceptions(db())
         from binflow_day_close import migrate as migrate_day_close
         migrate_day_close(db())
+        from binflow_client_access import stage_invoice_reader
+        reader_setup = stage_invoice_reader(db(), now())
         db().commit()
+        if reader_setup:
+            app.logger.warning('BinFlow invoice reader setup: %s', reader_setup)
         if sbtx_bookings or sbtx_orders:
             app.logger.info('SBTX calendar import committed: %d pickups, %d purchase orders.', sbtx_bookings, sbtx_orders)
         tare_update = apply_standard_tares(db(), now())
@@ -774,6 +779,8 @@ def register_binflow(app, db, require):
                         return redirect(url_for('bf_collection_rollout', **rollout_register))
                     return redirect(url_for('bf_job', job_id=previous['id']))
                 site = location(integer('site_id'), 'client')
+                from binflow_client_profiles import require_active_site
+                require_active_site(db(),site['id'])
                 warehouse = location(integer('warehouse_id'), 'warehouse')
                 if calendar_allocation and (not allocation_state or site['state']!=allocation_state or warehouse['state']!=allocation_state):
                     raise ValueError('Choose a client and depot in the selected calendar state.')
@@ -900,7 +907,7 @@ def register_binflow(app, db, require):
             plan_date = date.fromisoformat(request.args.get('date') or now()[:10]).isoformat()
         except ValueError:
             abort(400,'Choose a valid run date.')
-        sites = db().execute("SELECT l.*,c.name AS client_name FROM bf_locations l JOIN bf_clients c ON c.id=l.client_id WHERE l.kind='client' ORDER BY c.name,l.name").fetchall()
+        sites = db().execute("SELECT l.*,c.name AS client_name FROM bf_locations l JOIN bf_clients c ON c.id=l.client_id WHERE l.kind='client' AND NOT EXISTS(SELECT 1 FROM bf_client_site_profiles cp WHERE cp.location_id=l.id AND cp.booking_active=0) ORDER BY c.name,l.name").fetchall()
         warehouses = db().execute("SELECT * FROM bf_locations WHERE kind='warehouse' ORDER BY state,name").fetchall()
         if calendar_allocation:
             from binflow_client_profiles import register_rows

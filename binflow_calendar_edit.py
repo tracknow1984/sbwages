@@ -228,6 +228,10 @@ def calendar_weeks_response(conn, editable=False):
         from binflow_calendar_labels import add_stop_labels, plan_items
         items = [item for week in weeks for item in plan_items(week['plan'])]
         add_stop_labels(conn, items)
+        for week in weeks:
+            for item in plan_items(week['plan']):
+                if not item.get('job_id'):
+                    item['driver_name'] = week['driver'] or 'Unassigned'
         if editable:
             from binflow_calendar_bins import add_stop_bins
             add_stop_bins(conn, items)

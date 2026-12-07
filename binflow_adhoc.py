@@ -48,6 +48,7 @@ def sites_for(conn, account):
         FROM bf_locations l JOIN bf_clients c ON c.id=l.client_id
         LEFT JOIN bf_site_profiles p ON p.location_id=l.id
         WHERE l.kind='client' AND COALESCE(p.active,1)=1
+        AND NOT EXISTS(SELECT 1 FROM bf_client_site_profiles cp WHERE cp.location_id=l.id AND cp.booking_active=0)
         AND NOT EXISTS(SELECT 1 FROM bf_live_cycle x WHERE x.client_id=c.id)
         AND (:national OR EXISTS(SELECT 1 FROM bf_client_site_scope s WHERE s.account_id=:aid AND s.site_id=l.id)
             OR (:legacy AND NOT EXISTS(SELECT 1 FROM bf_interstate_accounts i WHERE i.account_id=:aid)
@@ -112,6 +113,8 @@ def register_client(app, db, client_access, now):
                         if (kind == 'Bin' and size not in sizes) or (kind == 'Bag' and size):
                             raise ValueError(f'Choose a size for bins only on line {pos}.')
                         items.append((pos,kind,sizes.get(size,''),int(qty)))
+                    from binflow_client_profiles import require_active_site
+                    require_active_site(conn,site['id'])
                     rid = conn.execute("""INSERT INTO bf_adhoc_requests
                         (account_id,token,site_id,client,site,address,state,created_at) VALUES(?,?,?,?,?,?,?,?)""",
                         (account['id'],token,site['id'],site['client'],site['site'],site['address'],site['state'],now())).lastrowid
@@ -140,7 +143,7 @@ def register_review(app, db, require, success, now):
             abort(400)
         conn = db()
         conn.execute('BEGIN IMMEDIATE')
-        row = conn.execute('SELECT status,state FROM bf_adhoc_requests WHERE id=?',(rid,)).fetchone()
+        row = conn.execute('SELECT status,state,site_id FROM bf_adhoc_requests WHERE id=?',(rid,)).fetchone()
         if not row:
             abort(404)
         if row['status'] != 'Pending':
@@ -151,6 +154,8 @@ def register_review(app, db, require, success, now):
         stamp = now()
         day = None
         if decision == 'Approved':
+            if conn.execute('SELECT 1 FROM bf_client_site_profiles WHERE location_id=? AND booking_active=0',(row['site_id'],)).fetchone():
+                abort(409,'Reactivate this client before approving a collection.')
             try:
                 day = dated(request.form.get('collection_date',local_date(stamp,row['state']))).isoformat()
             except ValueError:

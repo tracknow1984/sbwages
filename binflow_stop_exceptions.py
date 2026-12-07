@@ -228,6 +228,8 @@ def exception_rows(conn,state=''):
 
 
 def rebook(conn, source, new_date, uid, who, stamp):
+    from binflow_client_profiles import require_active_site
+    require_active_site(conn,source['site_id'])
     from binflow_runs import valid_date
     from binflow_requirements import site_plan
     from binflow_schedule import saved_week,monday,job_item

@@ -42,7 +42,9 @@
       <label>Reason for cancellation <small>Visible to the booking client</small><textarea name="reason" maxlength="1000" rows="2" required></textarea></label>
       {% if manifest and manifest.status in ['loading','transit'] %}<p>Warehouse staff must still record the physical custody of bales on {{ manifest.code }}.</p>{% endif %}
       {% if billed %}<p>A Xero invoice already exists or is being processed. Review that invoice separately.</p>{% endif %}
-      <button class="secondary">Confirm cancellation</button></form></details>{% endif %}
+      {% if team %}<p>The job moves to Cancelled loads. You can reissue it with a new IT number.</p>
+{% if po %}<input type="hidden" name="po_revision" value="{{ po_revision }}"><label><input type="checkbox" name="remove_po" value="yes"> Delete the PO too</label>{% endif %}{% endif %}
+<button class="secondary">{{ 'Confirm deletion' if team else 'Confirm cancellation' }}</button></form></details>{% endif %}
   {% if history %}<details class="bf-panel bf-pad"><summary>Load change history</summary>{% for h in history %}<p><strong>{{ h.action }}</strong> · {{ h.changed_at|display_datetime }} · {{ h.changed_by }}<br>{{ h.reason }}</p>{% endfor %}</details>{% endif %}
   {% if b.cancelled_at and manifest and manifest.status in ['loading','transit'] %}<a class="button secondary" href="{{ url_for('bf_bale_transfer',tid=manifest.id) }}">Manage remaining bale custody · {{ manifest.code }}</a>{% endif %}
 {% endif %}
@@ -76,6 +78,9 @@
 {% if external and (not notice or not notice.late) and not b.cancelled_at and (not b.locked_at or not b.origin) and not change and right('edit') in g.client_rights %}<a class="button secondary" href="{{ transfer_url('edit',true,bid=b.id) }}">{{ 'Complete transfer details' if not b.origin else 'Edit request' }}</a>{% endif %}
 {% if not sbtx_portal and b.client_notes %}<p><strong>Booking comments and instructions</strong><br>{{ b.client_notes }}</p>{% endif %}
 {% if b.pickup_time %}<p>Local pickup time: {{ b.pickup_time }}</p>{% endif %}
+{% if reissue_allowed %}<div class="it-tools">
+{% if replacement %}<a class="button secondary" href="{{ transfer_url('detail',external,bid=replacement.replacement_id) }}">Open replacement IT-{{ '%06d'|format(replacement.replacement_id) }}</a>
+{% else %}<a class="button primary" href="{{ url_for('bf_client_reissue',bid=b.id) }}">Reissue job</a>{% endif %}</div>{% endif %}
 {% if client_actions %}
 <p>Addresses, contacts and instructions can be edited up to 24 hours before pickup. {% if notice.estimated %}No pickup time is recorded, so the cutoff uses midnight at the start of the pickup date.{% endif %} Pickup used for notice: {{ notice.pickup }}.</p>
 {% if change_error %}<p class="notice error" role="alert">{{ change_error }}</p>{% endif %}
@@ -85,7 +90,7 @@
 {% for side in ['pickup','delivery'] %}{% for field,label,maxlen in [('address','address',500),('contact','contact name',200),('phone','contact number',50)] %}
 <label>{{ side|capitalize }} {{ label }}<input name="{{ side }}_{{ field }}" value="{{ b[side~'_'~field] }}" maxlength="{{ maxlen }}" {{ 'required' if field!='phone' }}></label>{% endfor %}{% endfor %}
 <label>Comments or instructions<textarea name="client_notes" maxlength="2000">{{ b.client_notes }}</textarea></label><button class="primary">Save booking details</button></form></details>{% endif %}
-<details><summary>Cancel booking</summary><form method="post" class="bf-form" action="{{ url_for('bf_client_interstate_cancel',bid=b.id) }}">
+<details><summary>{{ 'Delete job' if team else 'Cancel booking' }}</summary><form method="post" class="bf-form" action="{{ url_for('bf_client_interstate_cancel',bid=b.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ b.version }}">
 <label>Reason for cancellation<textarea name="reason" maxlength="1000" required></textarea></label>
 {% if notice.late %}<p class="notice error">Cancellation within 24 hours of pickup may incur charges.</p><label><input type="checkbox" name="ack_charge" value="yes" required> I understand that cancellation charges may apply.</label>{% endif %}
@@ -100,17 +105,26 @@
     {{ quick_view(b.id,po.filename,po.mime_type,external) }}
     <a href="{{ transfer_url('po_file',external,bid=b.id) }}" download>Download PO · {{ po.filename }}</a>
   </div>{% endif %}
-  {% if can_update_booking and b.locked_at %}
+  {% if po_locked %}<p>PO changes are closed because this booking is linked to an invoice.</p>{% endif %}
+  {% if can_update_booking and b.locked_at and not po_locked %}
+  {% if team and po %}<details><summary>Delete PO</summary>
+    <form class="bf-form" method="post" action="{{ transfer_url('po',external,bid=b.id) }}#purchase-order">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="po_revision" value="{{ po_revision }}">
+      <label><input type="checkbox" name="confirm_delete" value="yes" required> Remove the number and file. Keep this job booked.</label>
+      <button class="secondary" name="po_action" value="delete">Delete PO</button>
+    </form></details>{% endif %}
   <details {{ 'open' if not po or po_error }}>
-    <summary>{{ 'Update purchase order' if po else 'Add purchase order' }}</summary>
+    <summary>{{ 'Update or reissue PO' if team and po else 'Update purchase order' if po else 'Add purchase order' }}</summary>
     <form class="bf-form" method="post" enctype="multipart/form-data" action="{{ transfer_url('po',external,bid=b.id) }}#purchase-order">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="po_revision" value="{{ po.revision if po else 0 }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="po_revision" value="{{ po_revision }}">
       {% if po_error %}<p class="notice error" role="alert">{{ po_error }}</p>{% endif %}
       <p>Enter a PO number or upload the purchase order. Either one marks the booking as received.</p>
       <label>PO number<input name="po_number" maxlength="100" value="{{ request.form.get('po_number','') if po_error else po.number if po else '' }}"></label>
       <label>{{ 'Replace PO file' if po and po.filename else 'Upload PO file' }}<input type="file" name="po_file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"></label>
       <small>PDF, JPG or PNG · up to 5 MB</small>
       <button class="primary" type="submit">Save PO</button>
+      {% if team and po %}<p>Reissue replaces the entire PO. Only the number and file entered above will be kept on the job.</p>
+      <button class="secondary" name="po_action" value="reissue">Reissue PO</button>{% endif %}
     </form>
   </details>{% endif %}
 </section>{% endif %}

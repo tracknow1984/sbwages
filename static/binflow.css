@@ -120,6 +120,7 @@
 .bf .bf-client-profiles th,.bf .bf-client-profiles td{white-space:normal;min-width:0;overflow-wrap:anywhere;vertical-align:top;padding:10px 8px;line-height:1.4}
 .bf .bf-client-profiles th{font-size:9px;letter-spacing:.25px}
 .bf-client-profiles th:nth-child(1){width:17%}.bf-client-profiles th:nth-child(2){width:19%}.bf-client-profiles th:nth-child(3){width:19%}.bf-client-profiles th:nth-child(4){width:11%}.bf-client-profiles th:nth-child(5){width:7%}.bf-client-profiles th:nth-child(6){width:7%}.bf-client-profiles th:nth-child(7){width:14%}.bf-client-profiles th:nth-child(8){width:6%}
+.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(1){width:9%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(2){width:15%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(3){width:17%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(4){width:17%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(5){width:10%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(6){width:7%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(7){width:7%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(8){width:12%}.bf-client-profiles:not(.bf-supplier-profiles) th:nth-child(9){width:6%}
 .bf .bf-client-profiles strong{font-size:12px;line-height:1.4}
 .bf-client-profiles td>span{white-space:pre-line}
 .bf-client-profiles small{display:block;margin-top:3px;color:var(--bf-muted);white-space:pre-line}
@@ -357,3 +358,10 @@ summary.bf-condition-label {cursor:pointer;min-height:36px}
 .bf-allocation-dialog [data-allocation-body]{overflow:auto;padding:16px;min-height:0}
 .bf-allocation-dialog [data-allocation-error]{margin:10px 16px}
 .bf-allocation-dialog .bf-filters select{max-width:100%}
+
+.bf button.bf-profile-light{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:7px 5px;min-height:40px;max-width:100%;border:1px solid #91d5b1;border-radius:10px;background:#e9f9f0;color:#095833;font-size:11px;line-height:1.25;font-weight:800;white-space:normal;box-shadow:none}
+.bf button.bf-profile-light.disabled{background:#fff0ef;border-color:#f2aaa6;color:#92221d}
+.bf button.bf-profile-light span{display:inline-block;width:12px;height:12px;border-radius:50%;background:#10974d;box-shadow:inset 0 0 0 1px #0002}
+.bf button.bf-profile-light.disabled span{background:#d92929}
+.bf button.bf-profile-light:disabled{opacity:1;cursor:default}
+.bf [id^="client-status-"]{scroll-margin-top:9rem}

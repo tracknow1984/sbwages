@@ -22,9 +22,9 @@
 </div>
 {% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='stop-status-1') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='stop-status-1') }}" defer></script>
-<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='stop-status-1') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='calendar-names-2') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='calendar-names-2') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='calendar-names-2') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
 <nav class="bf-state-tabs bf-calendar-state-tabs" aria-label="Collection calendar state">
@@ -37,7 +37,7 @@
       <a class="button secondary" aria-label="Previous {{ view }}" href="{{ url_for(request.endpoint,state=selected,date=previous,view=view) }}">‹</a>
       <a class="button secondary" aria-label="Next {{ view }}" href="{{ url_for(request.endpoint,state=selected,date=following,view=view) }}">›</a>
     </div><h2>{{ title }}{% if selected %}<span> · {{ selected }}</span>{% endif %}</h2></div>
-    <div class="bf-calendar-controls">
+    <div class="bf-calendar-controls"><a class="button secondary" data-mobile-date-link href="{{ url_for(request.endpoint,state=selected,view=view,date=chosen.isoformat(),export='excel') }}" data-bf-icon="download">Export Excel</a>
       <a class="button secondary" href="{{ url_for(request.endpoint,state=selected,date=today,view=view) }}">Today</a>
       <form method="get" class="bf-calendar-jump"><input type="hidden" name="state" value="{{ selected }}"><input type="hidden" name="view" value="{{ view }}"><input aria-label="Jump to date" type="date" name="date" value="{{ chosen.isoformat() }}" min="2000-01-01" max="2100-12-31" required><button type="submit" class="secondary">Go</button></form>
       <nav class="bf-calendar-switch" aria-label="Calendar view">{% for mode in ['month','week'] %}<a data-mobile-date-link href="{{ url_for(request.endpoint,state=selected,date=chosen.isoformat(),view=mode) }}" class="{{ 'active' if view==mode }}" {{ 'aria-current=page' if view==mode }}>{{ mode|capitalize }}</a>{% endfor %}</nav>
@@ -83,6 +83,7 @@
             <button type="button" class="bf-cal-event {{ 'is-baling' if day.baling and not day.trips else '' }} {{ 'needs-attention' if day.over_limit or day.exceptions }}" data-state="{{ group.state }}" {% if expanded_calendar %}data-expand-state="{{ group.state }}" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day"{% else %}data-calendar-open="{{ event.dialog_id }}" aria-haspopup="dialog" aria-controls="{{ event.dialog_id }}"{% endif %} aria-label="{{ group.state }} {{ date.strftime('%A %d %B') }}: {{ 'baling' if day.baling else 'collection runs' }}, {{ day.profiles|length }} sites{% if day.exceptions %}, needs arrangement{% endif %}">
               <span class="bf-cal-event-top"><strong>{{ group.state }}</strong><span class="bf-cal-event-hours">{% if day.saved_status %}{{ day.saved_status|capitalize }}{% elif day.minutes %}{{ '%.1f'|format(day.minutes/60) }}h{% if day.over_limit %} !{% endif %}{% else %}Booked{% endif %}</span></span>
               <span class="bf-cal-event-title">{% if baling_day(key) %}Warehouse baling day · mandatory{% elif day.calendar_stops and day.calendar_stops|selectattr('bin_rollout')|list|length == day.calendar_stops|length %}{{ day.calendar_stops|length }} bin roll-out {{ 'stop' if day.calendar_stops|length==1 else 'stops' }}{% elif day.saved_status %}{{ day.saved_items|length }} scheduled {{ 'item' if day.saved_items|length==1 else 'items' }}{% elif day.baling %}Baling{% if day.trips %} + collections{% endif %}{% elif day.trips %}{{ day.profiles|length }} {{ 'site' if day.profiles|length==1 else 'sites' }} · {{ day.trips|length }} {{ 'load' if day.trips|length==1 else 'loads' }}{% elif day.exceptions %}Needs arrangement{% else %}{{ day.jobs|length }} booked {{ 'job' if day.jobs|length==1 else 'jobs' }}{% endif %}</span>
+              {% if day.drivers %}<span class="bf-calendar-driver">Driver · {{ day.drivers|join(", ") }}</span>{% endif %}
               {% if day.calendar_stops %}<span class="bf-calendar-items-preview" data-record-text>{% for stop in day.calendar_stops[:3] %}{% if stop.job_id %}<span data-result-job="{{ stop.job_id }}" data-outcome="{{ stop.calendar_outcome }}" class="bf-stop-result is-{{ stop.calendar_outcome }}" {% if not stop.calendar_outcome %}hidden{% endif %}>{{ '✓ Completed' if stop.calendar_outcome=='completed' else '× Cancelled' if stop.calendar_outcome=='cancelled' }}</span>{% endif %}{{ stop.calendar_label or stop.title or stop.name or stop.code }}{% if not loop.last or day.calendar_stops|length > 3 %}<br>{% endif %}{% endfor %}{% if day.calendar_stops|length > 3 %}<small>+{{ day.calendar_stops|length - 3 }} more</small>{% endif %}</span>{% endif %}
               {% if day.booking_conflict %}<span class="bf-cal-event-warning">Existing bookings need rescheduling</span>{% endif %}
               {% if day.exceptions %}<span class="bf-cal-event-warning">{{ day.exceptions|length }} fixed {{ 'visit' if day.exceptions|length==1 else 'visits' }} needs review</span>{% endif %}
@@ -163,7 +164,7 @@
   <div class="bf-calendar-dialog-body">
     {% if day.saved_status %}
     <p><strong>{{ day.saved_status|capitalize }}{% if group.driver_name %} · {{ group.driver_name }}{% endif %}</strong></p>
-    <ol>{% for item in day.saved_items %}<li><strong data-record-text{% if item.calendar_label and item.title != item.calendar_label %} title="{{ item.title }}"{% endif %}>{{ item.calendar_label or item.title }}</strong><p>{{ item.calendar_reference }} {{ item.time }} {{ item.detail }}{% if item.notes %} · {{ item.notes }}{% endif %}</p></li>{% endfor %}</ol>{% for job in day.jobs %}<p data-record-text><a href="{{ url_for('bf_job',job_id=job.id) }}" data-record-text>{{ job.calendar_label }} · {{ job.code }}</a></p>{% endfor %}{% if day.saved_notes %}<p>{{ day.saved_notes }}</p>{% endif %}
+    <ol>{% for item in day.saved_items %}<li><strong data-record-text{% if item.calendar_label and item.title != item.calendar_label %} title="{{ item.title }}"{% endif %}>{{ item.calendar_label or item.title }}</strong> · Driver · {{ item.driver_name }}<p>{{ item.calendar_reference }} {{ item.time }} {{ item.detail }}{% if item.notes %} · {{ item.notes }}{% endif %}</p></li>{% endfor %}</ol>{% for job in day.jobs %}<p data-record-text><a href="{{ url_for('bf_job',job_id=job.id) }}" data-record-text>{{ job.calendar_label }} · {{ job.code }}</a></p>{% endfor %}{% if day.saved_notes %}<p>{{ day.saved_notes }}</p>{% endif %}
     {% else %}
     <p><strong>Start &amp; return: {{ group.resource.depot }}</strong></p>
     <div class="bf-chips">{% if day.minutes %}<span>{{ '%.1f'|format(day.minutes/60) }} h estimated</span>{% else %}<span>Job duration to confirm</span>{% endif %}<span>{{ group.resource.capacity|int }} reference positions per truck</span>{% if day.trips %}<span>06:30 start · {{ day.finish }} estimated finish</span>{% endif %}</div>
@@ -172,7 +173,7 @@
     {% if day.baling %}<p class="bf-calendar-baling-note">Protected baling day · depot baling, emptying, bin preparation and stock checks.</p>{% endif %}
     {% for trip in day.trips %}<section class="bf-route-load"><h3>Load {{ loop.index }} · {{ '%g'|format(trip.spaces) }} estimated positions</h3><p class="bf-muted">Start at depot →</p><ol>{% for stop in trip.stops %}<li><strong data-record-text>{{ stop.profile.calendar_label or stop.profile.name }}</strong><small>{{ stop.large }} × 1100L{% if stop.small %} · {{ stop.small }} × 240L{% endif %}{% if stop.profile.asic_required=='yes' %} · ASIC access required{% elif stop.profile.asic_required=='unknown' %} · Access requirements to confirm{% endif %}</small></li>{% endfor %}</ol><p class="bf-muted">→ Return to starting depot · unload full bins / reload empties</p></section>{% endfor %}
     {% for item in day.exceptions %}<div class="bf-note"><strong>{{ item.profile.name }} · Fixed date</strong><p>{{ item.reason }}</p><small>{{ item.profile.schedule }} · {{ item.profile.suburb }} · {{ item.profile.large }} × 1100L{% if item.profile.small %} · {{ item.profile.small }} × 240L{% endif %}</small></div>{% endfor %}
-    {% for job in day.jobs %}<p data-record-text>{% if portal_calendar %}{{ job.calendar_label }} · {{ job.code }}{% else %}<a class="button secondary" href="{{ url_for('bf_job',job_id=job.id) }}">{{ job.calendar_label }} · {{ job.code }}</a>{% endif %} · reconcile with proposed loads</p>{% endfor %}
+    {% for job in day.jobs %}<p data-record-text>{% if portal_calendar %}{{ job.calendar_label }} · {{ job.code }}{% else %}<a class="button secondary" href="{{ url_for('bf_job',job_id=job.id) }}">{{ job.calendar_label }} · {{ job.code }}</a>{% endif %} · Driver · {{ job.driver_name }} · reconcile with proposed loads</p>{% endfor %}
     <details class="bf-route-checks"><summary>Checks before dispatch</summary><ul>{% for issue in group.issues %}<li>{{ issue }}</li>{% endfor %}</ul></details>
     <p class="bf-muted">Proposed plan. Confirm road travel, receiving windows, access, available empty bins and vehicle limits before dispatch.</p>{% endif %}
   </div>
