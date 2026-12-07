@@ -1,0 +1,129 @@
+/* The desktop calendar keeps its seven-column planning grid and drag controls. */
+.bf-calendar-shortcuts { display: contents; }
+.bf-cal-mobile-picker,
+.bf-cal-mobile-day-title,
+.bf-cal-mobile-empty,
+.bf-cal-mobile-help,
+.bf .bf-calendar-shell .bf-cal-mobile-open { display: none; }
+
+@media (max-width: 720px) {
+  .bf-calendar-shortcuts { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+  .bf-calendar-shortcuts > p { margin:0; }
+  .bf-calendar-shortcuts .button { display:inline-flex; align-items:center; min-height:44px; box-sizing:border-box; padding:8px 10px; font-size:13px; }
+  .bf-calendar-shortcuts [data-mobile-date-label] { margin-inline-start:3px; }
+  .bf .bf-calendar-state-tabs {
+    display:flex; flex-wrap:wrap; gap:6px; overflow:visible; padding:0;
+  }
+  .bf .bf-calendar-state-tabs a { min-height:44px; box-sizing:border-box; padding:6px 9px; }
+  .bf .bf-calendar-toolbar { display:grid; grid-template-columns:minmax(0,1fr); padding:12px; }
+  .bf .bf-calendar-heading { gap:9px; min-width:0; }
+  .bf .bf-calendar-heading h2 { font-size:clamp(16px,4.55vw,21px); overflow-wrap:anywhere; }
+  .bf .bf-calendar-arrows { flex:none; }
+  .bf .bf-calendar-arrows a {
+    display:grid; place-items:center; min-width:44px; min-height:44px; box-sizing:border-box; padding:0;
+  }
+  .bf .bf-calendar-controls { display:grid; width:100%; grid-template-columns:1fr auto; gap:8px; }
+  .bf .bf-calendar-controls > .button { display:grid; place-items:center; min-height:44px; font-size:14px; }
+  .bf .bf-calendar-switch { grid-row:1; grid-column:2; }
+  .bf .bf-calendar-switch a { display:grid; place-items:center; min-height:44px; padding:0 12px; font-size:14px; }
+  .bf .bf-calendar-jump { grid-column:1/-1; gap:6px; min-width:0; }
+  .bf .bf-calendar-jump input {
+    flex:1; width:0; min-width:0; max-width:none; min-height:44px; font-size:16px; box-sizing:border-box;
+  }
+  .bf .bf-calendar-jump button { min-width:44px; min-height:44px; font-size:14px; }
+  .bf .bf-calendar-edit-tools { padding:10px 12px; gap:8px; }
+  .bf .bf-calendar-edit-tools .bf-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; gap:6px; }
+  .bf .bf-calendar-edit-tools .bf-actions button { min-height:44px; padding:6px; }
+  .bf-calendar-edit-message:empty { display:none; }
+  .bf .bf-progress-legend { gap:4px 9px; padding:8px 12px; }
+  .bf .bf-progress-legend small { margin:0; }
+  .bf .bf-calendar-caption { gap:4px 9px; padding:0 12px 8px; }
+
+  .bf-calendar-shell.has-mobile-picker .bf-cal-mobile-picker {
+    display:block; margin:0; padding:9px 9px 12px; border-block:1px solid #dce6ef; background:#f8fafc;
+  }
+  .bf-cal-mobile-weekdays,
+  .bf-cal-mobile-dates { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+  .bf-cal-mobile-weekdays { margin-bottom:5px; color:#4f6379; font-size:11px; font-weight:700; }
+  .bf .bf-cal-mobile-dates a {
+    min-height:44px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+    border:1px solid transparent; border-radius:8px; background:white; color:#233e60;
+    text-decoration:none; font-size:14px; font-weight:700;
+  }
+  .bf .bf-cal-mobile-dates a.is-outside { background:transparent; color:#586f88; }
+  .bf .bf-cal-mobile-dates a.is-today { border-color:#2864cc; }
+  .bf .bf-cal-mobile-dates a[aria-current=date] { background:#245cc0; color:white; }
+  .bf-cal-mobile-dates a span { width:5px; height:5px; border-radius:50%; }
+  .bf-cal-mobile-dates a.has-work span { background:currentColor; }
+  .bf-cal-mobile-dates a:focus-visible { outline:2px solid #15375f; outline-offset:1px; }
+
+  .bf .bf-date-grid, .bf .bf-date-grid tbody, .bf .bf-date-grid tr { display:block; }
+  .bf .bf-date-grid thead, .bf .bf-date-grid .bf-date-heading { display:none; }
+  .bf .bf-date-grid td[data-date] {
+    display:block; min-height:0; height:auto; padding:12px; border-inline:0; border-bottom:1px solid #dce6ef;
+    background:white; box-shadow:none; box-sizing:border-box;
+  }
+  .bf .has-mobile-picker .bf-date-grid td[data-date]:not(.is-mobile-selected) { display:none; }
+  .bf-cal-mobile-day-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; }
+  .bf-cal-mobile-day-title h3 { margin:0; font-size:18px; color:#16334b; }
+  .bf-cal-mobile-day-title span { border-radius:20px; padding:3px 8px; background:#e7efff; color:#245cc0; font-weight:700; }
+  .bf .bf-calendar-shell .bf-cal-mobile-open,
+  .bf .bf-date-grid [data-day-summary],
+  .bf .bf-date-grid .bf-calendar-add-allocation,
+  .bf .bf-date-grid .bf-move-one {
+    display:inline-flex; align-items:center; justify-content:center; width:auto; min-height:44px;
+    box-sizing:border-box; padding:7px 10px; margin:0 0 6px; font-size:13px; white-space:normal;
+  }
+  .bf .bf-date-grid .bf-move-one { align-self:flex-start; margin:4px 0 0; }
+  .bf .bf-date-grid .bf-cal-event { min-height:56px; padding:10px 12px; border-radius:8px; border-left-width:4px; }
+  .bf .bf-date-grid .bf-cal-event-top strong,
+  .bf .bf-date-grid .bf-cal-event-title { font-size:14px; }
+  .bf .bf-date-grid .bf-cal-event-hours,
+  .bf .bf-date-grid .bf-cal-event-warning { display:block; font-size:12px; }
+  .bf .bf-date-grid .bf-cal-event-title { white-space:normal; overflow-wrap:anywhere; }
+  .bf .bf-calendar-items-preview { font-size:13px; }
+  .bf .bf-calendar-progress summary { min-height:44px; align-content:center; }
+  .bf .bf-date-events { gap:7px; }
+  .bf .bf-day-grip, .bf .bf-stop-grip, .bf-cal-desktop-help { display:none; }
+  .bf-cal-mobile-help { display:inline; }
+  .bf-date-grid td:not(:has(.bf-cal-event, .bf-cal-dropoff, [data-progress-key], .bf-note)) .bf-cal-mobile-empty {
+    display:block; margin:10px 0 5px; color:#526675; font-size:14px;
+  }
+
+  /* Fixed full-height details use the visible viewport on mobile Safari/Chrome. */
+  .bf .bf-expanded-day, .bf .bf-expanded-day.is-wide,
+  .bf-portal-calendar .bf-expanded-day, .bf-portal-calendar .bf-expanded-day.is-wide {
+    inset:0; width:100%; height:100dvh; box-sizing:border-box; border-radius:0; border:0;
+  }
+  .bf .bf-expanded-head { padding-top:max(12px,env(safe-area-inset-top)); }
+  .bf .bf-expanded-body { min-height:0; overscroll-behavior:contain; }
+  .bf .bf-expanded-day > footer { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
+  .bf-expanded-day :is(button,select,input[type=date],a.button),
+  .bf-calendar-dialog :is(button,select,input:not([type=checkbox])),
+  .bf-summary :is(button,select), .bf-summary summary { min-height:44px; }
+  .bf-expanded-day :is(select,input[type=date]),
+  .bf-calendar-dialog :is(select,input:not([type=checkbox]),textarea),
+  .bf-summary select { font-size:16px; }
+  .bf-expanded-day .bf-calendar-date-move { flex-wrap:wrap; }
+  .bf-expanded-day .bf-calendar-date-move label { flex-basis:100%; }
+  .bf-expanded-day .bf-calendar-date-move button { flex:1; }
+  .bf-expanded-day > footer { flex-wrap:wrap; }
+  .bf-expanded-stop .bf-expanded-stop-actions { gap:7px; }
+  .bf-summary { max-width:calc(100vw - 16px); }
+  .bf-summary .bf-summary-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .bf-summary td, .bf-summary th { overflow-wrap:anywhere; }
+}
+
+@media (max-width: 720px) {
+  .bf .bf-calendar-shell { display:flex; flex-direction:column; }
+  .bf .bf-calendar-caption, .bf .bf-progress-legend { order:1; padding:8px 12px; }
+  .bf .bf-calendar-foot { order:2; }
+  .bf .bf-calendar-caption-end { display:none; }
+  .bf .bf-calendar-edit-tools > div:first-child { display:none; }
+  .bf .bf-calendar-edit-tools .bf-actions button {
+    min-width:0; font-size:13px; line-height:1.15; white-space:normal; padding:6px 8px;
+  }
+  .bf .bf-calendar-edit-tools :is([data-calendar-save],[data-calendar-undo]):disabled { display:none; }
+  .bf .bf-calendar-shell :is(.bf-calendar-toolbar,.bf-calendar-edit-tools,.bf-date-grid) .bf-has-icon::before { display:none; }
+  .bf .bf-calendar-controls > .button { justify-self:stretch; }
+}

@@ -9,12 +9,16 @@
 {% block title %}State collection calendar{% endblock %}
 {% block subtitle %}Collections, depot runs and baling days at a glance.{% endblock %}
 {% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-mobile.css',v='1') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-mobile.js',v='1') }}" defer></script>
+<div class="bf-calendar-shortcuts">
 {% if not portal_calendar and current_user.role=='admin' and selected %}
-<p><a class="button secondary" href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · {{ chosen.isoformat()|display_date }}</a></p>{% endif %}
-{% include 'binflow/allocation_popup.html' %}
+<p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · <span data-mobile-date-label>{{ chosen.isoformat()|display_date }}</span></a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
-{% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">BIN ROLL OUT</a></p>{% endif %}
+{% if not portal_calendar and binflow_office %}<p><a class="button primary" data-mobile-date-link href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">BIN ROLL OUT</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
+</div>
+{% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='individual-job-1') }}">
 <script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='individual-job-1') }}" defer></script>
@@ -22,10 +26,10 @@
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
 <nav class="bf-state-tabs bf-calendar-state-tabs" aria-label="Collection calendar state">
-  <a class="{{ 'active' if not selected }}" href="{{ url_for(request.endpoint,date=chosen.isoformat(),view=view) }}">All states <small>{{ route_counts.values()|sum }}</small></a>
-  {% for s in states %}<a class="{{ 'active' if selected==s }}" data-state="{{ s }}" href="{{ url_for(request.endpoint,state=s,date=chosen.isoformat(),view=view) }}"><i class="bf-state-dot" aria-hidden="true"></i>{{ s }} <small>{{ route_counts.get(s,0) }}</small></a>{% endfor %}
+  <a class="{{ 'active' if not selected }}" data-mobile-date-link href="{{ url_for(request.endpoint,date=chosen.isoformat(),view=view) }}">All states <small>{{ route_counts.values()|sum }}</small></a>
+  {% for s in states %}<a class="{{ 'active' if selected==s }}" data-state="{{ s }}" data-mobile-date-link href="{{ url_for(request.endpoint,state=s,date=chosen.isoformat(),view=view) }}"><i class="bf-state-dot" aria-hidden="true"></i>{{ s }} <small>{{ route_counts.get(s,0) }}</small></a>{% endfor %}
 </nav>
-<section class="bf-calendar-shell" aria-label="Collection planning calendar" {% if expanded_calendar %}{{ 'data-calendar-editor' if calendar_edit else 'data-calendar-readonly' }} data-progress-url="{{ url_for('bf_client_national_progress' if portal_calendar else 'bf_calendar_progress') }}" data-chosen="{{ chosen.isoformat() }}" data-state="{{ selected }}" data-first="{{ calendar_weeks[0][0].isoformat() }}" data-last="{{ calendar_weeks[-1][-1].isoformat() }}" data-load-url="{{ url_for('bf_client_national_weeks' if portal_calendar else 'bf_calendar_edit_data') }}" {% if calendar_edit %}data-save-url="{{ url_for('bf_calendar_edit_save') }}"{% endif %}{% endif %}>
+<section class="bf-calendar-shell" data-mobile-calendar data-mobile-chosen="{{ chosen.isoformat() }}" aria-label="Collection planning calendar" {% if expanded_calendar %}{{ 'data-calendar-editor' if calendar_edit else 'data-calendar-readonly' }} data-progress-url="{{ url_for('bf_client_national_progress' if portal_calendar else 'bf_calendar_progress') }}" data-chosen="{{ chosen.isoformat() }}" data-state="{{ selected }}" data-first="{{ calendar_weeks[0][0].isoformat() }}" data-last="{{ calendar_weeks[-1][-1].isoformat() }}" data-load-url="{{ url_for('bf_client_national_weeks' if portal_calendar else 'bf_calendar_edit_data') }}" {% if calendar_edit %}data-save-url="{{ url_for('bf_calendar_edit_save') }}"{% endif %}{% endif %}>
   <header class="bf-calendar-toolbar">
     <div class="bf-calendar-heading"><div class="bf-calendar-arrows">
       <a class="button secondary" aria-label="Previous {{ view }}" href="{{ url_for(request.endpoint,state=selected,date=previous,view=view) }}">‹</a>
@@ -34,11 +38,22 @@
     <div class="bf-calendar-controls">
       <a class="button secondary" href="{{ url_for(request.endpoint,state=selected,date=today,view=view) }}">Today</a>
       <form method="get" class="bf-calendar-jump"><input type="hidden" name="state" value="{{ selected }}"><input type="hidden" name="view" value="{{ view }}"><input aria-label="Jump to date" type="date" name="date" value="{{ chosen.isoformat() }}" min="2000-01-01" max="2100-12-31" required><button type="submit" class="secondary">Go</button></form>
-      <nav class="bf-calendar-switch" aria-label="Calendar view">{% for mode in ['month','week'] %}<a href="{{ url_for(request.endpoint,state=selected,date=chosen.isoformat(),view=mode) }}" class="{{ 'active' if view==mode }}" {{ 'aria-current=page' if view==mode }}>{{ mode|capitalize }}</a>{% endfor %}</nav>
+      <nav class="bf-calendar-switch" aria-label="Calendar view">{% for mode in ['month','week'] %}<a data-mobile-date-link href="{{ url_for(request.endpoint,state=selected,date=chosen.isoformat(),view=mode) }}" class="{{ 'active' if view==mode }}" {{ 'aria-current=page' if view==mode }}>{{ mode|capitalize }}</a>{% endfor %}</nav>
     </div>
   </header>
+  <nav class="bf-cal-mobile-picker" aria-label="Choose calendar day">
+    <div class="bf-cal-mobile-weekdays" aria-hidden="true">{% for name in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<span>{{ name }}</span>{% endfor %}</div>
+    <div class="bf-cal-mobile-dates">
+      {% for week in calendar_weeks %}{% for date in week %}{% set key=date.isoformat() %}
+      <a href="{{ url_for(request.endpoint,state=selected,date=key,view=view) }}" data-mobile-date="{{ key }}" data-date-label="{{ key|display_date }}"
+        class="{{ 'is-outside' if view=='month' and date.month!=chosen.month }} {{ 'is-today' if key==today }}"
+        {% if date==chosen %}aria-current="date"{% endif %}
+        aria-label="{{ date.strftime('%A %d %B %Y') }}{{ ', today' if key==today }}">{{ date.day }}<span aria-hidden="true"></span></a>
+      {% endfor %}{% endfor %}
+    </div>
+  </nav>
   {% if calendar_edit %}
-  <div class="bf-calendar-edit-tools"><div><strong>Arrange your calendar</strong><p>Choose Move a job to reschedule one stop. Drag a day handle to swap the full run.</p></div><div class="bf-actions"><button type="button" class="secondary" data-calendar-action="options">Calendar options</button><button type="button" class="secondary" data-calendar-undo disabled>Undo move</button><button type="button" class="primary" data-calendar-save disabled>Save changes</button><button type="button" class="primary" data-calendar-action="approve">APPROVE WEEK</button></div></div>
+  <div class="bf-calendar-edit-tools"><div><strong>Arrange your calendar</strong><p><span class="bf-cal-desktop-help">Choose Move a job to reschedule one stop. Drag a day handle to swap the full run.</span><span class="bf-cal-mobile-help">Tap a run to view or move its stops.</span></p></div><div class="bf-actions"><button type="button" class="secondary" data-calendar-action="options">Calendar options</button><button type="button" class="secondary" data-calendar-undo disabled>Undo move</button><button type="button" class="primary" data-calendar-save disabled>Save changes</button><button type="button" class="primary" data-calendar-action="approve">APPROVE WEEK</button></div></div>
   {% endif %}
   {% if expanded_calendar %}<div class="bf-progress-legend"><span>Pickup progress</span><span>◇ Needs bin allocation</span><span>○ Booked</span><span>➜ On route</span><span>✓ Completed</span><span>× Cancelled</span><small data-progress-updated>Loading live progress…</small></div>
   <p class="bf-calendar-edit-message" data-calendar-message role="status" aria-live="polite"></p>
@@ -46,14 +61,16 @@
   {% endif %}
   <div class="bf-calendar-caption"><span><i class="bf-cal-key collection" aria-hidden="true"></i>Collection runs</span><span><i class="bf-cal-key baling" aria-hidden="true"></i>Baling</span><span><i class="bf-cal-key attention" aria-hidden="true"></i>Needs arrangement</span><span class="bf-calendar-caption-end">{{ 'View only' if portal_calendar else 'Admin planning' }} · local state time · select a card for details</span></div>
   <div class="bf-calendar-grid-wrap">
-    <table class="bf-date-grid {{ 'bf-date-grid-week' if view=='week' }}" aria-label="{{ title }} collection calendar">
-      <thead><tr>{% for name in ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}<th scope="col"><abbr title="{{ name }}">{{ name[:3] }}</abbr></th>{% endfor %}</tr></thead>
-      <tbody>{% for week in calendar_weeks %}<tr>{% for date in week %}{% set key=date.isoformat() %}
-        <td class="{{ 'outside' if view=='month' and date.month!=chosen.month }} {{ 'today' if key==today }} {{ 'weekend' if date.weekday()>4 }}" data-date="{{ key }}" aria-label="{{ date.strftime('%A %d %B %Y') }}">
+    <table role="table" class="bf-date-grid {{ 'bf-date-grid-week' if view=='week' }}" aria-label="{{ title }} collection calendar">
+      <thead role="rowgroup"><tr role="row">{% for name in ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}<th scope="col"><abbr title="{{ name }}">{{ name[:3] }}</abbr></th>{% endfor %}</tr></thead>
+      <tbody role="rowgroup">{% for week in calendar_weeks %}<tr role="row">{% for date in week %}{% set key=date.isoformat() %}
+        <td role="cell" class="{{ 'outside' if view=='month' and date.month!=chosen.month }} {{ 'today' if key==today }} {{ 'weekend' if date.weekday()>4 }}" data-date="{{ key }}" aria-label="{{ date.strftime('%A %d %B %Y') }}">
+          <div class="bf-cal-mobile-day-title"><h3>{{ date.strftime('%A %d %B') }}</h3>{% if key==today %}<span>Today</span>{% endif %}</div>
           <div class="bf-date-heading"><time datetime="{{ key }}">{{ date.day }}</time>{% if date.day==1 or view=='week' %}<span>{{ date.strftime('%b') }}</span>{% endif %}{% if key==today %}<span class="bf-date-today">Today</span>{% endif %}{% if expanded_calendar and date>=route_start %}<button type="button" class="bf-day-expand" data-expand-date="{{ key }}" aria-label="Expand {{ date.strftime('%A %d %B') }}">↗</button>{% endif %}</div>
           {% if calendar_edit and date>=route_start %}<button type="button" class="secondary" data-day-summary="{{ key }}" aria-label="Summary for {{ date.strftime('%A %d %B') }}">Summary</button>{% endif %}
-          {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small></article>{% endfor %}
+          {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad bf-cal-dropoff"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small></article>{% endfor %}
 {% include 'binflow/calendar_add_allocation.html' %}
+          {% if expanded_calendar and date>=route_start %}<button type="button" class="secondary bf-cal-mobile-open" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day">Day details</button>{% endif %}
           {% include 'binflow/calendar_closed_day.html' %}
           <div class="bf-date-events">{% for event in calendar_events.get(key,[]) %}{% set group=event.group %}{% set day=event.day %}
             {% if calendar_edit and day.calendar_stops|rejectattr('kind','equalto','baling')|list and (closed_days is undefined or group.state not in closed_days.get(key,{})) %}
@@ -69,6 +86,7 @@
               {% if day.jobs and (day.trips or day.baling or day.exceptions) %}<span class="bf-cal-event-warning">{{ day.jobs|length }} existing {{ 'job' if day.jobs|length==1 else 'jobs' }}</span>{% endif %}
             </button>
           {% endfor %}</div>
+          <p class="bf-cal-mobile-empty">Nothing scheduled for this date.</p>
         </td>
       {% endfor %}</tr>{% endfor %}</tbody>
     </table>
@@ -104,7 +122,7 @@
       </div>
       <p class="bf-muted">Move date adds this day’s stops after any bookings on the selected date. Swap days exchanges both schedules. Both save immediately.</p>
     </form>
-    <p class="bf-muted">Use Move job on a stop to save its new date or position immediately. Arrows and dragging still need Save changes.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
+    <p class="bf-muted">Use Move job on a stop to save its new date or position immediately. Arrows <span class="bf-cal-desktop-help">and dragging </span>still need Save changes.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
     <div data-expanded-stops></div><div data-expanded-loads></div>
     <p data-expanded-notes></p>{% if calendar_edit %}<div class="bf-actions"><button type="button" class="secondary" data-day-action="add">Add work</button><button type="button" class="secondary" data-day-action="notes">Day notes</button><button type="button" class="secondary" data-day-action="options">Calendar options</button></div>{% endif %}
   </div><p data-expanded-error role="alert" class="bf-calendar-edit-message is-error" hidden></p>{% if calendar_edit %}<footer><button type="button" class="primary" data-calendar-save disabled>Save changes</button><span>Use APPROVE WEEK to publish drafts. Saved changes update published schedules.</span></footer>{% endif %}
