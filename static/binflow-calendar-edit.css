@@ -27,3 +27,12 @@
 .bf-summary summary{cursor:pointer;font-size:14px}
 .bf-summary p{line-height:1.5;font-size:14px}
 .bf-summary .bf-actions{margin-top:18px}
+.bf-date-grid .bf-move-one{width:100%;padding:7px 5px;font-size:13px;margin:4px 0;color:#075a60;background:#e8f6f4;border:1px solid #b3dcd9}
+.bf-expanded-stop-actions{flex-wrap:wrap}
+.bf-expanded-stop.is-moved{outline:2px solid #12847d;outline-offset:-2px;background:#effaf8}
+#calendar-stop-move .bf-calendar-dialog-body{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding-top:16px}
+#calendar-stop-move label{display:grid;gap:6px;min-width:0}
+#calendar-stop-move select,#calendar-stop-move input{min-width:0;width:100%;box-sizing:border-box}
+#calendar-stop-move p{margin:0;overflow-wrap:anywhere}
+#calendar-stop-move p:empty{display:none}
+#calendar-stop-move [data-move-error]{color:#a72b21}

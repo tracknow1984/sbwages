@@ -18,6 +18,16 @@ if __name__ == '__main__':
         for day in second['days']: day['items'] = []
         second['days'][4]['items'] = [dict(id='second-baling', kind='baling', time='06:30', notes='')]
         fixture.save(second, action='approve', driver=driver, week='2026-11-02')
+        fixture.job(deliver=[1],legacy=False)
+        fixture.job(deliver=[2],site=4,legacy=False)
+        draft = fixture.plan(week='2026-11-09')['plan']
+        for day in draft['days']: day['items'] = []
+        draft['days'][0]['items'] = [dict(id=f'job-{n}',kind='job',job_id=n,time='',notes='') for n in (1,2)]
+        assert fixture.save(draft,week='2026-11-09').status_code == 200
+        target = fixture.plan(week='2026-11-16')['plan']
+        for day in target['days']: day['items'] = []
+        target['days'][1]['items'] = [dict(id='waiting',kind='visit',profile_id=2,time='',notes='Existing visit')]
+        assert fixture.save(target,week='2026-11-16').status_code == 200
         with fixture.connection() as conn:
             conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','2026-10-23')", (RESET_ID,'2026-10-26'))
         fixture.app.run(host='127.0.0.1', port=5093, debug=False)

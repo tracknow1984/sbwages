@@ -262,6 +262,10 @@ def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, revie
         if scope and not any(scope[0]<=key<=scope[1] for key in
                 ([new[0]] if new else [])+([prior[0]] if prior else [])+([job['scheduled_date']] if jid in extra_jobs else [])):
             continue
+        # Calendar transfers and cancellations are detached by the caller. Only
+        # their destination (or the cancellation handler) may update their docket.
+        if calendar_move and new is None:
+            continue
         # A calendar edit must not republish or withdraw other bookings in the week.
         if new == prior and (calendar_move or job['status']=='cancelled'):
             continue
@@ -278,7 +282,11 @@ def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, revie
                 if new and (publish or keep_live):
                     ensure_run_unstarted(conn,job['truck_id'],new[0])
                     changed_runs.add((job['truck_id'],new[0]))
-        if new and (publish or keep_live):
+        # Opening a gap or closing one around a moved job changes neighbouring
+        # stop numbers only. Preserve those jobs' independent releases and dates.
+        if calendar_move and prior and new and prior[0] == new[0] and prior[2:] == new[2:]:
+            conn.execute('UPDATE bf_jobs SET run_order=? WHERE id=?', (new[1],jid))
+        elif new and (publish or keep_live):
             conn.execute('''UPDATE bf_jobs SET schedule_week_id=?,schedule_live=1,scheduled_date=?,
                 run_order=?,scheduled_time=?,driver_id=? WHERE id=?''',
                 (row['id'],new[0],new[1],new[2],driver_id if publish else job['driver_id'],jid))

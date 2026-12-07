@@ -120,6 +120,51 @@ class CalendarEditTests(unittest.TestCase):
         self.assertEqual([i['kind'] for i in items],['visit','baling'])
         self.assertEqual([r['revision'] for r in self.rows('SELECT revision FROM bf_schedule_weeks')],[2,2])
 
+    def test_single_draft_job_move_preserves_other_jobs_and_rollout_slots(self):
+        p = self.prepare_job()
+        self.job(deliver=[2], site=4, legacy=False)
+        self.job(deliver=[3], site=4, legacy=False)
+        p['days'][1]['items'].append(dict(id='job-2',kind='job',job_id=2,time='10:00',notes='Stay here'))
+        p['days'][1]['notes'] = 'Keep the day notes here'
+        p['days'][4]['items'] = [dict(id='job-3',kind='job',job_id=3,time='12:00',notes='Later')]
+        self.assertEqual(self.save(p).status_code,200)
+        with self.connection() as conn:
+            conn.execute("INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(1,1)")
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-10-27',run_order=2 WHERE id=2")
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-10-30',run_order=1 WHERE id=3")
+        bins = self.rows('SELECT * FROM bf_job_bins')
+        slots = self.rows('SELECT * FROM bf_rollout_slots')
+        result = self.calendar_save([self.move(source='2026-10-27',kind='item',item_id='job-1',before='job-3')])
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertIn('Job moved',result.json['message'])
+        days = self.plan()['plan']['days']
+        self.assertEqual([i['job_id'] for i in days[1]['items']],[2])
+        self.assertEqual(days[1]['notes'],'Keep the day notes here')
+        self.assertEqual([i['job_id'] for i in days[4]['items']],[1,3])
+        self.assertEqual([i['time'] for i in days[4]['items']],['08:00','12:00'])
+        jobs = self.rows('SELECT * FROM bf_jobs ORDER BY id')
+        self.assertEqual([(j['scheduled_date'],j['run_order']) for j in jobs],
+                         [('2026-10-30',1),('2026-10-27',1),('2026-10-30',2)])
+        self.assertEqual(jobs[0]['truck_id'],1)
+        self.assertEqual([j['schedule_live'] for j in jobs],[0,0,0])
+        self.assertEqual(self.rows('SELECT status FROM bf_schedule_weeks'),[dict(status='draft')])
+        self.assertEqual(self.rows('SELECT * FROM bf_job_bins'),bins)
+        self.assertEqual(self.rows('SELECT * FROM bf_rollout_slots'),slots)
+
+    def test_job_move_across_draft_weeks_does_not_withdraw_unrelated_pending_jobs(self):
+        self.prepare_job()
+        self.job(deliver=[2], site=4, legacy=False)
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET scheduled_date='2026-10-27',approval_status='pending',run_order=id")
+        other = self.rows('SELECT * FROM bf_jobs WHERE id=2')[0]
+        result = self.calendar_save([self.move(source='2026-10-27',target='2026-11-03',kind='item',item_id='job-1')])
+        self.assertEqual(result.status_code,200,result.json)
+        other['run_order'] = 1
+        self.assertEqual(self.rows('SELECT * FROM bf_jobs WHERE id=2'),[other])
+        moved = self.rows('SELECT * FROM bf_jobs WHERE id=1')[0]
+        self.assertEqual((moved['scheduled_date'],moved['approval_status'],moved['schedule_live']),('2026-11-03','pending',0))
+        self.assertEqual([r['status'] for r in self.rows('SELECT status FROM bf_schedule_weeks')],['draft','draft'])
+
     def test_published_cross_week_docket_uses_destination_driver_and_keeps_stock_and_truck(self):
         alice=self.user();bob=self.user('Bob');p=self.prepare_job()
         self.assertEqual(self.save(p,action='approve',driver=alice).status_code,200)

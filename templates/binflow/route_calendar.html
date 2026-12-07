@@ -16,8 +16,8 @@
 {% if not portal_calendar and binflow_office %}<p><a class="button primary" href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">BIN ROLL OUT</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
 {% if expanded_calendar %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='day-summary-1') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='day-summary-1') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='individual-job-1') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='individual-job-1') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-calendar-progress.js') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
@@ -38,7 +38,7 @@
     </div>
   </header>
   {% if calendar_edit %}
-  <div class="bf-calendar-edit-tools"><div><strong>Arrange your calendar</strong><p>Drag a day handle to swap its full run with another date. Expand a day to drag or reorder individual stops.</p></div><div class="bf-actions"><button type="button" class="secondary" data-calendar-action="options">Calendar options</button><button type="button" class="secondary" data-calendar-undo disabled>Undo move</button><button type="button" class="primary" data-calendar-save disabled>Save changes</button><button type="button" class="primary" data-calendar-action="approve">APPROVE WEEK</button></div></div>
+  <div class="bf-calendar-edit-tools"><div><strong>Arrange your calendar</strong><p>Choose Move a job to reschedule one stop. Drag a day handle to swap the full run.</p></div><div class="bf-actions"><button type="button" class="secondary" data-calendar-action="options">Calendar options</button><button type="button" class="secondary" data-calendar-undo disabled>Undo move</button><button type="button" class="primary" data-calendar-save disabled>Save changes</button><button type="button" class="primary" data-calendar-action="approve">APPROVE WEEK</button></div></div>
   {% endif %}
   {% if expanded_calendar %}<div class="bf-progress-legend"><span>Pickup progress</span><span>◇ Needs bin allocation</span><span>○ Booked</span><span>➜ On route</span><span>✓ Completed</span><span>× Cancelled</span><small data-progress-updated>Loading live progress…</small></div>
   <p class="bf-calendar-edit-message" data-calendar-message role="status" aria-live="polite"></p>
@@ -56,6 +56,9 @@
 {% include 'binflow/calendar_add_allocation.html' %}
           {% include 'binflow/calendar_closed_day.html' %}
           <div class="bf-date-events">{% for event in calendar_events.get(key,[]) %}{% set group=event.group %}{% set day=event.day %}
+            {% if calendar_edit and day.calendar_stops|rejectattr('kind','equalto','baling')|list and (closed_days is undefined or group.state not in closed_days.get(key,{})) %}
+            <button type="button" class="secondary bf-move-one" data-move-one="{{ key }}" data-state="{{ group.state }}" aria-haspopup="dialog">Move a job{% if not selected %} · {{ group.state }}{% endif %}</button>
+            {% endif %}
             {% if calendar_edit and not (baling_day(key)) and (closed_days is undefined or group.state not in closed_days.get(key,{})) %}<button type="button" class="bf-day-grip" draggable="true" data-drag-state="{{ group.state }}" data-drag-date="{{ key }}" aria-label="Move whole {{ group.state }} day {{ key }}">⠿ Move {{ group.state }} day</button>{% endif %}
             <button type="button" class="bf-cal-event {{ 'is-baling' if day.baling and not day.trips else '' }} {{ 'needs-attention' if day.over_limit or day.exceptions }}" data-state="{{ group.state }}" {% if expanded_calendar %}data-expand-state="{{ group.state }}" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day"{% else %}data-calendar-open="{{ event.dialog_id }}" aria-haspopup="dialog" aria-controls="{{ event.dialog_id }}"{% endif %} aria-label="{{ group.state }} {{ date.strftime('%A %d %B') }}: {{ 'baling' if day.baling else 'collection runs' }}, {{ day.profiles|length }} sites{% if day.exceptions %}, needs arrangement{% endif %}">
               <span class="bf-cal-event-top"><strong>{{ group.state }}</strong><span class="bf-cal-event-hours">{% if day.saved_status %}{{ day.saved_status|capitalize }}{% elif day.minutes %}{{ '%.1f'|format(day.minutes/60) }}h{% if day.over_limit %} !{% endif %}{% else %}Booked{% endif %}</span></span>
@@ -101,14 +104,28 @@
       </div>
       <p class="bf-muted">Move date adds this day’s stops after any bookings on the selected date. Swap days exchanges both schedules. Both save immediately.</p>
     </form>
-    <p class="bf-muted">Use Move… to choose a stop position, or use the arrows or drag. Select Save changes to apply the order.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
+    <p class="bf-muted">Use Move job on a stop to save its new date or position immediately. Arrows and dragging still need Save changes.{% if current_user.role == 'admin' %} You can reorder upcoming stops on an approved run after loading or departure.{% endif %}</p>{% endif %}
     <div data-expanded-stops></div><div data-expanded-loads></div>
     <p data-expanded-notes></p>{% if calendar_edit %}<div class="bf-actions"><button type="button" class="secondary" data-day-action="add">Add work</button><button type="button" class="secondary" data-day-action="notes">Day notes</button><button type="button" class="secondary" data-day-action="options">Calendar options</button></div>{% endif %}
   </div><p data-expanded-error role="alert" class="bf-calendar-edit-message is-error" hidden></p>{% if calendar_edit %}<footer><button type="button" class="primary" data-calendar-save disabled>Save changes</button><span>Use APPROVE WEEK to publish drafts. Saved changes update published schedules.</span></footer>{% endif %}
 </aside>
 {% endif %}
 {% if calendar_edit %}<dialog class="bf-calendar-dialog" id="calendar-action-dialog" aria-labelledby="calendar-action-title"><header class="bf-calendar-dialog-head"><h2 id="calendar-action-title">Calendar options</h2><button type="button" class="secondary" data-calendar-close aria-label="Close calendar options">✕</button></header><form data-calendar-action-form><div class="bf-calendar-dialog-body" data-calendar-action-body data-record-text></div><p class="bf-calendar-edit-message is-error" data-calendar-action-error role="alert"></p><footer><button type="submit" class="primary" data-calendar-action-submit>Save</button><button type="button" class="secondary" data-calendar-close>Cancel</button></footer></form></dialog>
-<dialog class="bf-calendar-dialog" id="calendar-stop-move" aria-labelledby="calendar-stop-move-title"><header class="bf-calendar-dialog-head"><h2 id="calendar-stop-move-title">Move stop</h2><button type="button" class="secondary" data-calendar-close aria-label="Close move stop">✕</button></header><form data-stop-move-form><div class="bf-calendar-dialog-body"><p data-move-title data-record-text></p><label>Destination date<input type="date" data-stop-target min="2026-10-26" max="2100-12-31" required></label><label data-position-label>Position on this day<select data-stop-position data-record-text></select></label><p data-move-error role="alert"></p></div><footer><button type="submit" class="primary">Move stop</button></footer></form></dialog>
+<dialog class="bf-calendar-dialog" id="calendar-stop-move" aria-labelledby="calendar-stop-move-title">
+  <header class="bf-calendar-dialog-head"><div><small data-move-source></small><h2 id="calendar-stop-move-title">Move one job</h2></div>
+    <button type="button" class="secondary" data-calendar-close aria-label="Close move job">✕</button></header>
+  <form data-stop-move-form>
+    <div class="bf-calendar-dialog-body">
+      <label>Job to move<select data-move-item data-record-text required></select></label>
+      <p data-move-title data-record-text></p>
+      <label>Destination date<input type="date" data-stop-target min="2026-10-26" max="2100-12-31" required></label>
+      <label>Position on destination day<select data-stop-position data-record-text></select></label>
+      <p data-move-status role="status"></p>
+      <p data-move-error class="is-error" role="alert"></p>
+    </div>
+    <footer><button type="submit" class="primary">Move job</button><button type="button" class="secondary" data-calendar-close>Cancel</button></footer>
+  </form>
+</dialog>
 {% endif %}
 <noscript><p class="bf-note">Enable JavaScript to open run details from the calendar cards.</p></noscript>
 {% if not route_weeks %}<p class="bf-note">The rebuilt plan starts Monday 26 October 2026. <a href="{{ url_for(request.endpoint,date=route_start.isoformat(),view='week',state=selected) }}">Open the first week</a></p>{% endif %}

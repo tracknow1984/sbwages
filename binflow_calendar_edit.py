@@ -403,9 +403,8 @@ def register_calendar_edit(app, db, require, now, actor):
                         (state,week_start,revision,status,plan_json,updated_at,updated_by)
                         VALUES(?,?,0,'draft','{}',?,?)''', (state, start, stamp, uid)).lastrowid
                     row = dict(id=wid, revision=0, status='draft', driver_id=None)
-                previous = copy.deepcopy(original[identity])
-                for day in previous['days']:
-                    day['items'] = [i for i in day['items'] if i.get('job_id') not in transfers]
+                # Keep source indices intact so jobs after a transfer close the gap.
+                previous = original[identity]
                 for jid in set(job_positions(previous)) | set(job_positions(plan)):
                     records.setdefault(jid, conn.execute('SELECT * FROM bf_jobs WHERE id=?', (jid,)).fetchone())
                 publish = row['status'] == 'published'
@@ -427,9 +426,9 @@ def register_calendar_edit(app, db, require, now, actor):
             conn.commit()
             if order_weeks == affected:
                 return jsonify(message='Stop order saved. Drivers see the updated order on their run.')
-            if len(operations) == 1 and operations[0]['kind'] in ('day', 'move_day'):
+            if len(operations) == 1 and operations[0]['kind'] in ('day', 'move_day', 'item'):
                 op = operations[0]
-                action = 'Days swapped' if op['kind'] == 'day' else 'Day moved'
+                action = {'day':'Days swapped', 'move_day':'Day moved', 'item':'Job moved'}[op['kind']]
                 target = rows[key(op['state'], op['target'])]
                 status = 'Published schedule updated.' if target and target['status'] == 'published' else 'Destination week is a draft. Approve it to publish the schedule.'
                 return jsonify(message=f"{action}. {op['state']} · {checked_day(op['target']):%a %d %b %Y}. {status}")

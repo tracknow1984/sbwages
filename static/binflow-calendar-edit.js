@@ -48,6 +48,10 @@
     panel.querySelectorAll('[data-whole-day-move] button, [data-whole-day-target]').forEach(control => {
       control.disabled = saving || actionPending;
     });
+    moveDialog.querySelectorAll('select,input,button').forEach(control => { control.disabled = saving; });
+    if(moveDialog.open && !moveDialog.querySelector('[data-stop-position]').dataset.ready){
+      moveDialog.querySelector('[type=submit]').disabled=true;
+    }
     document.querySelectorAll('[data-calendar-save]').forEach(b => { b.disabled = saving || actionPending || !moves.length; });
     root.querySelector('[data-calendar-undo]').disabled = saving || actionPending || !moves.length;
   };
@@ -164,7 +168,15 @@
       if (day.items.length > 3) preview.append(el('small', '+' + (day.items.length - 3) + ' more'));
       card.append(preview);
       if(pending.length){card.classList.add('needs-attention');card.append(el('span',pending.length+' fixed visits need arrangement','bf-cal-event-warning'));}
-      if(editable && day.items.length && !day.baling_reserved && !week.closed?.[day.date])list.append(grip(week.state,day.date));list.append(card);
+      if(editable && !lockedDay(week.state,day.date)) {
+        if(day.items.some(item=>item.kind!=='baling' && movable(item))){
+          const move=el('button',root.dataset.state?'Move a job':'Move a job · '+week.state,'secondary bf-move-one');
+          move.type='button';move.dataset.state=week.state;move.dataset.moveOne=day.date;
+          move.setAttribute('aria-haspopup','dialog');list.append(move);
+        }
+        if(day.items.length && !day.baling_reserved)list.append(grip(week.state,day.date));
+      }
+      list.append(card);
     }
     if(expanded)drawPanel();changed();
     root.dispatchEvent(new Event('calendar-progress-redraw'));
@@ -235,7 +247,8 @@
       up.disabled=n===0;up.setAttribute('aria-label','Move '+stopTitle(item)+' earlier');
       const down=button('↓',()=>stage({kind:'item',state,source:date,target:date,item_id:item.id,before:day.items[n+2]?.id||null}));
       down.disabled=n===day.items.length-1;down.setAttribute('aria-label','Move '+stopTitle(item)+' later');
-      actions.append(up,down,button('Move…',()=>openMove(state,date,item.id)),button('Edit',()=>requestAction('edit',item.id)));actions.append(button('Cancel item',()=>{
+      if(movable(item)) actions.prepend(button(item.kind==='baling'?'Move block':'Move job',()=>openMove(state,date,item.id),'primary'));
+      actions.append(up,down,button('Edit',()=>requestAction('edit',item.id)));actions.append(button('Cancel item',()=>{
         const reason=window.prompt('Cancel '+stopTitle(item)+' on '+date+'? Enter a reason, then Save changes.');
         if(reason===null)return;
         if(!reason.trim() || reason.trim().length>500){say('Enter a reason of 1–500 characters.',true);return;}
@@ -250,24 +263,75 @@
     }
     for(const pending of outstanding(week,date))loads.append(el('p',pending.title+' · Needs arrangement: '+pending.reason,'bf-note'));
   }
-  function openMove(state,source,item_id) {
+  function movable(item) {
+    return item.kind!=='job' || item.status==='scheduled';
+  }
+  async function openMove(state,source,item_id) {
     if(saving||actionPending)return;
-    const item=dayAt(state,source)?.items.find(i=>i.id===item_id);if(!item)return;
-    movingStop={state,source,item_id};moveDialog.querySelector('[data-move-title]').textContent=stopTitle(item);
-    moveDialog.querySelector('[data-stop-target]').value=source;
-    const items=dayAt(state,source).items;
-    const others=items.filter(stop=>stop.id!==item_id);
-    const positions=moveDialog.querySelector('[data-stop-position]');
-    positions.replaceChildren(...others.map((stop,n)=>new Option((n+1)+' · Before '+stopTitle(stop),stop.id)),
-      new Option(items.length+' · Last stop',''));
-    positions.selectedIndex=items.indexOf(item);
-    moveDialog.querySelector('[data-position-label]').hidden=false;
-    moveDialog.querySelector('[data-move-error]').textContent='';moveDialog.showModal();
+    if(moves.length)return say('Save or undo your other changes before moving a job.',true);
+    actionPending=true;changed();
+    try {
+      await ensure(state,source);
+      if(lockedDay(state,source))throw Error('This day is completed and locked.');
+      const day=dayAt(state,source);
+      const choices=day.items.flatMap((item,n)=>movable(item) && (item.kind!=='baling' || item.id===item_id && !day.baling_reserved)
+        ? [new Option([n+1,item.calendar_reference,item.calendar_label||item.title].filter(Boolean).join(' · '),item.id)] : []);
+      if(!choices.length)throw Error('There are no movable jobs on this day.');
+      movingStop={state,source};
+      moveDialog.querySelector('[data-move-source]').textContent=state+' · From '+dateLabel(source)+' '+source.slice(0,4);
+      const select=moveDialog.querySelector('[data-move-item]');
+      select.replaceChildren(new Option('Choose a job',''),...choices);
+      select.value=item_id || (choices.length===1?choices[0].value:'');
+      moveDialog.querySelector('[data-stop-target]').value=source;
+      moveDialog.showModal();
+      updatePositions();
+    } catch(error){say(error.message,true);}
+    finally{actionPending=false;changed();}
+  }
+  let positionRequest=0;
+  async function updatePositions() {
+    const version=++positionRequest;
+    const {state,source}=movingStop;
+    const selected=moveDialog.querySelector('[data-move-item]').value;
+    const item=dayAt(state,source).items.find(i=>i.id===selected);
+    const input=moveDialog.querySelector('[data-stop-target]');
+    const target=input.value;
+    const position=moveDialog.querySelector('[data-stop-position]');
+    const status=moveDialog.querySelector('[data-move-status]');
+    const error=moveDialog.querySelector('[data-move-error]');
+    const submit=moveDialog.querySelector('[type=submit]');
+    moveDialog.querySelector('[data-move-title]').textContent=item?[stopTitle(item),item.address].filter(Boolean).join(' · '):'';
+    position.replaceChildren();delete position.dataset.ready;
+    submit.disabled=true;submit.textContent='Move job';error.textContent='';status.textContent='';
+    if(!input.validity.valid || !item)return;
+    status.textContent='Checking destination…';
+    try{
+      await ensure(state,target);
+      if(version!==positionRequest)return;
+      const day=dayAt(state,target),sameDay=source===target;
+      if(lockedDay(state,target))throw Error('This day is completed and locked. Choose another date.');
+      if(!sameDay && day.baling_reserved)throw Error('Wednesday is reserved for warehouse baling. Choose another date.');
+      const others=day.items.filter(i=>!sameDay || i.id!==selected);
+      position.replaceChildren(...others.map((i,n)=>new Option((n+1)+' · Before '+stopTitle(i),i.id)),
+        new Option((others.length+1)+' · '+(others.length?'Last stop':'First stop'),''));
+      position.selectedIndex=sameDay?day.items.indexOf(item):others.length;
+      position.dataset.ready=target;submit.disabled=false;
+      const week=weeks.get(identity(state,target));
+      const destination=dateLabel(target)+' '+target.slice(0,4)+' · ';
+      if(week.status==='published'){
+        status.textContent=destination+'Published week. Saving updates the run for '+(week.driver||'the assigned driver')+' immediately.';
+        if(weeks.get(identity(state,source)).status!=='published')submit.textContent='Move and publish';
+      }else status.textContent=destination+'Only the selected job moves. The week stays in draft.';
+    }catch(e){
+      if(version===positionRequest){status.textContent='';error.textContent=e.message;}
+    }
   }
   function requestAction(action,item) {
     document.dispatchEvent(new CustomEvent('bf-calendar-action',{detail:{action,item,state:expanded.state,date:expanded.day,fromDay:true}}));
   }
   root.addEventListener('click',event=>{
+    const one=event.target.closest('[data-move-one]');
+    if(one && editable)return openMove(one.dataset.state,one.dataset.moveOne);
     const expand=event.target.closest('[data-expand-date]');
     if(expand)openDay(expand.dataset.expandState||root.dataset.state||expanded?.state||'QLD',expand.dataset.expandDate);
     const handle=event.target.closest('[data-drag-date]');
@@ -412,30 +476,41 @@
     const kind=event.submitter?.value==='day'?'day':'move_day';
     await save({kind,state,source,target,uid:crypto.randomUUID().replaceAll('-','')});
   });
-  moveDialog.querySelector('[data-stop-target]').addEventListener('input',event=>{
-    moveDialog.querySelector('[data-position-label]').hidden=event.target.value!==movingStop?.source;
+  moveDialog.querySelector('[data-stop-target]').addEventListener('input',updatePositions);
+  moveDialog.querySelector('[data-stop-target]').addEventListener('change',event=>{
+    if(moveDialog.querySelector('[data-stop-position]').dataset.ready!==event.target.value)updatePositions();
   });
+  moveDialog.querySelector('[data-move-item]').addEventListener('change',updatePositions);
+  moveDialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
   moveDialog.querySelector('[data-stop-move-form]').addEventListener('submit',async event=>{
-    event.preventDefault();const target=moveDialog.querySelector('[data-stop-target]').value;
+    event.preventDefault();
+    if(saving||actionPending||!movingStop)return;
+    const {state,source}=movingStop;
+    const item_id=moveDialog.querySelector('[data-move-item]').value;
+    const target=moveDialog.querySelector('[data-stop-target]').value;
     const position=moveDialog.querySelector('[data-stop-position]');
-    const sameDay=target===movingStop.source;
-    if(sameDay && dayAt(movingStop.state,target).items[position.selectedIndex]?.id===movingStop.item_id){
-      moveDialog.querySelector('[data-move-error]').textContent='Choose a different stop position.';return;
+    const error=moveDialog.querySelector('[data-move-error]');
+    if(!item_id || position.dataset.ready!==target){
+      if(!error.textContent)error.textContent='Wait for the destination to load, then try again.';
+      return;
     }
-    if(await stage({...movingStop,kind:'item',target,before:sameDay ? position.value || null : null}))moveDialog.close();
-    else moveDialog.querySelector('[data-move-error]').textContent=message.textContent;
+    if(source===target && dayAt(state,source).items[position.selectedIndex]?.id===item_id){
+      error.textContent='Choose another date or a different stop position.';return;
+    }
+    error.textContent='';
+    await save({kind:'item',state,source,target,item_id,before:position.value||null,uid:crypto.randomUUID().replaceAll('-','')});
   });
   root.querySelector('[data-calendar-undo]').addEventListener('click',()=>{
     if(saving||actionPending)return;moves.pop();rebuild();draw();say(moves.length?'Last move undone. Remaining changes are unsaved.':'All moves undone. The saved schedule is unchanged.');
   });
-  async function save(dayMove=null) {
-    if(saving||actionPending||(!dayMove&&!moves.length))return;
+  async function save(directMove=null) {
+    if(saving||actionPending||(!directMove&&!moves.length))return;
     saving=true;changed();root.setAttribute('aria-busy','true');panel.classList.add('is-saving');
-    say(dayMove?'Saving the new date…':'Saving all calendar moves…');
+    say(directMove?'Saving the new date…':'Saving all calendar moves…');
     try{
       // A direct move never changes the preview until the server commits both weeks.
-      if(dayMove) await ensure(dayMove.state,dayMove.target);
-      const operations=dayMove?[dayMove]:moves;
+      if(directMove) await ensure(directMove.state,directMove.target);
+      const operations=directMove?[directMove]:moves;
       const tokens={};
       for(const op of operations)for(const day of [op.source,op.target]){
         const key=identity(op.state,day);
@@ -448,17 +523,22 @@
       const result=await response.json().catch(()=>({error:'Your session expired or the server could not save. Reload to check the schedule.'}));
       if(!response.ok||!result.message)throw Error(result.error||'The calendar could not be saved.');
       moves=[];
-      const focus=dayMove?{state:dayMove.state,day:dayMove.target,moved:true}:expanded;
+      const focus=directMove?{state:directMove.state,day:directMove.target,moved:true}:expanded;
+      if(directMove?.kind==='item'){
+        focus.stop=monday(directMove.source)===monday(directMove.target)?directMove.item_id:'cal-'+directMove.uid+'-item';
+      }
       sessionStorage.setItem('bf-calendar-saved',result.message);
       if(focus)sessionStorage.setItem('bf-calendar-expanded',JSON.stringify(focus));
-      if(dayMove){
+      if(directMove){
         const url=new URL(location.href);
-        url.searchParams.set('date',dayMove.target);
-        if(root.dataset.state)url.searchParams.set('state',dayMove.state);
+        url.searchParams.set('date',directMove.target);
+        if(root.dataset.state)url.searchParams.set('state',directMove.state);
         location.assign(url.href);
       }else location.reload();
     }catch(error){
-      say(error instanceof TypeError?'Connection lost. Reload to check whether the change was saved.':error.message,true);
+      const reason=error instanceof TypeError?'Connection lost. Reload to check whether the change was saved.':error.message;
+      say(reason,true);
+      if(moveDialog.open)moveDialog.querySelector('[data-move-error]').textContent=reason;
     }finally{saving=false;changed();root.removeAttribute('aria-busy');panel.classList.remove('is-saving');}
   }
   document.querySelectorAll('[data-calendar-save]').forEach(b=>b.addEventListener('click',()=>save()));
@@ -470,6 +550,10 @@
       const value = JSON.parse(restore);
       openDay(value.state,value.day).then(() => {
         if (saved) say(saved);
+        if (value.stop) {
+          const card=[...panel.querySelectorAll('[data-stop-id]')].find(n=>n.dataset.stopId===value.stop);
+          if(card){card.classList.add('is-moved');card.scrollIntoView({block:'nearest'});}
+        }
         if ((value.optimised || value.moved) && saved) {
           const status = panel.querySelector('[data-optimise-result]');
           status.textContent = saved;
