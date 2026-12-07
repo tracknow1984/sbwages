@@ -1,1 +1,13 @@
+{% set pods = driver_pod_review(workday.work_date) %}
+{% if pods and (pods.ready or pods.waiting or pods.signed) %}
+<section class="bf-panel bf-pad">
+  <h2>My PODs · {{ workday.work_date|display_date }}</h2>
+  <p>{{ pods.ready|length }} ready · {{ pods.waiting|length }} pending · {{ pods.signed|length }} signed</p>
+  {% if pods.ready and not workday.route_closed_at %}<p>Sign your ready PODs before finishing the day.</p>{% endif %}
+  {% if pods.waiting %}<p>Pending PODs stay open. Return to this date in Daily PODs to sign them when ready.</p>{% endif %}
+  <a class="button {{ 'primary' if pods.ready else 'secondary' }} bf-next" href="{{ url_for('bf_driver_pods',date=workday.work_date) }}">{{ 'Review & sign my PODs' if pods.ready else 'View my PODs' }}</a>
+</section>
+{% endif %}
+{% if not pods or not pods.ready or workday.route_closed_at %}
 <section class="bf-panel bf-pad bf-finish-day"><form method="post" action="{{ url_for('bf_finish_workday',day_id=workday.id) }}" class="bf-form" data-clock-form><input type="hidden" name="csrf" value="{{ csrf_token() }}"><details><summary>Add work notes</summary><label>Notes<textarea name="notes" rows="2" maxlength="1000" placeholder="Anything the office needs to know"></textarea></label></details><button class="primary bf-next">Finish day</button></form>{% if current_user.role=='employee' and not driver_demo %}<p class="bf-muted">Saves your daily timesheet.</p>{% endif %}</section>
+{% endif %}

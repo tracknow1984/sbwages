@@ -14,6 +14,9 @@
 {% if not workday %}
 <section class="bf-panel bf-pad"><h1>Start your day</h1>{% if selected_state %}<p>{{ selected_state }}</p>{% endif %}<form method="post" action="{{ url_for('bf_start_workday') }}" data-clock-form><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="flow_version" value="2"><button class="primary bf-next">{{ icon('play') }} Start day {{ icon('arrow') }}</button></form></section>
 {% elif workday.finished_at %}
+{% if binflow_driver and not driver_demo and not g.live_cycle %}
+<a class="button primary bf-next" href="{{ url_for('bf_driver_pods',date=workday.work_date) }}">Review &amp; sign my PODs · {{ workday.work_date|display_date }}</a>
+{% endif %}
 <section class="bf-panel bf-pad bf-return-complete"><span class="bf-kicker">DAY COMPLETE</span><h2>Your work is saved</h2><p>Started {{ workday.started_at|bfclock }}<br>Finished {{ workday.finished_at|bfclock }}</p>{% if clock_entries|selectattr('unlock_id')|rejectattr('reviewed_at')|list %}<p>Review the new driver clock alongside the earlier hours in your timesheet.</p>{% endif %}{% if driver_demo or 'warehouse' in staff_workspaces %}
 {% from 'binflow/phone_warehouse_actions.html' import task_button with context %}
 <div class="bf-phone-only bf-phone-actions">{{ task_button('weigh','Weigh now') }}{{ task_button('bale','CREATE BALE') }}</div>{% endif %}

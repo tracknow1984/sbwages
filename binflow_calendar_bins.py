@@ -57,4 +57,7 @@ def bin_lines(counts):
 def add_stop_bins(conn, items):
     for item, counts in stop_counts(conn, items):
         if counts is not None:
-            item['bin_lines'] = bin_lines(counts)
+            lines = bin_lines(counts)
+            # Empty lists mask the original visit details in the expanded day.
+            if lines:
+                item['bin_lines'] = lines

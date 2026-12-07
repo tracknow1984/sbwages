@@ -6,6 +6,7 @@ import math
 import sqlite3
 from datetime import datetime
 from flask import abort, g, redirect, render_template, request, send_file, session, url_for
+import binflow_driver_pods as driver_pods
 from binflow_handover import pod_weights_ready
 from binflow_permissions import can_view_job, is_office, is_warehouse
 from binflow_pods import ensure_pod_available
@@ -190,6 +191,11 @@ def signing_location(form):
     return dict(source='device', latitude=round(lat,6), longitude=round(lon,6), accuracy_m=round(accuracy,1))
 
 
+def signoff_heading(job):
+    role = json.loads(job['pod_snapshot'] or '{}').get('signed_role')
+    return 'Driver final sign-off' if role == 'driver' else 'Warehouse final sign-off'
+
+
 def sign_location_label(job):
     location = json.loads(job['pod_snapshot'] or '{}').get('sign_location')
     if not location:
@@ -231,6 +237,8 @@ def movement_label(job, item):
 def register(app,db,access,require,render,job,items,success,failure,now,actor):
     app.jinja_env.globals['pod_weights_ready'] = lambda j: pod_weights_ready(db(), j)
     app.jinja_env.globals['pod_run_signoff']=lambda j: run_signoff(db(),j,g.user)
+    app.jinja_env.globals['driver_pod_review'] = lambda day: driver_pods.review(db(),day)
+    app.jinja_env.globals['pod_signoff_heading'] = signoff_heading
     app.jinja_env.globals['pod_sign_location']=sign_location_label
     app.jinja_env.globals['pod_movement'] = movement_label
     app.jinja_env.globals['pod_status']=status
@@ -286,6 +294,67 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
             return success('POD material classifications saved.','bf_job',job_id=job_id,_anchor='pod-finalisation')
         except ValueError as error:return failure(error,'bf_job',job_id=job_id,_anchor='pod-finalisation')
 
+    def sign_targets(targets, *, driver=False):
+        snapshots = []
+        for target in targets:
+            rows = items(target['id'])
+            if not target['collected_at'] or target['status']!='complete' or target['approval_status']!='approved':
+                raise ValueError('Finish the handover, warehouse receipt and all weights before signing off.')
+            collected=[i for i in rows if i['direction']=='collect']
+            if any(i['weighed_at'] is None or i['net_g'] is None for i in collected):
+                raise ValueError('Every collected bin must be weighed before signing off.')
+            if any(not i['material_id'] or not i['material_name'] for i in collected):
+                raise ValueError('Classify the material missing from the earlier pickup record before signing off.')
+            snapshots.append(dict(items=[dict(i) for i in rows],journeys={
+                str(i['id']):journey(db(),target,i) for i in rows}))
+        if request.form.get('confirm')!='yes':raise ValueError(
+            'Confirm that you have checked the selected PODs.' if driver else 'Confirm that you have checked the warehouse weights.')
+        signature=signature_png(request.form.get('signature',''))
+        location=signing_location(request.form)
+        stamp=now()
+        for target,snapshot in zip(targets,snapshots):
+            if driver:
+                snapshot['signed_role'] = 'driver'
+            snapshot.update(signed_at=stamp,signed_by=actor(),sign_location=location)
+            db().execute('UPDATE bf_jobs SET pod_signed_at=?,pod_signed_by=?,pod_signed_name=?,pod_signature=?,pod_snapshot=?,pod_version=pod_version+1 WHERE id=?',
+                         (stamp,g.user['id'],actor(),signature,json.dumps(snapshot),target['id']))
+            db().execute('INSERT INTO bf_pod_history(job_id,action,user_id,created_at) VALUES(?,?,?,?)',
+                         (target['id'],'Driver reviewed and signed off POD' if driver else 'Warehouse weights checked and POD signed off',g.user['id'],stamp))
+        if any(i['direction']=='collect' for snapshot in snapshots for i in snapshot['items']):
+            from binflow_auto_invoices import reconcile
+            reconcile(db(),stamp,pods_only=True)
+
+    @app.route('/binflow/driver/pods', methods=['GET','POST'])
+    @access
+    def bf_driver_pods():
+        from binflow_runs import valid_date
+        if not driver_pods.enabled(db()):
+            abort(403)
+        try:
+            day = valid_date(request.args.get('date'))
+        except ValueError:
+            abort(400)
+        if request.method == 'GET':
+            return render('driver_pods', section='pods', run_date=day, review=driver_pods.review(db(),day))
+        try:
+            db().execute('BEGIN IMMEDIATE')
+            review = driver_pods.review(db(),day)
+            allowed = {str(entry['job']['id']): entry['job'] for entry in review['ready']}
+            selected = set(request.form.getlist('pod'))
+            if request.form.get('version') != review['version'] or not selected.issubset(allowed):
+                raise ValueError('The POD list changed. Review it again before signing.')
+            if not selected:
+                raise ValueError('Select at least one ready POD to sign.')
+            sign_targets([target for key,target in allowed.items() if key in selected],driver=True)
+            message = 'POD signed off.' if len(selected)==1 else f'{len(selected)} PODs signed off.'
+            if len(selected)==len(allowed) and db().execute(
+                    'SELECT 1 FROM bf_workdays WHERE user_id=? AND work_date=? AND finished_at IS NULL',
+                    (g.user['id'],day)).fetchone():
+                return success(message,'bf_workday',summary='1')
+            return success(message,'bf_driver_pods',date=day)
+        except ValueError as error:
+            return failure(error,'bf_driver_pods',date=day)
+
     @app.post('/binflow/pickups/<int:job_id>/pod/sign')
     @access
     def bf_pod_sign(job_id):
@@ -306,31 +375,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
                 targets = [r for r in run['stops'] if not r['pod_signed_at']]
             elif run_signoff(db(),j,g.user):
                 raise ValueError('Review all PODs for this run and sign once the warehouse weights are complete.')
-            snapshots = []
-            for target in targets:
-                rows = items(target['id'])
-                if not target['collected_at'] or target['status']!='complete' or target['approval_status']!='approved':
-                    raise ValueError('Finish the handover, warehouse receipt and all weights before signing off.')
-                collected=[i for i in rows if i['direction']=='collect']
-                if any(i['weighed_at'] is None or i['net_g'] is None for i in collected):
-                    raise ValueError('Every collected bin must be weighed before signing off.')
-                if any(not i['material_id'] or not i['material_name'] for i in collected):
-                    raise ValueError('Classify the material missing from the earlier pickup record before signing off.')
-                snapshots.append(dict(items=[dict(i) for i in rows],journeys={
-                    str(i['id']):journey(db(),target,i) for i in rows}))
-            if request.form.get('confirm')!='yes':raise ValueError('Confirm that you have checked the warehouse weights.')
-            signature=signature_png(request.form.get('signature',''))
-            location=signing_location(request.form)
-            stamp=now()
-            for target,snapshot in zip(targets,snapshots):
-                snapshot.update(signed_at=stamp,signed_by=actor(),sign_location=location)
-                db().execute('UPDATE bf_jobs SET pod_signed_at=?,pod_signed_by=?,pod_signed_name=?,pod_signature=?,pod_snapshot=?,pod_version=pod_version+1 WHERE id=?',
-                             (stamp,g.user['id'],actor(),signature,json.dumps(snapshot),target['id']))
-                db().execute('INSERT INTO bf_pod_history(job_id,action,user_id,created_at) VALUES(?,?,?,?)',
-                             (target['id'],'Warehouse weights checked and POD signed off',g.user['id'],stamp))
-            if any(i['direction']=='collect' for snapshot in snapshots for i in snapshot['items']):
-                from binflow_auto_invoices import reconcile
-                reconcile(db(),stamp,pods_only=True)
+            sign_targets(targets)
             message = f"{len(targets)} PODs signed off for this run." if len(targets)>1 else 'POD signed off. The final record is now available to the client.'
             return success(message,'bf_daily_pods',date=j['scheduled_date'],view='unfinished',_anchor='pod-list')
         except ValueError as error:

@@ -105,6 +105,34 @@ class DriverWorkdayTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT status FROM sheets WHERE id=?',(entry['sheet_id'],))[0]['status'],'draft')
         self.assertIn(b'FINAL',self.client.get('/binflow/pickups/2/pod').data)
 
+    def test_sign_weighed_collection_after_clocking_out(self):
+        from pod_helpers import SIGNATURE, SIGNING_PLACE
+        self.start(); self.choose(); prestart(self); accept(self)
+        self.scan('load',3); self.scan('load',4); depart(self)
+        self.scan('deliver',3); self.scan('deliver',4); self.scan('collect',1); self.scan('collect',2)
+        self.exchange(2,(1,2,3,4))
+        self.scan('return',1); self.scan('return',2)
+        url='/binflow/driver/pods?date='+RUN_DATE
+        page=self.client.get(url).text
+        self.assertIn('Awaiting warehouse receipt or weighing',page)
+        self.assertNotIn('Sign selected PODs',page)
+        self.time+=timedelta(hours=8)
+        self.assertIn('Your work is saved',self.finish().text)
+        entries=self.rows('SELECT * FROM entries')
+        self.post('/logout'); self.login()
+        for item in self.rows("SELECT id FROM bf_job_bins WHERE job_id=2 AND direction='collect'"):
+            self.post(f'/binflow/pickups/2/weigh/{item["id"]}',dict(gross='50',tare='5',confirm_tare='yes'))
+        self.post('/logout'); self.login('employee','phonedriver')
+        self.time+=timedelta(days=1)
+        page=self.client.get(url).text
+        self.assertIn('Gross 50',page)
+        form=dict(version=re.search('name="version" value="([^"]+)"',page)[1],
+                  pod=2,signature=SIGNATURE,confirm='yes',**SIGNING_PLACE)
+        self.assertIn('All PODs signed',self.post(url,form).text)
+        self.assertEqual(self.rows('SELECT * FROM entries'),entries)
+        self.assertEqual(self.rows('SELECT pod_signed_by FROM bf_jobs WHERE id=2')[0]['pod_signed_by'],self.uid)
+        self.assertEqual(self.client.get('/binflow/pickups/2/pod.pdf').status_code,200)
+
     def test_duplicate_taps_and_old_finish_form_do_not_change_recorded_times(self):
         self.start();first=self.rows('SELECT * FROM bf_workdays')[0]
         self.time+=timedelta(minutes=8);self.start()

@@ -1,0 +1,17 @@
+.bf-hours-editor {max-width:760px; margin:0 auto; display:grid; grid-template-columns:minmax(0,1fr); gap:16px}
+.bf-hours-editor .bf-filters {flex-wrap:wrap; gap:12px}
+.bf-hours-editor :is(label,select,fieldset,input,form) {min-width:0; max-width:100%; box-sizing:border-box}
+.bf-hours-editor .bf-hours-row {display:grid; grid-template-columns:1.2fr 1fr 1fr auto; gap:12px; align-items:center; border-top:1px solid #d8e2ec; padding-block:8px}
+.bf-hours-editor .bf-hours-row input[type=time] {width:100%; min-height:44px}
+.bf-hours-editor .bf-hours-row input:disabled {opacity:.5}
+.bf-hours-editor .bf-check {display:flex; align-items:center; gap:8px; min-height:44px}
+.bf-hours-editor fieldset {padding:12px; border:1px solid #d8e2ec; border-radius:10px}
+.bf .bf-calendar-hours {display:block; margin:4px 0 6px; padding:6px 8px; border-left:3px solid #008476; background:#e8f6f2; color:#124c49; font-size:13px; line-height:1.4; overflow-wrap:anywhere; border-radius:4px}
+.bf .bf-calendar-hours.is-closed {background:#f3f4f6; color:#4c5665; border-color:#94a3b8}
+@media(max-width:640px){
+  .bf-hours-editor .bf-hours-row {grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px}
+  .bf-hours-editor .bf-hours-row .bf-check {grid-column:2; grid-row:1}
+  .bf-hours-editor .bf-filters {display:grid; grid-template-columns:minmax(0,1fr)}
+  .bf-hours-editor .bf-hours-row input[type=time] {font-size:16px; padding:5px}
+}
+.bf .bf-hours-editor .bf-check input[type=radio] {flex:0 0 20px; width:20px; min-height:20px; height:20px; padding:0}

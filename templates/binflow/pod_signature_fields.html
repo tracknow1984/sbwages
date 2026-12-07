@@ -1,0 +1,9 @@
+<fieldset data-pod-location><legend>Signing location</legend>
+  <p data-location-status role="status">Your device will request your location when you sign.</p>
+  <input type="hidden" name="location_method" value="device">
+  <input type="hidden" name="sign_lat"><input type="hidden" name="sign_lon"><input type="hidden" name="sign_accuracy">
+  <label class="bf-check"><input type="checkbox" data-enter-place><span>Enter my location manually</span></label>
+  <label data-place-field hidden>Where are you signing?<input name="signed_place" maxlength="180" placeholder="Depot or street address and suburb"></label>
+</fieldset>
+<label class="bf-check"><input type="checkbox" name="confirm" value="yes" required><span>{% if driver_review %}I have checked the selected PODs, including the bin movements and any weights, and approve them as the driver.{% else %}I have checked the gross, tare and net weights and approve {{ "the listed PODs for this run" if run else "this final POD" }}.{% endif %}</span></label>
+<div class="bf-signature" data-signature><div class="bf-toolbar"><strong>{{ 'Driver signature' if driver_review else 'Warehouse signature' }}</strong><button type="button" class="secondary" data-clear-signature>Clear</button></div><canvas width="600" height="200" aria-label="Draw {{ 'driver' if driver_review else 'warehouse' }} sign-off signature"></canvas><input type="hidden" name="signature" value="[]"><small>Draw your signature with your finger or mouse.</small></div>

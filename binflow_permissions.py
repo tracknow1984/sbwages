@@ -11,7 +11,7 @@ DRIVER_ENDPOINTS = frozenset({
     'bf_live_restart','bf_live_labels','bf_live_label_qr','bf_week_schedule', 'bf_week_schedule_version',
     'bf_accept_overview', 'bf_overview_state', 'bf_workday_break', 'bf_clock_state', 'bf_test_prestart',
     'bf_demo_cycle', 'bf_demo_docket', 'bf_demo_start', 'bf_demo_labels', 'bf_demo_qr', 'bf_demo_inbound',
-    'bf_workday', 'bf_start_workday', 'bf_workday_vehicle', 'bf_finish_workday',
+    'bf_driver_pods', 'bf_workday', 'bf_start_workday', 'bf_workday_vehicle', 'bf_finish_workday',
     'bf_drivers', 'bf_truck', 'bf_truck_scan', 'bf_run', 'bf_run_prestart',
     'bf_run_action', 'bf_run_scan', 'bf_run_state', 'bf_accept_run', 'bf_load_list',
     'bf_calendar', 'bf_workday_plan_state', 'bf_daily_pods', 'bf_job', 'bf_job_action',

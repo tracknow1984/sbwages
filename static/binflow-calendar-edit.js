@@ -221,6 +221,12 @@
     panel.querySelector('[data-expanded-state]').textContent=state+' · '+stopCount(day.items);
     panel.querySelector('[data-expanded-region]').value=state;
     panel.querySelector('[data-expanded-status]').textContent=(week.status==='published'?'Published to '+week.driver:'Draft · approval required')+' · '+(day.estimate_valid&&day.estimate_minutes?(day.estimate_minutes/60).toFixed(1)+'h original estimate':'Review route and working hours after changes');
+    const hours = panel.querySelector('[data-expanded-hours]');
+    if (hours) {
+      const depots = week.hours?.[date] || [];
+      hours.replaceChildren(...depots.map(h => el('div', h.name+' · '+h.label, 'bf-calendar-hours')));
+      hours.hidden = !depots.length;
+    }
     const closeDay = panel.querySelector('[data-close-state-day]');
     if (closeDay) {
       const link = new URL(closeDay.href);
@@ -243,6 +249,7 @@
       if (editable && !locked && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
       card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',stopTitle(item)),el('p',item.address));
       if(item.bin_lines)showBins(card,item.bin_lines);
+      else if(editable && item.kind==='visit' && !item.detail && item.status!=='cancelled')showBins(card,[]);
       if(item.kind!=='visit' || !item.bin_lines)card.append(el('p',item.detail));
       if(item.notes)card.append(el('p',item.notes));
       list.append(card);

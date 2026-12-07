@@ -2,6 +2,8 @@
 {% block title %}State collection calendar{% endblock %}
 {% block subtitle %}Client frequencies, planned visits and allocation progress by state.{% endblock %}
 {% block body %}
+{% if not portal_calendar %}<link rel="stylesheet" href="{{ url_for('static',filename='binflow-hours.css') }}">{% endif %}
+{% if not portal_calendar and current_user.role=='admin' %}<p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_warehouse_hours',state=selected,date=chosen.isoformat(),view=view) }}">Warehouse hours</a></p>{% endif %}
 {% if not portal_calendar and current_user.role=='admin' and selected %}
 <p><a class="button secondary" href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · {{ chosen.isoformat()|display_date }}</a></p>{% endif %}
 {% include 'binflow/allocation_popup.html' %}
@@ -17,7 +19,8 @@
 <section class="bf-month" aria-label="Collection calendar">
 <div class="bf-month-heading">{% for day in days %}<strong>{{ day }}</strong>{% endfor %}</div>
 {% for week in weeks %}<div class="bf-month-week">{% for day in week %}{% set key=day.isoformat() %}<section class="bf-month-day {{ 'outside' if view=='month' and day.month!=chosen.month }} {{ 'today' if key==today }}" aria-label="{{ day.strftime('%A %d %B %Y') }}"><header><strong>{{ day.strftime('%d %b') }}</strong><span>{{ day.strftime('%a') }}</span>{% if not portal_calendar %}<a href="{{ url_for('bf_drivers',date=key,state=selected) }}" aria-label="Driver schedule {{ key }}">Day</a>{% endif %}</header>
-{% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small></article>{% endfor %}
+{% include 'binflow/warehouse_hours_day.html' %}
+          {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small></article>{% endfor %}
 {% include 'binflow/calendar_add_allocation.html' %}{% include 'binflow/calendar_closed_day.html' %}{% for e in events.get(key,[]) %}{% set p=e.profile %}<article class="bf-collection-event {{ e.colour }}"><span class="bf-kicker">{{ p.state }} · {{ e.phase }}</span><strong data-record-text>{{ e.calendar_label or p.client_name }}</strong>{% if not e.calendar_label %}<div data-record-text>{{ p.name }}</div>{% endif %}{% if p.site_kind=='decomm' %}<small>Decommissioning partner</small>{% endif %}
 {% if e.job %}<small>{{ e.job.code }}{% if not e.job.collects %} · Delivery only{% endif %}</small>{% if not portal_calendar %}<a href="{{ url_for('bf_job',job_id=e.job.id) }}">{{ 'Review allocation' if e.job.approval_status=='pending' else 'View job' }}</a>{% endif %}
 {% else %}<small>{{ p.frequency_label }}{% if not p.confirmed %} · Proposed date{% endif %}</small><small>{% for q in p.quantities %}{{ q.quantity }} × {{ q.name }}{{ ' · ' if not loop.last }}{% else %}Bin quantities to confirm{% endfor %}</small>{% if not portal_calendar %}<a href="{{ url_for('bf_new_job',site=p.id,warehouse=p.warehouse_id,date=key) }}">Allocate bins</a>{% endif %}{% if not portal_calendar and binflow_office %}<a class="bf-edit-frequency" href="{{ url_for('bf_collection_profile',location_id=p.id) }}">Edit profile</a>{% endif %}{% endif %}</article>{% else %}<p class="bf-day-empty">No visits</p>{% endfor %}

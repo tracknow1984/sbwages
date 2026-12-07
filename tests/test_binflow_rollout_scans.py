@@ -46,6 +46,52 @@ class RolloutScanTests(unittest.TestCase):
         self.start();self.accept_overview();self.choose();self.simple_prestart()
         self.assertEqual(self.stage(),'load')
 
+    def test_driver_signs_own_rollout_before_finish(self):
+        from datetime import timedelta
+        import re
+        from pod_helpers import SIGNATURE, SIGNING_PLACE
+        from test_binflow_workday import DriverWorkdayTests
+        self.prepare_run()
+        for code in ['BF000005','BF000006','BF000007']:
+            self.assertTrue(self.scan('load',code).json['ok'])
+        self.action('depart')
+        for job_id, codes in [(3,['BF000006','BF000007']),(4,['BF000005'])]:
+            self.action('client-arrival',job_id=job_id)
+            for code in codes:
+                self.assertTrue(self.scan('deliver',code).json['ok'])
+        self.action('depot-arrival',warehouse_id=1)
+        self.time+=timedelta(hours=8)
+        url='/binflow/driver/pods?date='+RUN_DATE
+        self.assertIn(url,self.client.get('/binflow/driver/my-day',follow_redirects=True).text)
+        self.assertIn('sign your ready PODs',DriverWorkdayTests.finish(self).text)
+        self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        self.assertNotIn('name="pod"',self.client.get('/binflow/driver/pods?date=2026-10-20').text)
+        def payload():
+            page=self.client.get(url)
+            return dict(version=re.search('name="version" value="([^"]+)"',page.text)[1],
+                        confirm='yes',signature=SIGNATURE,pod=['3','4'],**SIGNING_PLACE)
+        form=payload()
+        self.assertIn('list changed',self.post(url,dict(form,pod=['1','3'])).text)
+        self.post(url,dict(form,signature='[]'))
+        self.post(url,dict(form,confirm=''))
+        self.assertFalse(self.rows('SELECT id FROM bf_jobs WHERE pod_signed_at IS NOT NULL'))
+        self.assertIn('POD signed off.',self.post(url,dict(form,pod=['3'])).text)
+        self.assertIn('list changed',self.post(url,form).text)
+        self.assertIn('sign your ready PODs',DriverWorkdayTests.finish(self).text)
+        self.assertIn('2 signed',self.post(url,dict(payload(),pod=['4'])).text)
+        signed=self.rows('SELECT pod_signed_by,pod_snapshot,pod_signature FROM bf_jobs WHERE pod_signed_at IS NOT NULL')
+        self.assertEqual(len(signed),2)
+        for row in signed:
+            self.assertEqual(row['pod_signed_by'],self.uid)
+            self.assertEqual(json.loads(row['pod_snapshot'])['signed_role'],'driver')
+            self.assertTrue(row['pod_signature'])
+        self.assertIn('Driver final sign-off', self.client.get('/binflow/pickups/3/pod').text)
+        self.assertIn('Awaiting sign off (0)',self.client.get('/binflow/pods?view=unfinished&date='+RUN_DATE).text)
+        self.assertIn('Your work is saved',DriverWorkdayTests.finish(self).text)
+        self.post('/logout')
+        self.login()
+        self.assertEqual(self.client.get(url).status_code,403)
+
     def test_qld_temporary_rollout_driver_loads_and_delivers_four_small_per_large(self):
         register = '/binflow/collection-calendar/rollout?state=QLD&date='+RUN_DATE
         self.assertIn('QLD temporary 240 L rollout enabled', self.post(register,dict(action='qld_sizes',mode='temporary')).text)

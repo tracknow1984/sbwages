@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-mobile.css',v='1') }}">
 <script src="{{ url_for('static',filename='binflow-calendar-mobile.js',v='1') }}" defer></script>
 <div class="bf-calendar-shortcuts">
+{% if not portal_calendar %}<link rel="stylesheet" href="{{ url_for('static',filename='binflow-hours.css') }}">{% endif %}
+{% if not portal_calendar and current_user.role=='admin' %}<p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_warehouse_hours',state=selected,date=chosen.isoformat(),view=view) }}">Warehouse hours</a></p>{% endif %}
 {% if not portal_calendar and current_user.role=='admin' and selected %}
 <p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · <span data-mobile-date-label>{{ chosen.isoformat()|display_date }}</span></a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
@@ -20,9 +22,9 @@
 </div>
 {% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='client-bins-1') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='client-bins-1') }}" defer></script>
-<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='client-bins-1') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='hours-1') }}">
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='hours-1') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='hours-1') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
 <nav class="bf-state-tabs bf-calendar-state-tabs" aria-label="Collection calendar state">
@@ -68,6 +70,7 @@
           <div class="bf-cal-mobile-day-title"><h3>{{ date.strftime('%A %d %B') }}</h3>{% if key==today %}<span>Today</span>{% endif %}</div>
           <div class="bf-date-heading"><time datetime="{{ key }}">{{ date.day }}</time>{% if date.day==1 or view=='week' %}<span>{{ date.strftime('%b') }}</span>{% endif %}{% if key==today %}<span class="bf-date-today">Today</span>{% endif %}{% if expanded_calendar and date>=route_start %}<button type="button" class="bf-day-expand" data-expand-date="{{ key }}" aria-label="Expand {{ date.strftime('%A %d %B') }}">↗</button>{% endif %}</div>
           {% if calendar_edit and date>=route_start %}<button type="button" class="secondary" data-day-summary="{{ key }}" aria-label="Summary for {{ date.strftime('%A %d %B') }}">Summary</button>{% endif %}
+          {% include 'binflow/warehouse_hours_day.html' %}
           {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad bf-cal-dropoff"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small></article>{% endfor %}
 {% include 'binflow/calendar_add_allocation.html' %}
           {% if expanded_calendar and date>=route_start %}<button type="button" class="secondary bf-cal-mobile-open" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day">Day details</button>{% endif %}
@@ -106,7 +109,7 @@
 {% endif %}
 <aside class="bf-expanded-day" id="calendar-expanded-day" aria-labelledby="calendar-expanded-title" hidden>
   <header class="bf-expanded-head"><div><span data-expanded-state class="bf-kicker"></span><h2 id="calendar-expanded-title">Day details</h2></div><div class="bf-actions"><button type="button" class="secondary" data-expanded-wide aria-label="Enlarge day view" aria-pressed="false">Expand</button><button type="button" class="secondary" data-expanded-close aria-label="Close expanded day">✕</button></div></header>
-  <div class="bf-expanded-body"><p data-expanded-status></p><div class="bf-expanded-navigation"><button type="button" class="secondary" data-expanded-previous aria-label="Previous day">‹</button><label>State<select data-expanded-region>{% for s in states %}<option>{{ s }}</option>{% endfor %}</select></label><button type="button" class="secondary" data-expanded-next aria-label="Next day">›</button></div>
+  <div class="bf-expanded-body"><p data-expanded-status></p>{% if calendar_edit %}<div data-expanded-hours hidden></div>{% endif %}<div class="bf-expanded-navigation"><button type="button" class="secondary" data-expanded-previous aria-label="Previous day">‹</button><label>State<select data-expanded-region>{% for s in states %}<option>{{ s }}</option>{% endfor %}</select></label><button type="button" class="secondary" data-expanded-next aria-label="Next day">›</button></div>
     {% if calendar_edit %}<div class="bf-actions bf-day-optimise">
       {% if current_user.role=='admin' %}<a class="button secondary" data-close-state-day href="{{ url_for('bf_manual_close_day',state=selected or 'QLD',date=chosen.isoformat()) }}">Close day</a>{% endif %}
       <button type="button" class="secondary" data-day-summary>Summary</button>

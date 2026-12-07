@@ -1,0 +1,48 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}My PODs{% endblock %}
+{% block subtitle %}{{ run_date|display_date }} · {{ review.ready|length }} ready · {{ review.waiting|length }} pending · {{ review.signed|length }} signed{% endblock %}
+{% block body %}
+<div class="bf-toolbar">
+  <form method="get" class="bf-filters">
+    <label>Run date<input type="date" name="date" value="{{ run_date }}" required></label>
+    <button class="secondary">Show day</button>
+  </form>
+  <a href="{{ url_for('bf_workday',summary='1') }}">Back to Driver day</a>
+</div>
+{% if review.ready %}
+<form method="post" class="bf-form">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="version" value="{{ review.version }}">
+  <h2>Ready for your signature ({{ review.ready|length }})</h2>
+  <p>Check each stop. One signature covers the selected PODs. Untick any you need to check later.</p>
+  {% for entry in review.ready %}{% set j=entry.job %}
+  <section class="bf-panel bf-pad">
+    <label class="bf-check"><input type="checkbox" name="pod" value="{{ j.id }}" checked>
+      <strong>{{ j.code }} · {{ j.client_name }} · {{ j.site_name }}</strong></label>
+    <p>{{ j.site_address }}</p>
+    {% for direction,group in entry.bins|groupby('direction') %}
+    <p><strong>{{ 'Collected' if direction=='collect' else 'Delivered' }}</strong>
+      {% for size,bins in group|groupby('size_name') %}{{ bins|length }} × {{ size }}{{ ' · ' if not loop.last }}{% endfor %}</p>
+    {% if direction=='collect' %}{% for i in group %}
+    <p>{{ i.bin_code }} · {{ i.material_name }}<br>Gross {{ i.gross_g|bfkg }} kg · Tare {{ i.tare_g|bfkg }} kg · <strong>Net {{ i.net_g|bfkg }} kg</strong></p>
+    {% endfor %}{% endif %}{% endfor %}
+    <a href="{{ url_for('bf_pod',job_id=j.id) }}" target="_blank" rel="noopener">View full POD ↗</a>
+  </section>
+  {% endfor %}
+  <section class="bf-panel bf-pad bf-form">
+    <h2>Sign as {{ current_user.first_name }} {{ current_user.last_name }}</h2>
+    <p>Your signature, time and signing location will be saved on each selected POD and the final records will be available to the client.</p>
+    {% with driver_review=true %}{% include 'binflow/pod_signature_fields.html' %}{% endwith %}
+    <button class="primary bf-next">Sign selected PODs</button>
+  </section>
+</form>
+{% else %}
+<p class="bf-note">{{ 'All PODs signed for this day.' if review.signed and not review.waiting else 'No PODs ready to sign for this day.' if review.waiting else 'No PODs assigned to you for this day.' }}</p>
+{% endif %}
+{% if review.waiting %}<section class="bf-panel bf-pad"><h2>Pending ({{ review.waiting|length }})</h2>
+<p>Return to this date in Daily PODs once the outstanding steps are complete.</p>
+{% for entry in review.waiting %}<p><strong>{{ entry.job.code }} · {{ entry.job.site_name }}</strong><br>{{ entry.reason }}</p>{% endfor %}</section>{% endif %}
+{% if review.signed %}<details class="bf-panel bf-pad"><summary>Signed ({{ review.signed|length }})</summary>
+{% for j in review.signed %}<p><a href="{{ url_for('bf_pod',job_id=j.id) }}">{{ j.code }} · {{ j.site_name }}</a><br>{{ j.pod_signed_name }} · {{ j.pod_signed_at|display_datetime }}</p>{% endfor %}</details>{% endif %}
+<a class="button secondary bf-next" href="{{ url_for('bf_workday',summary='1') }}">Back to Driver day</a>
+{% endblock %}

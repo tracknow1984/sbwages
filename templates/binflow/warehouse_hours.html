@@ -1,0 +1,51 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}Warehouse opening hours{% endblock %}
+{% block subtitle %}Local time at each warehouse · Monday to Sunday{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-hours.css') }}">
+<script defer src="{{ url_for('static',filename='binflow-hours.js') }}"></script>
+<div class="bf-hours-editor">
+<a href="{{ url_for('bf_collection_calendar',state=selected,date=chosen,view=view) }}">Back to calendar</a>
+{% if not depot %}
+<p class="bf-note">No warehouse is set up for this state. <a href="{{ url_for('bf_warehouse_hours',date=chosen,view=view) }}">View all states</a></p>
+{% else %}
+<form class="bf-filters" method="get">
+  <input type="hidden" name="state" value="{{ selected }}"><input type="hidden" name="view" value="{{ view }}">
+  <label>Warehouse<select name="warehouse">{% for w in depots %}<option value="{{ w.id }}" {{ 'selected' if w.id==depot.id }}>{{ w.state }} · {{ w.name }}</option>{% endfor %}</select></label>
+  <label>Week containing<input type="date" name="date" value="{{ chosen }}" required></label>
+  <button class="secondary">Show week</button>
+</form>
+<div class="bf-toolbar">
+  <a class="button secondary" href="{{ url_for('bf_warehouse_hours',warehouse=depot.id,state=selected,date=previous,view=view) }}">‹ Previous week</a>
+  <strong>{{ dates[0].strftime('%d %b %Y') }} – {{ dates[-1].strftime('%d %b %Y') }}</strong>
+  <a class="button secondary" href="{{ url_for('bf_warehouse_hours',warehouse=depot.id,state=selected,date=following,view=view) }}">Next week ›</a>
+</div>
+<form method="post" class="bf-panel bf-pad bf-form" action="{{ url_for('bf_warehouse_hours',warehouse=depot.id,state=selected,date=chosen,view=view) }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="version" value="{{ version }}">
+  <input type="hidden" name="monday" value="{{ week }}">
+  <input type="hidden" name="warehouse" value="{{ depot.id }}">
+  <h2>{{ depot.name }} · {{ depot.state }}</h2>
+  <div>{{ depot.address }}</div>
+  <strong>{% if exception %}This week has a one-off schedule.{% elif current %}Repeating weekly from {{ current.monday|display_date }}{% else %}No hours set for this week{% endif %}</strong>
+  {% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
+  <div class="bf-toolbar"><span>Set both times or tick Closed.</span><button type="button" class="secondary" data-copy-hours hidden>Copy Monday to Tue–Fri</button></div>
+  {% for day in dates %}{% set n=loop.index0 %}{% set pair=values[n] %}
+  <div class="bf-hours-row" data-hours-row>
+    <strong>{{ day.strftime('%a %d %b') }}</strong>
+    <label>Opens<input type="time" name="open_{{ n }}" value="{{ pair[0] if pair }}" aria-label="{{ day.strftime('%A') }} opens"></label>
+    <label>Closes<input type="time" name="close_{{ n }}" value="{{ pair[1] if pair }}" aria-label="{{ day.strftime('%A') }} closes"></label>
+    <label class="bf-check"><input type="checkbox" name="closed_{{ n }}" value="yes" {{ 'checked' if pair is none }}>Closed</label>
+  </div>
+  {% endfor %}
+  <fieldset><legend>Apply hours</legend>
+    <label class="bf-check"><input type="radio" name="scope" value="week" {{ 'checked' if request.form.get('scope')!='repeat' }}>This week only</label>
+    <label class="bf-check"><input type="radio" name="scope" value="repeat" {{ 'checked' if request.form.get('scope')=='repeat' }}>Repeat weekly from {{ week|display_date }}</label>
+    <p class="bf-muted">Repeating replaces this week’s hours and continues until the next scheduled change. Later one-off weeks stay in place. Bookings stay as scheduled.</p>
+  </fieldset>
+  <button class="primary">Save warehouse hours</button>
+  {% if exception %}<button type="submit" class="secondary" name="restore" value="yes" formnovalidate>Remove this week’s override</button>{% endif %}
+</form>
+{% endif %}
+</div>
+{% endblock %}

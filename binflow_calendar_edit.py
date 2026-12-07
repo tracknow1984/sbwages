@@ -220,6 +220,8 @@ def calendar_weeks_response(conn, editable=False):
                                   driver=row['driver_name'] if row else None))
                 if editable:
                     from binflow_stop_exceptions import closeouts
+                    from binflow_warehouse_hours import calendar_hours
+                    weeks[-1]['hours'] = calendar_hours(conn,first,first+timedelta(days=6),state)
                     weeks[-1]['closed']={day:info for (_,day),info in closeouts(conn,start,(first+timedelta(days=6)).isoformat(),state).items()}
                     weeks[-1]['token'] = fingerprint(row,plan)
             first += timedelta(days=7)

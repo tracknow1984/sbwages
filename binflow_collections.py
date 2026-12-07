@@ -1,5 +1,6 @@
 """State collection profiles and a dated planning calendar; never fabricate stock/jobs."""
 import calendar
+import binflow_warehouse_hours as warehouse_hours
 import json
 import re
 from collections import Counter, defaultdict
@@ -34,6 +35,7 @@ def planning_resources(conn):
 
 
 def migrate_collections(conn):
+    warehouse_hours.migrate(conn)
     conn.executescript('''
     CREATE TABLE IF NOT EXISTS bf_collection_profiles (
       location_id INTEGER PRIMARY KEY REFERENCES bf_locations(id), version INTEGER NOT NULL,
@@ -292,6 +294,8 @@ def collection_calendar_view(conn, args, today, default_view='week'):
 
 
 def register_collections(app,db,access,require,render,success,now,actor):
+    warehouse_hours.register(app,db,require,render,success,now)
+
     @app.get('/binflow/collection-calendar')
     @access
     def bf_collection_calendar():
@@ -310,7 +314,8 @@ def register_collections(app,db,access,require,render,success,now,actor):
                 AND day BETWEEN ? AND ? AND (?='' OR state=?) ORDER BY arrival,id""",
                 (start.isoformat(),end.isoformat(),data['selected'],data['selected'])):
             dropoffs.setdefault(row['day'],[]).append(row)
-        return render(template, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
+        hours=warehouse_hours.calendar_hours(db(),start,end,data['selected'])
+        return render(template, warehouse_hours=hours, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])
     @require('binflow_office')

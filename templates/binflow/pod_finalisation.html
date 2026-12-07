@@ -34,16 +34,9 @@
 {% if phone_flow %}<input type="hidden" name="return_to" value="phone">{% endif %}
 {% if run %}<input type="hidden" name="scope" value="run"><input type="hidden" name="run_version" value="{{ run.version }}">{% endif %}
 <h3>Final warehouse approval</h3><p>Signing as <strong>{{ current_user.first_name }} {{ current_user.last_name }}</strong>. Your sign-off records the time and your current location.</p>
-<fieldset data-pod-location><legend>Signing location</legend>
-  <p data-location-status role="status">Your device will request your location when you sign.</p>
-  <input type="hidden" name="location_method" value="device">
-  <input type="hidden" name="sign_lat"><input type="hidden" name="sign_lon"><input type="hidden" name="sign_accuracy">
-  <label class="bf-check"><input type="checkbox" data-enter-place><span>Enter my location manually</span></label>
-  <label data-place-field hidden>Where are you signing?<input name="signed_place" maxlength="180" placeholder="Depot or street address and suburb"></label>
-</fieldset>
-<label class="bf-check"><input type="checkbox" name="confirm" value="yes" required><span>I have checked the gross, tare and net weights and approve {{ "the listed PODs for this run" if run else "this final POD" }}.</span></label>
-<div class="bf-signature" data-signature><div class="bf-toolbar"><strong>Warehouse signature</strong><button type="button" class="secondary" data-clear-signature>Clear</button></div><canvas width="600" height="200" aria-label="Draw warehouse sign-off signature"></canvas><input type="hidden" name="signature" value="[]"><small>Draw your signature with your finger or mouse.</small></div>
+{% include 'binflow/pod_signature_fields.html' %}
 <button class="primary">{{ "Sign off run · "+(run.unsigned|string)+" PODs" if run else "Sign off final POD" }}</button></form>
 {% else %}<p class="bf-note">Complete the warehouse weights for all collected bins before signing off.{% if missing %} The earlier records above also need their missing classifications.{% endif %}</p>{% endif %}
-{% else %}<p class="bf-note">Warehouse staff will weigh the returned bins and sign the final POD.</p>{% endif %}
+{% elif binflow_driver and not g.live_cycle %}<a class="button primary" href="{{ url_for('bf_driver_pods',date=job.scheduled_date) }}">Review &amp; sign my PODs</a>
+{% else %}<p class="bf-note">Final sign-off follows any required weighing.</p>{% endif %}
 </section>

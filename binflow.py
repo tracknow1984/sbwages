@@ -1351,7 +1351,7 @@ def register_binflow(app, db, require):
 
     def render_pod_pdf(j, rows, *, example=False):
         from pathlib import Path
-        from binflow_pod_records import status as pod_status, qr_bytes, sign_location_label, pod_copy, movement_label, recorded_net
+        from binflow_pod_records import status as pod_status, qr_bytes, sign_location_label, signoff_heading, pod_copy, movement_label, recorded_net
         j, rows = pod_copy(j, rows)
         import reportlab
         from reportlab.lib import colors
@@ -1410,7 +1410,7 @@ def register_binflow(app, db, require):
         elif not j['pod_signed_at']:
             story.append(p('PROVISIONAL: warehouse weighing and a separate signed final approval are required. '+pod_status(j)))
         else:
-            story += [KeepTogether([p('Warehouse final sign-off','Heading2'),p('Signed by: '+j['pod_signed_name']),
+            story += [KeepTogether([p(signoff_heading(j),'Heading2'),p('Signed by: '+j['pod_signed_name']),
                       p('Signed at: '+timestamp(j['pod_signed_at'])),p('Signing location: '+sign_location_label(j)),
                       Image(io.BytesIO(j['pod_signature']),width=75*mm,height=25*mm)])]
         story += [p('Recipient: ' + (j['receiver_name'] or 'Not present / not recorded')),p('Confirmation: ' + {'signed':'Recipient signed','not_present':'Recipient not present; driver recorded','declined':'Recipient declined signature; driver recorded','driver_scanned':'Driver QR scans completed; no client signature'}.get(j['confirmation'],j['confirmation']))]

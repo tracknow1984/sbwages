@@ -39,10 +39,10 @@
     const name=node(link?'a':'span',entry.calendar_label || entry.title);name.dataset.recordText='';name.title=labels[entry.status]+' · '+entry.note;
     if(link)name.href='/binflow/pickups/'+entry.job_id;
     name.dataset.noIcon='';
-    if(entry.bin_lines){
+    if(entry.bin_lines || (root.hasAttribute('data-calendar-editor') && entry.status!=='cancelled')){
      const info=node('div','','bf-progress-client');info.append(name);
-     for(const line of entry.bin_lines)info.append(node('span',line.label+' · '+line.detail));
-     if(!entry.bin_lines.length)info.append(node('span','Bin quantities to confirm'));
+     for(const line of entry.bin_lines || [])info.append(node('span',line.label+' · '+line.detail));
+     if(!entry.bin_lines?.length)info.append(node('span','Bin quantities to confirm'));
      row.append(info);
     }else row.append(name);
     list.append(row);

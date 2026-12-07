@@ -414,6 +414,11 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             if day['finished_at']: return success('Your day is already finalised.','bf_workday',day=day_id,summary='1')
             blockers=finish_blockers(db(),day)
             if blockers: raise ValueError(' '.join(blockers))
+            from binflow_driver_pods import review
+            pods = review(db(),day['work_date'])
+            if pods and pods['ready'] and not day['route_closed_at']:
+                return failure('Review and sign your ready PODs before finishing the day.',
+                               'bf_driver_pods',date=day['work_date'])
             notes=request.form.get('notes','').strip()
             if len(notes)>1000: raise ValueError('Keep work notes under 1,001 characters.')
             received=now();finish,phone,zone,source=clock_stamp(request.form,received,day['timezone'])

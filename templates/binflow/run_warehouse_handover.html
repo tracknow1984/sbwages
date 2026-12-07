@@ -1,13 +1,19 @@
+{% set signing_driver = binflow_driver and not driver_demo and not g.live_cycle %}
 <section class="bf-panel bf-pad bf-action-card">
 {% if weights and weights.weighed < weights.expected %}
 
   <h2>Warehouse return complete</h2>
   <p><strong>{{ weights.weighed }} of {{ weights.expected }} bins weighed.</strong> The warehouse can finish weighing in Daily PODs.</p>
 {% elif jobs|rejectattr('pod_deleted_at')|rejectattr('pod_signed_at')|list %}
+  {% if signing_driver %}
+  <h2>Review your PODs</h2>
+  {% if not workday or workday.finished_at %}<a class="button primary bf-next" href="{{ url_for('bf_driver_pods',date=run_date) }}">Review &amp; sign my PODs</a>{% endif %}
+  {% else %}
   <span class="bf-kicker">WAREHOUSE HANDOVER PENDING</span>
   <h2>Ready for POD sign-off</h2>
   {% if weights and weights.expected %}<p>All {{ weights.expected }} bins have saved weights.</p>{% endif %}
   <p>The warehouse can sign the collection PODs in Daily PODs.</p>
+  {% endif %}
 {% else %}
   <span class="bf-kicker">WAREHOUSE HANDOVER COMPLETE</span>
   <h2>Run PODs signed</h2>
@@ -17,14 +23,14 @@
   {% from 'binflow/phone_warehouse_actions.html' import task_button with context %}
   {% set unsigned = jobs|rejectattr('pod_signed_at')|rejectattr('pod_deleted_at')|list %}
   <div class="bf-phone-only bf-phone-actions">
-    {% if unsigned %}{% set weighing=weights and weights.weighed < weights.expected %}{{ task_button('weigh' if weighing else 'sign','Weigh now' if weighing else 'POD Sign Off',unsigned[0].id) }}{% endif %}
+    {% if unsigned and (not signing_driver or (weights and weights.weighed < weights.expected)) %}{% set weighing=weights and weights.weighed < weights.expected %}{{ task_button('weigh' if weighing else 'sign','Weigh now' if weighing else 'POD Sign Off',unsigned[0].id) }}{% endif %}
     {{ task_button('bale','CREATE BALE') }}
   </div>
 {% endif %}
 <div class="bf-pc-only">
 {% if driver_demo %}
   <a class="button primary bf-next" href="{{ url_for('bf_demo_inbound') }}">Warehouse &amp; baling</a>
- {% elif binflow_driver and 'warehouse' in staff_workspaces %}
+ {% elif binflow_driver and 'warehouse' in staff_workspaces and (not signing_driver or stage=='weighing') %}
   <form method="post" action="{{ url_for('bf_switch_workspace') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="primary bf-next" name="workspace" value="warehouse">Open warehouse weigh-in</button></form>
 {% elif stage in ['weighing','signoff'] and (binflow_office or binflow_warehouse) %}
   {% if stage=='weighing' %}<a class="button primary bf-next" href="{{ url_for('bf_daily_pods',date=run_date,_anchor='pending-weigh-ins') }}">Open warehouse weigh-in</a>

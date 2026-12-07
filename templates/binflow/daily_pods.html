@@ -9,6 +9,9 @@
   <a href="{{ url_for('bf_daily_pods',view='active',**pod_filters) }}"{% if view=='active' %} class="active" aria-current="page"{% endif %}>Active PODs</a>
   <a href="{{ url_for('bf_daily_pods',view='unfinished',**pod_filters) }}"{% if view=='unfinished' %} class="active" aria-current="page"{% endif %}>Awaiting sign off ({{ open_count }})</a>
 </nav>
+{% if binflow_driver and not driver_demo and not g.live_cycle %}
+<a class="button primary bf-next" href="{{ url_for('bf_driver_pods',date=run_date) }}">Review &amp; sign my PODs · {{ run_date|display_date }}</a>
+{% endif %}
 {% if driver_demo or binflow_warehouse or (binflow_driver and 'warehouse' in staff_workspaces) %}
 {% from 'binflow/phone_warehouse_actions.html' import task_button with context %}
 <section class="bf-phone-only bf-phone-actions bf-panel bf-pad">
