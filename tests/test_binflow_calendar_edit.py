@@ -20,6 +20,32 @@ class CalendarEditTests(unittest.TestCase):
         if tokens is None:tokens={w['key']:w['token'] for w in self.data().json['weeks']}
         return self.post('/binflow/schedule/calendar-save',dict(moves=json.dumps(moves),tokens=json.dumps(tokens)),follow=False)
 
+    def test_saved_day_uses_live_completion_without_waiting_for_signed_pod(self):
+        plan = self.prepare_job()
+        self.assertEqual(self.save(plan,action='approve',driver=self.user()).status_code,200)
+        with self.connection() as conn:
+            conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','now')",(RESET_ID,'2026-10-26'))
+        saved = self.rows('SELECT * FROM bf_schedule_weeks')
+        def stop():
+            return self.data().json['weeks'][0]['plan']['days'][1]['items'][0]
+        self.assertEqual(stop()['calendar_outcome'],'')
+        for status in ('collected','received','complete'):
+            with self.connection() as conn:
+                conn.execute("UPDATE bf_jobs SET status=?,collected_at='2026-10-27T10:15:00+10:00' WHERE id=1",(status,))
+            self.assertEqual(stop()['calendar_outcome'],'completed')
+            page = self.client.get('/binflow/pickups/1').text
+            self.assertIn('✓ Completed',page)
+            self.assertIn('POD awaiting sign-off',page)
+        for view in ('week','month'):
+            page = self.client.get('/binflow/collection-calendar?date=2026-10-27&state=QLD&view='+view)
+            self.assertIn('data-result-job="1" data-outcome="completed"',page.text)
+        report=self.post('/binflow/schedule/day-summary',dict(state='QLD',date='2026-10-27'),follow=False)
+        self.assertIn('✓ Completed',report.json['html'])
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET status='cancelled' WHERE id=1")
+        self.assertEqual(stop()['calendar_outcome'],'cancelled')
+        self.assertEqual(self.rows('SELECT * FROM bf_schedule_weeks'),saved)
+
     def test_saved_stop_uses_linked_company_and_suburb_across_calendar_views(self):
         plan = self.prepare_job()
         self.assertEqual(self.save(plan, action='approve', driver=self.user()).status_code, 200)

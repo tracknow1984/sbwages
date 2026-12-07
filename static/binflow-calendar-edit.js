@@ -162,6 +162,7 @@
       const preview = el('span', undefined, 'bf-calendar-items-preview');
       preview.dataset.recordText = '';
       for (const [index, item] of day.items.slice(0, 3).entries()) {
+        if(item.job_id)preview.append(resultBadge(item));
         preview.append(document.createTextNode(item.calendar_label || item.title));
         if (index + 1 < day.items.length) preview.append(el('br'));
       }
@@ -196,8 +197,16 @@
       }
       expanded={state,day};panel.hidden=false;root.classList.add('has-expanded-day');root.classList.toggle('has-expanded-wide',panel.classList.contains('is-wide'));
       draw();say(!editable?'':moves.length?'Unsaved moves — Save changes when ready.':'Drag stops onto a date, or use Move to choose another date.');
+      root.dispatchEvent(new Event('calendar-progress-refresh'));
       panel.querySelector('[data-expanded-close]').focus({preventScroll:true});
     } catch(error){say(error.message||'Unable to open this day.',true);}
+  }
+  function resultBadge(item) {
+    const badge=el('span',undefined,'bf-stop-result');
+    badge.dataset.resultJob=item.job_id;
+    badge.dataset.outcome=item.calendar_outcome || '';
+    badge.hidden=true;
+    return badge;
   }
   function stopCount(items) {
     if(items.length && items.every(item=>item.bin_rollout)) return items.length+' bin roll-out '+(items.length===1?'stop':'stops');
@@ -217,6 +226,7 @@
   }
   function drawPanel() {
     const {state,day:date}=expanded, day=dayAt(state,date), week=weeks.get(identity(state,date));
+    panel.dataset.progressDate=date;
     document.getElementById('calendar-expanded-title').textContent=dateLabel(date);
     panel.querySelector('[data-expanded-state]').textContent=state+' · '+stopCount(day.items);
     panel.querySelector('[data-expanded-region]').value=state;
@@ -247,7 +257,16 @@
     day.items.forEach((item,n)=>{
       const card=el('article',undefined,'bf-expanded-stop');card.dataset.stopId=item.id;card.dataset.recordText='';
       if (editable && !locked && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
-      card.append(el('small','Stop '+(n+1)+(item.time?' · '+item.time:'')),el('strong',stopTitle(item)),el('p',item.address));
+      const heading=el('small','Stop '+(n+1)+(item.time?' · '+item.time:''));
+      if(item.job_id)heading.append(resultBadge(item));
+      const title=el('strong',stopTitle(item));
+      if(editable && item.job_id) {
+        const link=el('a',stopTitle(item));
+        link.href='/binflow/pickups/'+item.job_id;
+        link.dataset.noIcon='';
+        title.replaceChildren(link);
+      }
+      card.append(heading,title,el('p',item.address));
       if(item.bin_lines)showBins(card,item.bin_lines);
       else if(editable && item.kind==='visit' && !item.detail && item.status!=='cancelled')showBins(card,[]);
       if(item.kind!=='visit' || !item.bin_lines)card.append(el('p',item.detail));

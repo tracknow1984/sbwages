@@ -55,6 +55,15 @@ def _label(profile, job):
     return ' · '.join(pieces)
 
 
+def stop_outcome(job):
+    """Client work ends at handover. Warehouse processing and POD approval are separate."""
+    if job['status']=='cancelled' or job['approval_status']=='rejected':
+        return 'cancelled'
+    if job['status'] in ('collected','received','complete'):
+        return 'completed'
+    return ''
+
+
 def plan_items(plan):
     return (item for day in plan['days'] for item in day['items'])
 
@@ -63,7 +72,7 @@ def add_stop_labels(conn, items):
     """Decorate only the supplied client items. Do not write into scheduling records."""
     items = list(items)
     jobs = {row['id']: row for row in _records(conn, '''
-        SELECT j.id,j.site_id,j.code,j.client_name,j.site_name,j.site_address,j.state,
+        SELECT j.id,j.site_id,j.status,j.approval_status,j.code,j.client_name,j.site_name,j.site_address,j.state,
                c.name AS account,l.address AS location_address,
                EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id) AS bin_rollout
         FROM bf_jobs j LEFT JOIN bf_locations l ON l.id=j.site_id
@@ -82,6 +91,8 @@ def add_stop_labels(conn, items):
         if profile or job:
             item['calendar_label'] = _label(profile, job)
             if job:
+                # A previously published week still contains the status from publication.
+                item['calendar_outcome'] = stop_outcome(job)
                 item['bin_rollout'] = bool(job['bin_rollout'])
                 item['calendar_reference'] = job['code']
                 if (item.get('title') or '').startswith('Empty-bin delivery · '):

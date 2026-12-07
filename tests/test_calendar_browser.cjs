@@ -31,6 +31,35 @@ const screenshots = process.env.SBWAGES_SCREENSHOT_DIR || require('node:os').tmp
     assert.match(await page.locator('.bf-client-bin-list').innerText(),/3 × 240 L · 2 × 1100 L/);
     await page.locator('[data-summary-close]').click();
     const draftUrl=base+'/binflow/collection-calendar?view=week&state=QLD&date=2026-11-09';
+    // A driver completes just one of two saved jobs while the day stays open.
+    let completed=false;
+    const liveProgress=async route=>{
+      const res=await route.fetch();
+      const data=await res.json();
+      data.days['QLD:2026-11-09']={state:'QLD',date:'2026-11-09',
+        counts:{booked:completed?1:2,completed:completed?1:0},
+        entries:[{job_id:1,status:completed?'completed':'booked',title:'Alpha QLD'},
+                 {job_id:2,status:'booked',title:'Beta QLD'}]};
+      await route.fulfill({response:res,json:data});
+    };
+    await page.route('**/schedule/calendar-progress?**',liveProgress);
+    await page.goto(draftUrl);
+    const runDay=cell('2026-11-09');
+    await runDay.locator('.bf-day-expand').click();
+    const first=panel.locator('[data-result-job="1"]'),second=panel.locator('[data-result-job="2"]');
+    await first.waitFor({state:'attached'});await second.waitFor({state:'attached'});
+    assert(!await first.isVisible());
+    completed=true;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await first.waitFor({state:'visible',timeout:6000});
+    assert.equal(await first.innerText(),'✓ Completed');
+    assert(!await second.isVisible());
+    assert.equal(await panel.locator('.bf-expanded-stop.is-completed a[href="/binflow/pickups/1"]').count(),1);
+    assert.equal(await runDay.locator('.bf-stop-result.is-completed[data-result-job]').count(),1);
+    await panel.getByRole('button',{name:'Close expanded day'}).click();
+    await runDay.locator('[data-progress-key] summary').click();
+    await runDay.locator('a[href="/binflow/pickups/1"] .is-completed').waitFor({timeout:6000});
+    await page.unroute('**/schedule/calendar-progress?**',liveProgress);
     await page.goto(draftUrl);
     await cell('2026-11-09').getByRole('button',{name:'Move a job',exact:true}).click();
     await dialog.locator('[data-move-item]').selectOption('job-1');

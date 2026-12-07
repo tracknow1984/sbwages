@@ -62,7 +62,7 @@ def day_summary(conn, state, date):
         sites.add(site or item['id'])
         stops += 1
         by_client.append(dict(name=item.get('calendar_label') or name, code=job['code'] if job else '',
-                              lines=bin_lines(counts)))
+                              completed=item.get('calendar_outcome')=='completed', lines=bin_lines(counts)))
         for direction, sizes in counts.items():
             totals[direction].update(sizes)
         if not job:

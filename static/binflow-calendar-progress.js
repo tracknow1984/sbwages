@@ -4,9 +4,26 @@
  const labels={needs_allocation:'Needs bin allocation',booked:'Booked',on_route:'On route',completed:'Completed',cancelled:'Cancelled'};
  const symbols={needs_allocation:'◇',booked:'○',on_route:'➜',completed:'✓',cancelled:'×'};
  const updated=root.querySelector('[data-progress-updated]');
- let data={},busy=false;
+ const panel=document.getElementById('calendar-expanded-day');
+ let data={},busy=false,refreshAgain=false;
+ function showResults(){
+  const results=new Map();
+  for(const day of Object.values(data))for(const entry of day.entries){
+   if(entry.job_id)results.set(String(entry.job_id),entry.status);
+  }
+  for(const badge of document.querySelectorAll('[data-result-job]')){
+   const status=results.get(badge.dataset.resultJob) || badge.dataset.outcome;
+   const done=status==='completed',cancelled=status==='cancelled';
+   badge.hidden=!(done||cancelled);
+   badge.classList.toggle('is-completed',done);
+   badge.classList.toggle('is-cancelled',cancelled);
+   badge.textContent=badge.hidden?'':symbols[status]+' '+labels[status];
+   badge.closest('.bf-expanded-stop')?.classList.toggle('is-completed',done);
+  }
+ }
  const node=(tag,text,css)=>{const n=document.createElement(tag);n.textContent=text;if(css)n.className=css;return n;};
  function draw(){
+  showResults();
   const opened=new Set([...root.querySelectorAll('[data-progress-key][open]')].map(n=>n.dataset.progressKey));
   root.querySelectorAll('[data-progress-key]').forEach(n=>n.remove());
   if(root.hasAttribute('data-calendar-editor'))root.querySelectorAll('[data-closed-state]').forEach(n=>n.remove());
@@ -39,6 +56,10 @@
     const name=node(link?'a':'span',entry.calendar_label || entry.title);name.dataset.recordText='';name.title=labels[entry.status]+' · '+entry.note;
     if(link)name.href='/binflow/pickups/'+entry.job_id;
     name.dataset.noIcon='';
+    if(entry.status==='completed'||entry.status==='cancelled'){
+     const outcome=node('span',labels[entry.status],'bf-stop-result is-'+entry.status);
+     name.prepend(outcome);
+    }
     if(entry.bin_lines || (root.hasAttribute('data-calendar-editor') && entry.status!=='cancelled')){
      const info=node('div','','bf-progress-client');info.append(name);
      for(const line of entry.bin_lines || [])info.append(node('span',line.label+' · '+line.detail));
@@ -52,18 +73,31 @@
    if(card)card.after(details);else cell.append(details);
   }
  }
+ async function readDays(first,last){
+  const url=new URL(root.dataset.progressUrl,location.origin);
+  url.searchParams.set('first',first);url.searchParams.set('last',last);
+  url.searchParams.set('state',root.dataset.state||'');
+  const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'});
+  if(!response.ok)throw Error();
+  return (await response.json()).days;
+ }
  async function refresh(){
-  if(busy||document.hidden)return;busy=true;
+  if(document.hidden)return;
+  if(busy){refreshAgain=true;return;}
+  busy=true;
   try{
-   const url=new URL(root.dataset.progressUrl,location.origin);
-   for(const key of ['first','last','state'])url.searchParams.set(key,root.dataset[key]||'');
-   const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'});
-   if(!response.ok)throw Error();data=(await response.json()).days;draw();
+   const {first,last}=root.dataset;
+   const extra=panel && !panel.hidden && panel.dataset.progressDate;
+   // Previous/next inside the open panel can navigate outside the displayed week.
+   const [grid,other]=await Promise.all([readDays(first,last),
+    extra && (extra<first||extra>last) ? readDays(extra,extra) : {}]);
+   data={...grid,...other};draw();
    updated.textContent='Live · '+new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'});
   }catch(_){updated.textContent='Progress unavailable — retrying';}
-  finally{busy=false;}
+  finally{busy=false;if(refreshAgain){refreshAgain=false;refresh();}}
  }
  root.addEventListener('calendar-progress-redraw',draw);
+ root.addEventListener('calendar-progress-refresh',refresh);
  document.addEventListener('visibilitychange',refresh);window.addEventListener('focus',refresh);
  setInterval(refresh,20000);refresh();
 })();

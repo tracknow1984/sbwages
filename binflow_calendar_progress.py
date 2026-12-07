@@ -1,5 +1,6 @@
 """Read-only calendar progress from live custody records and saved planning."""
 from collections import defaultdict
+from binflow_calendar_labels import stop_outcome
 from datetime import date, timedelta
 
 STATES = ('QLD','NSW','VIC','SA','WA','TAS','ACT','NT')
@@ -51,15 +52,11 @@ def progress(conn, first, last, state=''):
                                             site_id=item.get('site_id'),profile_id=item.get('profile_id'),
                                             note='Planned visit; bin allocation required'))
                 for job in sorted(rows,key=lambda j:(j['run_order'],j['id'])):
-                    if job['status']=='cancelled' or job['approval_status']=='rejected':
-                        status='cancelled'
-                    elif job['status'] in ('collected','received','complete'):
-                        status='completed'
-                    elif job['driver_arrived_at'] or job['started'] or (
-                        job['departed_at'] and job['id']==job['active_job']):
-                        status='on_route'
-                    else:
-                        status='booked'
+                    status=stop_outcome(job)
+                    if not status:
+                        started = job['driver_arrived_at'] or job['started'] or (
+                            job['departed_at'] and job['id']==job['active_job'])
+                        status='on_route' if started else 'booked'
                     entries.append(dict(id='job-'+str(job['id']),title=job['site_name'],status=status,
                                         job_id=job['id'],note=job['code']))
                 if entries:

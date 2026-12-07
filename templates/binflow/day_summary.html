@@ -20,7 +20,7 @@
 {% if s.routes %}
 <details class="bf-client-bin-list">
   <summary><strong>Bins by client</strong> · {{ s.stops }} stop{{ 's' if s.stops != 1 }}</summary>
-  <ol>{% for client in s.by_client %}<li><strong>{{ client.name }}</strong>{% if client.code %} · {{ client.code }}{% endif %}
+  <ol>{% for client in s.by_client %}<li><strong>{{ client.name }}</strong>{% if client.completed %} <span class="bf-stop-result is-completed">✓ Completed</span>{% endif %}{% if client.code %} · {{ client.code }}{% endif %}
     {% for line in client.lines %}<div>{{ line.label }} · {{ line.total }} bin{{ 's' if line.total!=1 }} · {{ line.detail }}</div>
     {% else %}<div>Bin quantities to confirm</div>{% endfor %}
   </li>{% endfor %}</ol>

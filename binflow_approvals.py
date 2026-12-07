@@ -33,6 +33,8 @@ def allocation_history(conn, jid, action, actor, uid, stamp, notes=''):
 
 
 def register_approvals(app,db,access,require,allowed,render,job,items,bins,event,success,failure,now,actor,reopen_requests,approve_requests):
+    from binflow_calendar_labels import stop_outcome
+    app.jinja_env.globals['bf_stop_outcome'] = stop_outcome
     app.jinja_env.globals['bf_job_label'] = lambda j: (
         'Awaiting approval' if j['approval_status']=='pending' else
         'Disapproved' if j['approval_status']=='rejected' else
