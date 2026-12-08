@@ -39,7 +39,13 @@ def archives(root):
 
 
 def stamp(path):
-    return datetime.strptime(path.name[:15], '%Y%m%dT%H%M%S').replace(tzinfo=ZONE)
+    # Avoid lazy _strptime imports in concurrent web and backup threads.
+    match = ARCHIVE.fullmatch(path.name)
+    if not match:
+        raise ValueError('Invalid backup archive name')
+    value = match[1]
+    return datetime(int(value[:4]), int(value[4:6]), int(value[6:8]),
+                    int(value[9:11]), int(value[11:13]), int(value[13:15]), tzinfo=ZONE)
 
 
 def free(path):
@@ -188,7 +194,15 @@ def status(database, now, error=False):
 def register(app):
     database = Path(app.config['DATABASE']).resolve()
     failed = threading.Event()
-    app.jinja_env.globals['backup_status'] = lambda: status(database, datetime.now(ZONE), failed.is_set())
+    def dashboard_status():
+        try:
+            return status(database, datetime.now(ZONE), failed.is_set())
+        except Exception:
+            # A monitoring widget must never prevent access to operations.
+            LOG.exception('SBBackup dashboard status unavailable')
+            return dict(label='Backup status unavailable', alert=True, count=0, last=None)
+
+    app.jinja_env.globals['backup_status'] = dashboard_status
     if app.testing:
         return
 
