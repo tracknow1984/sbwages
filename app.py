@@ -1879,6 +1879,8 @@ def create_app(test_config=None):
     register_credentials(app, db, require, today)
     from traxpress import register_traxpress
     register_traxpress(app, db, require)
+    from database_backups import register as register_backups
+    register_backups(app)
     return app
 
 

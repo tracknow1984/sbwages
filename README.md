@@ -41,6 +41,19 @@ Do not use an ephemeral filesystem for live staff records. SQLite is configured 
 
 The first admin is created only if no admin exists. Changing `ADMIN_PASSWORD` later does not reset the saved account. Use a controlled database maintenance procedure for admin password recovery; do not delete the live database. Keep the signing key stable across deployments unless intentionally revoking sessions.
 
+## Nightly backup and recovery
+
+The web worker starts an independent timer at application startup. The first run takes a baseline immediately. Daily backups start at 22:00 Australia/Brisbane without requiring a web request. After downtime the worker takes one current snapshot if the last deadline was missed. It cannot reconstruct changes already lost during an outage. Errors trigger retries every 15 minutes. Check the admin dashboards and search the Render service logs for `SBBackup`. A verified record includes the snapshot time, file sizes, number of copies and free space. Check that `var_data=True` in production.
+
+SQLite's online backup API captures the shared database including staff records, uploads, PODs and BinFlow jobs. It excludes demo databases, unsubmitted device data, source code and Render environment secrets. Preserve the configured secrets separately, including the original application signing and integration keys. The service keeps up to seven verified archives in `$DATABASE_PATH.backups` on the same Render disk. It can remove older archives to reserve 160 MiB for operations. If the next copy cannot fit alongside the latest verified copy, increase storage. Loss of the entire disk can also destroy these archives. No external copies are sent.
+
+### Recovery drill
+
+1. In a private service shell list the archive names with `ls -1 "${DATABASE_PATH}.backups/"`. Choose a verified timestamp before the incident. Keep the digest in the filename. Treat these files as sensitive payroll and customer data. Never commit an archive.
+2. In a secure location with free space for the uncompressed database, run `python database_backups.py /path/to/original-archive.sqlite3.gz /path/to/new-recovery.db`, substituting the actual paths. This command checks the checksum, SQLite integrity and core tables before creating a private file. It refuses to overwrite a database. If verification fails, keep the original and test an earlier copy.
+3. Inspect counts, last job, staff timesheets and sample documents read-only in isolation. Keep automated integrations and notifications disabled. Confirm the expected recovery point and reconcile newer driver scans before any switch.
+4. A production cutover requires a maintenance window and explicit approval for any lost changes. Stop writers, preserve the current database and matching sidecars together, and use a fresh persistent path for the verified database. Never mix an old WAL with restored data. Restart with the original secrets, check the dashboards and confirm a new verified backup. Do not replace the live disk as a recovery drill.
+
 ## Email configuration
 
 Set these in Render's environment, never in GitHub source:

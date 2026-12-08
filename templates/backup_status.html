@@ -1,0 +1,9 @@
+{% if current_user.role == 'admin' %}
+{% set backup = backup_status() %}
+<aside class="backup-status no-print{% if backup.alert %} backup-alert{% endif %}" aria-label="Database backups">
+  <strong>Database backups · {{ backup.label }}</strong>
+  <span>{% if backup.last %}Last verified {{ backup.last }} · {{ backup.count }} saved{% else %}No verified backup yet{% endif %}</span>
+  <span>Nightly at 10 pm Brisbane time · Render disk</span>
+  {% if backup.alert %}<span>Check Render storage and the SBBackup logs.</span>{% endif %}
+</aside>
+{% endif %}

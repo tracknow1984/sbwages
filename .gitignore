@@ -6,3 +6,6 @@ data/
 *.db
 *.db-shm
 *.db-wal
+
+*.db.backups/
+*.sqlite3.gz
