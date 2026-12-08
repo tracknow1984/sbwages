@@ -1,7 +1,8 @@
 {% if not portal_calendar %}{% for h in (warehouse_hours|default({})).get(key,[]) %}
 <div class="bf-calendar-hours{{ ' is-closed' if h.label=='Closed' }}" data-depot-hours="{{ h.warehouse }}">
-  <strong>{{ h.state+' · ' if not selected }}{{ h.name }}</strong><br>
+  <strong>{{ h.heading or (h.state ~ ' · ' ~ h.name if not selected else h.name) }}</strong><br>
   {% if current_user.role=='admin' %}<a href="{{ url_for('bf_warehouse_hours',state=selected,warehouse=h.warehouse,date=key,view=view) }}">{% endif %}{{ h.label }}{% if current_user.role=='admin' %}</a>{% endif %}
+  {% if h.heading %}<br><small>{{ h.name }}</small>{% endif %}
   {% if h.override %}<small> · This week only</small>{% endif %}
 </div>
 {% endfor %}{% endif %}

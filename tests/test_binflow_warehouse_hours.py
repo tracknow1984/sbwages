@@ -37,7 +37,10 @@ class WarehouseHoursTests(unittest.TestCase):
         self.assertNotIn('06:30 – 16:30',self.calendar('2026-11-30'))
         self.assertNotIn('06:30 – 16:30',self.calendar(second,'NSW'))
         self.assertEqual(self.calendar(date).count('data-depot-hours="1"'),7)
-        self.assertEqual(self.calendar(date).count('>Closed</a>'),2)
+        week=self.calendar(date)
+        self.assertEqual(week.count('>Closed</a>'),2)
+        self.assertEqual(week.count('WAREHOUSE OPEN QLD'),5)
+        self.assertRegex(week,r'WAREHOUSE OPEN QLD</strong><br>\s*<a [^>]*>06:30 – 16:30</a>')
         self.post(self.link(second),self.data(second,'08:00','week'))
         self.assertIn('08:00 – 16:30',self.calendar(second))
         self.assertIn('06:30 – 16:30',self.calendar(third))
@@ -45,10 +48,14 @@ class WarehouseHoursTests(unittest.TestCase):
         with self.connection() as conn:
             conn.execute("INSERT INTO bf_calendar_rebuilds VALUES(?,?,'[]','{}','now')",(RESET_ID,'2026-10-26'))
         month=self.calendar(date,'','month')
+        self.assertIn('WAREHOUSE OPEN QLD',month)
         for start in ['06:30','07:00','08:00']:
             self.assertIn(start+' – 16:30',month)
         data=self.client.get('/binflow/schedule/calendar-data?state=QLD&first='+second+'&last='+second).json
-        self.assertEqual(data['weeks'][0]['hours'][second][0]['label'],'08:00 – 16:30')
+        hours=data['weeks'][0]['hours']
+        self.assertEqual(hours[second][0]['heading'],'WAREHOUSE OPEN QLD')
+        self.assertEqual(hours[second][0]['label'],'08:00 – 16:30')
+        self.assertIsNone(hours['2026-12-19'][0]['heading'])
         self.post(self.link(second),dict(self.data(second),restore='yes'))
         self.assertIn('06:30 – 16:30',self.calendar(second))
         self.assertIn('07:00 – 16:30',self.calendar('2027-01-04'))
@@ -138,7 +145,9 @@ class WarehouseHoursTests(unittest.TestCase):
         for day in ['2026-12-07','2026-12-14','2027-01-04','2027-02-01']:
             self.assertNotIn('data-depot-hours=',self.calendar(day,'NSW'))
             for region in ('QLD','VIC'):
-                self.assertIn('06:30 – 15:30',self.calendar(day,region))
+                page=self.calendar(day,region)
+                self.assertIn('WAREHOUSE OPEN '+region,page)
+                self.assertIn('06:30 – 15:30',page)
         self.assertEqual(self.post(url,dict(old,scope='week',closed_2='yes'),follow=False).status_code,409)
         self.post(url,dict(nsw_data(),scope='repeat',open_0='08:15',close_0='16:45'))
         with self.connection() as conn:

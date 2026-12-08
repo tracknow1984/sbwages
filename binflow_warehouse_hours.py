@@ -89,6 +89,7 @@ def calendar_hours(conn, start, end, state):
                         continue
                     key = (monday + timedelta(days=index)).isoformat()
                     days.setdefault(key,[]).append(dict(warehouse=depot['id'],name=depot['name'],
+                        heading=f"WAREHOUSE OPEN {depot['state']}" if interval else None,
                         state=depot['state'],label=' – '.join(interval) if interval else 'Closed',
                         override=rule['scope']=='week'))
             monday += timedelta(days=7)

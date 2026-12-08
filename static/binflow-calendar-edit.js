@@ -234,7 +234,13 @@
     const hours = panel.querySelector('[data-expanded-hours]');
     if (hours) {
       const depots = week.hours?.[date] || [];
-      hours.replaceChildren(...depots.map(h => el('div', h.name+' · '+h.label, 'bf-calendar-hours')));
+      hours.replaceChildren(...depots.map(h => {
+        const row = el('div', undefined, 'bf-calendar-hours' + (h.heading ? '' : ' is-closed'));
+        row.append(el('strong', h.heading || h.name), el('br'), h.label);
+        if (h.heading) row.append(el('br'), el('small', h.name));
+        if (h.override) row.append(el('small', ' · This week only'));
+        return row;
+      }));
       hours.hidden = !depots.length;
     }
     const closeDay = panel.querySelector('[data-close-state-day]');
