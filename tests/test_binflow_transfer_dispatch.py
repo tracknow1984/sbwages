@@ -45,6 +45,11 @@ class TransferDispatchTests(unittest.TestCase):
         page=self.login('employee','Errol')
         self.assertIn('aria-label="2 unread messages"',page.text)
         self.assertEqual(self.client.get('/employee/hit-me/status').json['unread'],2)
+        preview='/binflow/driver/calendar?date=2026-11-13'
+        calendar=self.client.get(preview).text
+        for detail in ('IT-000001','1 Depot Street','10 pallets of linen','Respond in Empire Wire'):
+            self.assertIn(detail,calendar)
+        self.assertNotIn('NEVER-SHARE-PO',calendar)
         board=self.client.get('/employee/hit-me').text
         self.assertIn('10 pallets of linen',board)
         self.assertNotIn('NEVER-SHARE-PO',board)
@@ -54,11 +59,15 @@ class TransferDispatchTests(unittest.TestCase):
         self.post('/logout')
         self.login('employee','Other')
         self.assertNotIn('10 pallets of linen',self.client.get('/employee/hit-me').text)
+        self.assertNotIn('IT-000001',self.client.get(preview).text)
         self.post('/logout')
         self.login()
         self.post(CAL+'/1/cancel',dict(version=2,reason='Customer postponed'))
         self.assertEqual(self.rows('SELECT title FROM staff_notices WHERE user_id=? AND archived_at IS NULL ORDER BY id',(errol,)),
                          [dict(title='Yard notice'),dict(title='IT-000001 · Cancelled')])
+        self.post('/logout')
+        self.login('employee','Errol')
+        self.assertNotIn('IT-000001',self.client.get(preview).text)
 
     def test_driver_default_and_changed_approval(self):
         first=self.person('NSWOne','NSW')

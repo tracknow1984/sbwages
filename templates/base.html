@@ -39,6 +39,7 @@
     <summary aria-label="Open BinFlow options">{% if binflow_driver %}<span aria-hidden="true">•••</span>{% else %}Menu <span aria-hidden="true">☰</span>{% endif %}</summary>
     <nav aria-label="BinFlow menu">
       <a href="{{ url_for('bf_workday') }}">Driver day</a>
+      {% if binflow_driver and not driver_demo and not g.live_cycle %}<a href="{{ url_for('bf_driver_calendar') }}">My calendar</a>{% endif %}
       <a href="{{ url_for('bf_daily_pods') }}">Daily PODs</a>
       {% if driver_demo or (binflow_driver and 'warehouse' in staff_workspaces) %}
       {% from 'binflow/phone_warehouse_actions.html' import task_button with context %}

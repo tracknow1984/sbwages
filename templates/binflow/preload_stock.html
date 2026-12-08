@@ -1,0 +1,24 @@
+{% if reason %}<p class="bf-note">{{ reason }}</p>{% endif %}
+{% if needed %}
+<h2>Tomorrow’s rollout</h2>
+{% for size in needed.values() %}
+<p><strong>{{ size.name }}</strong> · {{ size.loaded }} of {{ size.total }} on board · {{ size.total-size.loaded }} left</p>
+{% endfor %}
+{% if needed.values()|sum(attribute='total') == needed.values()|sum(attribute='loaded') %}<p><strong>✓ All rollout empties on board</strong></p>{% endif %}
+{% endif %}
+{% if scanned %}
+<details><summary>Preloaded today · {{ scanned|length }} bin{{ 's' if scanned|length!=1 }}</summary>
+<p>Only return a bin here once you’ve taken it off the truck.</p>
+{% for load in scanned %}
+<form method="post" action="{{ url_for('bf_driver_preload') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="day_id" value="{{ day.id }}">
+  <input type="hidden" name="target" value="{{ target }}">
+  <input type="hidden" name="truck_id" value="{{ truck.id }}">
+  <input type="hidden" name="action" value="undo">
+  <input type="hidden" name="load_id" value="{{ load.id }}">
+  <input type="hidden" name="code" value="{{ load.code }}">
+  <p>{{ load.code }} · {{ load.size_name }}</p><button class="secondary" type="submit">Return {{ load.code }} to warehouse</button>
+</form>
+{% endfor %}</details>
+{% endif %}

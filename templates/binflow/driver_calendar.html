@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-mobile.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-driver-calendar.css') }}">
+{% macro link(day) %}{{ url_for('bf_driver_calendar',date=day.isoformat()) }}{% endmacro %}
+<div class="my-week">
+  <header><div><small>{{ state }} · DRIVER</small><h1>My calendar</h1></div>
+    <a href="{{ url_for('bf_workday') }}">Driver day →</a></header>
+  <p>View your assigned work without starting a shift.</p>
+  <nav class="mw-shortcuts" aria-label="Jump to date">
+    <a href="{{ link(today) }}" {% if selected==today %}aria-current="date"{% endif %}>Today</a>
+    <a href="{{ link(tomorrow) }}" {% if selected==tomorrow %}aria-current="date"{% endif %}>Tomorrow</a>
+    <a href="{{ link(today) }}#week">This week</a>
+  </nav>
+  <section id="week">
+    <nav class="mw-range" aria-label="Change week">
+      <a href="{{ link(previous) }}" aria-label="Previous week">‹</a>
+      <strong>{{ days[0].date.strftime('%d %b') }} – {{ days[-1].date.strftime('%d %b %Y') }}</strong>
+      <a href="{{ link(following) }}" aria-label="Next week">›</a>
+    </nav>
+    <div class="mw-numbers">{% for key,label in [('days','Work days'),('stops','Stops'),('deliver','Drop off'),('collect','Collect')] %}
+      <div><b>{{ totals[key] }}</b>{{ label }}</div>{% endfor %}
+    </div>
+    <nav class="mw-days" aria-label="Daily stop counts">
+      {% for day in days %}
+      <a href="{{ link(day.date) }}" {% if selected==day.date %}aria-current="date"{% endif %} aria-label="{{ day.date.strftime('%A %d %B') }} · {{ day.visits }} stops{{ ' · warehouse or notes' if not day.visits and (day.stops or day.notes) }}">
+        {{ day.date.strftime('%a') }}<b>{{ day.date.day }}</b><span>{{ day.visits or ('●' if day.stops or day.notes else '–') }}</span>
+      </a>
+      {% endfor %}
+    </nav>
+    <p class="mw-caption">Stops per day · Select a date for details</p>
+  </section>
+  <h2>{{ selected.strftime('%A, %d %B') }}</h2>
+  {% if chosen.stops or chosen.notes %}
+  <section class="mw-summary">
+    {% if chosen.visits %}<strong>{{ chosen.visits }} stop{{ 's' if chosen.visits!=1 }} · {{ chosen.done }} done</strong>{% endif %}
+    {% for line in chosen.lines %}<p><strong>{{ line.label }} ({{ line.total }})</strong> · {{ line.detail }}</p>{% endfor %}
+    {% for note in chosen.notes %}<p>{{ note }}</p>{% endfor %}
+  </section>
+  {% else %}<section class="mw-empty">No work allocated to you on this date.</section>{% endif %}
+  {% set n=namespace(stop=0) %}
+  {% for item in chosen.stops %}
+  <article>
+    <div class="mw-info">
+      {% if item.kind!='baling' %}{% set n.stop=n.stop+1 %}<strong>Stop {{ n.stop }}</strong>{% else %}<strong>Warehouse</strong>{% endif %}
+      {% if item.time %}<strong>{{ item.time }}</strong>{% endif %}
+      {% if item.calendar_outcome=='completed' %}<span class="mw-done">✓ Done</span>
+      {% elif item.kind=='transfer' %}<span>{{ 'Awaiting response' if item.pending else 'Transfer' }}</span>
+      {% elif item.kind=='visit' %}<span>Planned visit</span>{% elif item.bin_rollout %}<span>Bin rollout</span>{% else %}<span>Scheduled</span>{% endif %}
+    </div>
+    <h3>{{ item.calendar_label or item.title }}</h3>
+    {% if item.address %}<p>{{ item.address }}</p>{% endif %}
+    {% if item.kind=='transfer' %}<p class="mw-ref">{{ item.reference }}{% if item.pending and not item.calendar_outcome %} · <a href="{{ url_for('employee_hit_me') }}">Respond in Empire Wire</a>{% endif %}</p>{% endif %}
+    {% if item.job_id %}<p class="mw-ref">{{ item.calendar_reference }} · {{ item.truck or 'Truck pending' }}{% if item.depot %} · {{ item.depot }}{% endif %}</p>{% endif %}
+    {% for line in item.lines %}<p class="mw-bins"><b>{{ line.label }}</b> {{ line.detail }}</p>{% endfor %}
+    {% if item.kind=='visit' %}<p>Awaiting bin allocation</p>{% endif %}
+    {% for text in [item.instructions,item.notes,item.dispatch] if text %}<p class="mw-note">{{ text }}</p>{% endfor %}
+  </article>
+  {% endfor %}
+  <a class="mw-return" href="{{ url_for('employee_dashboard') }}">Back to driver menu</a>
+</div>
+{% endblock %}

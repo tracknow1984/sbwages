@@ -1,3 +1,6 @@
+{% if binflow_driver and not driver_demo and not g.live_cycle and workday.truck_id and not workday.route_closed_at %}
+<a class="button secondary bf-next" href="{{ url_for('bf_driver_preload') }}">Load for tomorrow</a>
+{% endif %}
 {% set pods = driver_pod_review(workday.work_date) %}
 {% if pods and (pods.ready or pods.waiting or pods.signed) %}
 <section class="bf-panel bf-pad">

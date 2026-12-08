@@ -237,10 +237,11 @@ def finish_entries(conn,user,day,finish,summary,actor_id=None):
 def finish_blockers(conn,day):
     if not day['truck_id'] or day['route_closed_at']: return []
     reasons=[]
-    if conn.execute("""SELECT 1 FROM bf_bins b WHERE b.truck_id=? AND NOT EXISTS(
+    if conn.execute("""SELECT 1 FROM bf_bins b WHERE b.truck_id=:truck AND NOT EXISTS(
             SELECT 1 FROM bf_rollout_loads l WHERE l.bin_id=b.id AND l.truck_id=b.truck_id
-            AND l.retained_on<? AND l.returned_at IS NULL AND l.delivered_at IS NULL
-            AND b.truck_load='empty' AND b.status='transit')""",(day['truck_id'],day['work_date'])).fetchone():
+            AND (l.retained_on<:day OR (l.retained_on=:day AND l.run_date=:day AND l.preloaded_for=date(:day,'+1 day')))
+            AND l.returned_at IS NULL AND l.delivered_at IS NULL
+            AND b.truck_load='empty' AND b.status='transit')""",dict(day=day['work_date'],truck=day['truck_id'])).fetchone():
         reasons.append('Scan every bin off the truck before finishing your day.')
     jobs=conn.execute("SELECT * FROM bf_jobs WHERE truck_id=? AND scheduled_date=? AND schedule_live=1 AND approval_status='approved' AND status!='cancelled'",
                       (day['truck_id'],day['work_date'])).fetchall()

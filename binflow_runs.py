@@ -598,6 +598,8 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
         if state not in ('','QLD','NSW','VIC','SA','WA','TAS','ACT','NT'): abort(400)
         try: run_date=valid_date(request.args.get('date',today()))
         except ValueError as error: abort(400,str(error))
+        if not is_office(g.user) and not g.get('live_cycle') and not g.get('bf_demo_token'):
+            return redirect(url_for('bf_driver_calendar',date=run_date if 'date' in request.args else None))
         return redirect(url_for('bf_collection_calendar',state=state,date=run_date) if is_office(g.user)
                         else url_for('bf_workday',state=state,date=run_date,summary='1'))
 

@@ -1492,6 +1492,8 @@ def register_binflow(app, db, require):
     register_calendar_cycles(app,db,require,render,success,now)
     register_acceptance(app,db,access,success,failure,now,actor)
     register_workdays(app,db,access,require,render,success,failure,now)
+    from binflow_driver_calendar import register as register_driver_calendar
+    register_driver_calendar(app,db,access,render,now,event)
     from binflow_journey import register_journey
     register_journey(app,db,access,render,success,failure,now)
     from binflow_reports import register_reports

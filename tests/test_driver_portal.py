@@ -39,6 +39,7 @@ class DriverPortalTests(unittest.TestCase):
 
         self.assertLess(response.text.index('<h1>'), response.text.index('aria-label="Driver menu"'))
         primary = [('/employee/hit-me', 'EMPIRE WIRE'), ('/employee/timesheet', 'MY TIMESHEET'),
+                   ('/binflow/driver/calendar', 'MY CALENDAR'),
                    ('/binflow/driver/resume', 'START BIN FLOW'), ('/employee/prestart', 'PRESTART (YARD ONLY)'),
                    ('/employee/my-details', 'MY DETAILS')]
         self.assertEqual(menu_links(response, 'Driver menu'), primary)
