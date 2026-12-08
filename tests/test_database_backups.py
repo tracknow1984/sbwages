@@ -33,6 +33,18 @@ class BackupTests(unittest.TestCase):
     def copies(self):
         return backups.archives(self.root)
 
+    def test_archive_stamp_does_not_use_strptime(self):
+        from datetime import datetime as real_datetime
+        class NoStrptime(real_datetime):
+            @classmethod
+            def strptime(cls, *args, **kwargs):
+                raise AttributeError('_strptime initialization failure')
+        path = Path('20261208T171500-' + 'a' * 64 + '.sqlite3.gz')
+        with patch.object(backups, 'datetime', NoStrptime):
+            self.assertEqual(backups.stamp(path), self.now)
+            with self.assertRaises(ValueError):
+                backups.stamp(Path('invalid.sqlite3.gz'))
+
     def test_10pm_brisbane_bootstrap_dedup_restart_and_catchup(self):
         for month in (6, 12):
             at = self.due.replace(month=month).astimezone(timezone.utc)
@@ -126,6 +138,13 @@ class BackupTests(unittest.TestCase):
 class AdminBackupTests(unittest.TestCase):
     for method in ('setUp', 'tearDown', 'login', 'post', 'job', 'rows'):
         locals()[method] = getattr(fixture.BinFlowTests, method)
+
+    def test_backup_status_exception_does_not_break_dashboard(self):
+        with patch.object(backups, 'status', side_effect=AttributeError('_strptime initialization failure')):
+            for url in ('/admin/dashboard', '/admin/bin-management'):
+                page = self.client.get(url)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn('Backup status unavailable', page.text)
 
     def test_real_schema_dashboard_and_restore(self):
         now = datetime.now(backups.ZONE)
