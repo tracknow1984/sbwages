@@ -34,6 +34,7 @@
     const link=node('a','Completed PODs ('+day.closed.pods+')');
     link.href='/binflow/pods?'+new URLSearchParams({view:'signed',state:day.state,date:day.date});
     lock.append(node('strong',day.state+' · Day locked'),document.createElement('br'),link);
+    if(root.hasAttribute('data-admin-transfers')) lock.append(node('br',''), 'Admin can move outstanding jobs.');
     cell.before(lock);
     cell.querySelectorAll('[data-drag-state="'+day.state+'"]').forEach(n=>n.remove());
    }

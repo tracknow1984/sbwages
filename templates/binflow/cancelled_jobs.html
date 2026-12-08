@@ -4,7 +4,7 @@
 {% block body %}
 <p><a href="{{ url_for('bf_collection_calendar',state=selected) }}">Back to collection calendar</a></p>
 {% for item in rows %}
-<section class="bf-panel bf-pad">
+<section class="bf-panel bf-pad" id="cancelled-{{ item.job_id }}">
   <span class="bf-kicker">{{ item.state }} · {{ item.scheduled_date|display_date }}</span>
   <h2>{{ item.site_name }}</h2>
   <p>{{ item.code }} · Reported by {{ item.reported_by }} · {{ item.reported_at|display_datetime }}</p>

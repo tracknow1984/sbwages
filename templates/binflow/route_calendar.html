@@ -23,15 +23,15 @@
 {% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='calendar-names-2') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='warehouse-open-1') }}" defer></script>
-<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='calendar-names-2') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='admin-moves-1') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='admin-moves-1') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
 <nav class="bf-state-tabs bf-calendar-state-tabs" aria-label="Collection calendar state">
   <a class="{{ 'active' if not selected }}" data-mobile-date-link href="{{ url_for(request.endpoint,date=chosen.isoformat(),view=view) }}">All states <small>{{ route_counts.values()|sum }}</small></a>
   {% for s in states %}<a class="{{ 'active' if selected==s }}" data-state="{{ s }}" data-mobile-date-link href="{{ url_for(request.endpoint,state=s,date=chosen.isoformat(),view=view) }}"><i class="bf-state-dot" aria-hidden="true"></i>{{ s }} <small>{{ route_counts.get(s,0) }}</small></a>{% endfor %}
 </nav>
-<section class="bf-calendar-shell" data-mobile-calendar data-mobile-chosen="{{ chosen.isoformat() }}" aria-label="Collection planning calendar" {% if expanded_calendar %}{{ 'data-calendar-editor' if calendar_edit else 'data-calendar-readonly' }} data-progress-url="{{ url_for('bf_client_national_progress' if portal_calendar else 'bf_calendar_progress') }}" data-chosen="{{ chosen.isoformat() }}" data-state="{{ selected }}" data-first="{{ calendar_weeks[0][0].isoformat() }}" data-last="{{ calendar_weeks[-1][-1].isoformat() }}" data-load-url="{{ url_for('bf_client_national_weeks' if portal_calendar else 'bf_calendar_edit_data') }}" {% if calendar_edit %}data-save-url="{{ url_for('bf_calendar_edit_save') }}"{% endif %}{% endif %}>
+<section class="bf-calendar-shell" data-mobile-calendar {% if calendar_edit and current_user.role=='admin' %}data-admin-transfers{% endif %} data-mobile-chosen="{{ chosen.isoformat() }}" aria-label="Collection planning calendar" {% if expanded_calendar %}{{ 'data-calendar-editor' if calendar_edit else 'data-calendar-readonly' }} data-progress-url="{{ url_for('bf_client_national_progress' if portal_calendar else 'bf_calendar_progress') }}" data-chosen="{{ chosen.isoformat() }}" data-state="{{ selected }}" data-first="{{ calendar_weeks[0][0].isoformat() }}" data-last="{{ calendar_weeks[-1][-1].isoformat() }}" data-load-url="{{ url_for('bf_client_national_weeks' if portal_calendar else 'bf_calendar_edit_data') }}" {% if calendar_edit %}data-save-url="{{ url_for('bf_calendar_edit_save') }}"{% endif %}{% endif %}>
   <header class="bf-calendar-toolbar">
     <div class="bf-calendar-heading"><div class="bf-calendar-arrows">
       <a class="button secondary" aria-label="Previous {{ view }}" href="{{ url_for(request.endpoint,state=selected,date=previous,view=view) }}">‹</a>
@@ -76,7 +76,7 @@
           {% if expanded_calendar and date>=route_start %}<button type="button" class="secondary bf-cal-mobile-open" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day">Day details</button>{% endif %}
           {% include 'binflow/calendar_closed_day.html' %}
           <div class="bf-date-events">{% for event in calendar_events.get(key,[]) %}{% set group=event.group %}{% set day=event.day %}
-            {% if calendar_edit and day.calendar_stops|rejectattr('kind','equalto','baling')|list and (closed_days is undefined or group.state not in closed_days.get(key,{})) %}
+            {% if calendar_edit and day.calendar_stops|rejectattr('kind','equalto','baling')|list and (current_user.role=='admin' or closed_days is undefined or group.state not in closed_days.get(key,{})) %}
             <button type="button" class="secondary bf-move-one" data-move-one="{{ key }}" data-state="{{ group.state }}" aria-haspopup="dialog">Move a job{% if not selected %} · {{ group.state }}{% endif %}</button>
             {% endif %}
             {% if calendar_edit and not (baling_day(key)) and (closed_days is undefined or group.state not in closed_days.get(key,{})) %}<button type="button" class="bf-day-grip" draggable="true" data-drag-state="{{ group.state }}" data-drag-date="{{ key }}" aria-label="Move whole {{ group.state }} day {{ key }}">⠿ Move {{ group.state }} day</button>{% endif %}

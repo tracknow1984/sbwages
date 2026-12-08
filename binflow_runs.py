@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import date
 from urllib.parse import urlparse
 
-from flask import abort, g, jsonify, redirect, request, url_for
+from flask import abort, flash, g, jsonify, redirect, request, url_for
 
 from prestart_config import VEHICLE_CHECKS, TRUCK_CHECKS, DECLARATION
 from prestart_media import signature_png, truck_inspection
@@ -442,9 +442,8 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             elif action=='use-balance':
                 message=rollout.use_balance(db(),data,run_date,request.form.get('balance_version',''),g.user['id'],actor(),now())
             elif action=='cancel-stop':
-                from binflow_stop_exceptions import report_stop
-                report_stop(db(),data,request.form.get('job_id',type=int),request.form.get('reason','').strip(),g.user,actor(),now())
-                message='Stop sent to operations. Return any unused empties to the depot.'
+                from binflow_stop_exceptions import driver_change_stop
+                message=driver_change_stop(db(),data,request.form,g.user,actor(),now())
             elif action=='skip-bin':
                 from binflow_stop_exceptions import skip_pickup
                 skip_pickup(db(),data,request.form,g.user,actor(),now(),event)
@@ -475,6 +474,11 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 abort(404)
             from binflow_reports import begin_current
             begin_current(db(),g.user,truck_id,run_date,now())
+            if action=='cancel-stop':
+                # Journey mode hides routine scan confirmations. Show the changed stop and any replacement.
+                db().commit()
+                flash(message,'info')
+                return redirect(url_for('bf_run',truck_id=truck_id,date=run_date))
             return success(message,'bf_run',truck_id=truck_id,date=run_date)
         except ValueError as error:
             return failure(error,'bf_run',truck_id=truck_id,date=run_date or today(),

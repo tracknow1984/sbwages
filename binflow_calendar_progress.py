@@ -56,7 +56,7 @@ def progress(conn, first, last, state=''):
                     status=stop_outcome(job)
                     if not status:
                         started = job['driver_arrived_at'] or job['started'] or (
-                            job['departed_at'] and job['id']==job['active_job'])
+                            job['schedule_live'] and job['departed_at'] and job['id']==job['active_job'])
                         status='on_route' if started else 'booked'
                     entries.append(dict(id='job-'+str(job['id']),title=job['site_name'],status=status,
                                         job_id=job['id'],note=job['code']))

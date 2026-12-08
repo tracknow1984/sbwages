@@ -24,6 +24,9 @@ def migrate(conn):
       approved_at TEXT, approved_by INTEGER REFERENCES users(id),
       updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES users(id),
       UNIQUE(state,week_start));
+    CREATE TABLE IF NOT EXISTS bf_calendar_holds (
+      job_id INTEGER PRIMARY KEY REFERENCES bf_jobs(id) ON DELETE CASCADE,
+      was_live INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS bf_schedule_templates (
       id INTEGER PRIMARY KEY, state TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
       version INTEGER NOT NULL, source_week TEXT NOT NULL, plan_json TEXT NOT NULL,
@@ -169,7 +172,7 @@ def job_positions(plan):
             for day in plan['days'] for index,item in enumerate(day['items']) if item['kind']=='job'}
 
 
-def clean_plan(conn, raw, original, state, start, week_id):
+def clean_plan(conn, raw, original, state, start, week_id, *, admin_transfers=()):
     from binflow_route_calendar import clients
     if not isinstance(raw,dict) or not isinstance(raw.get('days'),list) or len(raw['days'])!=7:
         raise ValueError('A schedule must contain all seven days.')
@@ -183,7 +186,7 @@ def clean_plan(conn, raw, original, state, start, week_id):
         expected=(date.fromisoformat(start)+timedelta(days=offset)).isoformat()
         if not isinstance(day,dict) or day.get('date')!=expected or not isinstance(day.get('items'),list):
             raise ValueError('Keep each day inside the selected week. Choose another week to plan it.')
-        if (state,expected) in locked:
+        if (state,expected) in locked and (state,expected) not in admin_transfers:
             signature=lambda d: (d.get('notes',''),[(i.get('id'),i.get('kind'),i.get('job_id'),i.get('profile_id'),i.get('time',''),i.get('notes','')) for i in d['items']])
             if signature(day)!=signature(old_days[expected]):
                 raise ValueError(f'{state} {expected} is completed and locked.')
@@ -247,20 +250,22 @@ def clean_plan(conn, raw, original, state, start, week_id):
     return check_changes(original,cleaned)
 
 
-def ensure_job_editable(conn, job):
-    if job['status']!='scheduled' or conn.execute('''SELECT 1 FROM bf_job_bins WHERE job_id=? AND
+def ensure_job_editable(conn, job, *, closed_source=False):
+    if job['status']!='scheduled' or job['driver_arrived_at'] or conn.execute('''SELECT 1 FROM bf_job_bins WHERE job_id=? AND
         (loaded_at IS NOT NULL OR delivered_at IS NOT NULL OR picked_up_at IS NOT NULL OR returned_at IS NOT NULL OR weighed_at IS NOT NULL)''',(job['id'],)).fetchone():
         raise ValueError('A job has started or finished. Its date, driver and order are locked; finish that run first.')
-    ensure_run_unstarted(conn,job['truck_id'],job['scheduled_date'])
+    if not closed_source:
+        ensure_run_unstarted(conn,job['truck_id'],job['scheduled_date'])
 
 
-def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, review, scope=None, extra_jobs=(), deferred_runs=None, *, calendar_move=False):
+def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, review, scope=None, extra_jobs=(), deferred_runs=None, *, calendar_move=False, admin_transfers=()):
     previous=job_positions(old);positions=job_positions(plan)
     assigned=conn.execute('SELECT * FROM bf_jobs WHERE schedule_week_id=?',(row['id'],)).fetchall()
     records={j['id']:j for j in assigned}
     for jid in set(positions)|set(previous)|set(extra_jobs):
         records[jid]=conn.execute('SELECT * FROM bf_jobs WHERE id=?',(jid,)).fetchone()
     changed_runs=set()
+    holds={r['job_id']:r['was_live'] for r in conn.execute('SELECT job_id,was_live FROM bf_calendar_holds')}
     for jid,job in records.items():
         new=positions.get(jid);prior=previous.get(jid)
         if scope and not any(scope[0]<=key<=scope[1] for key in
@@ -273,19 +278,38 @@ def sync_jobs(conn, old, plan, row, driver_id, publish, uid, actor, stamp, revie
         # A calendar edit must not republish or withdraw other bookings in the week.
         if new == prior and (calendar_move or job['status']=='cancelled'):
             continue
+        closed_source = (job['state'], job['scheduled_date']) in admin_transfers
+        closed_target = new and (job['state'], new[0]) in admin_transfers
+        # An insertion can shift plan indices. A closed run's historical order stays intact.
+        if closed_source and prior and new and prior[0]==new[0] and prior[2:]==new[2:]:
+            continue
+        # Republishing the surrounding week cannot release a job held on a closed day.
+        if jid in holds and not calendar_move:
+            if new!=prior:
+                raise ValueError('Use Move job on the calendar to transfer work off a locked day.')
+            continue
         # A separately released truck run stays released on a move within its draft week.
-        keep_live = (calendar_move and not publish and new and prior and job['schedule_live']
+        keep_live = (calendar_move and not publish and new and prior and holds.get(jid,job['schedule_live'])
                      and job['approval_status']=='approved' and job['driver_id'] is not None)
         # A no-op save must not disturb an active run, but any actual planning change is locked.
         changed = (new!=prior or (publish and (job['driver_id']!=driver_id or not job['schedule_live']))
                    or (not publish and job['schedule_live']) or (new is None))
         if changed:
-            ensure_job_editable(conn,job)
+            ensure_job_editable(conn,job,closed_source=closed_source)
             if job['truck_id']:
-                changed_runs.add((job['truck_id'],job['scheduled_date']))
-                if new and (publish or keep_live):
+                if not closed_source:
+                    changed_runs.add((job['truck_id'],job['scheduled_date']))
+                if new and not closed_target and (publish or keep_live):
                     ensure_run_unstarted(conn,job['truck_id'],new[0])
                     changed_runs.add((job['truck_id'],new[0]))
+        if closed_target:
+            # The booking belongs on the calendar, never on a returned truck's signed manifest.
+            conn.execute('INSERT OR IGNORE INTO bf_calendar_holds(job_id,was_live) VALUES(?,?)',(jid,job['schedule_live']))
+            conn.execute("""UPDATE bf_jobs SET schedule_week_id=?,schedule_live=0,scheduled_date=?,
+                run_order=?,scheduled_time=? WHERE id=?""",(row['id'],new[0],new[1],new[2],jid))
+            continue
+        if jid in holds:
+            conn.execute('DELETE FROM bf_calendar_holds WHERE job_id=?',(jid,))
         # Opening a gap or closing one around a moved job changes neighbouring
         # stop numbers only. Preserve those jobs' independent releases and dates.
         if calendar_move and prior and new and prior[0] == new[0] and prior[2:] == new[2:]:

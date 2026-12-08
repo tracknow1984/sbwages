@@ -235,6 +235,13 @@ def calendar_weeks_response(conn, editable=False):
         if editable:
             from binflow_calendar_bins import add_stop_bins
             add_stop_bins(conn, items)
+            held={r[0] for r in conn.execute('SELECT job_id FROM bf_calendar_holds')}
+            pending={r[0] for r in conn.execute("SELECT job_id FROM bf_stop_exceptions WHERE decision='pending'")}
+            for item in items:
+                if item.get('job_id') in held:
+                    item['detail']='Planning only · move to an open day to dispatch'
+                if item.get('job_id') in pending:
+                    item['can_rebook']=True
         return jsonify(weeks=weeks)
     except (ValueError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
@@ -359,11 +366,21 @@ def register_calendar_edit(app, db, require, now, actor):
                     conn.rollback()
                     return jsonify(error='This calendar changed in another session. Reload before saving; no moves were applied.'), 409
                 rows[identity], original[identity], plans[identity] = row, plan, copy.deepcopy(plan)
-            from binflow_stop_exceptions import ensure_day_open
+            from binflow_stop_exceptions import closeouts
+            locked = {}
+            for identity in affected:
+                region, first = identity.split(':')
+                locked.update(closeouts(conn,first,(checked_day(first)+timedelta(days=6)).isoformat(),region))
+            admin_transfers = set()
             cancellations = []
             for operation in operations:
-                ensure_day_open(conn,operation['state'],operation['source'])
-                ensure_day_open(conn,operation['state'],operation['target'])
+                for field in ('source','target'):
+                    day_key = (operation['state'],operation[field])
+                    if day_key in locked:
+                        if (g.user['role']!='admin' or operation['kind'] not in ('item','move_day','day')
+                                or operation['source']==operation['target']):
+                            raise ValueError('This day is completed and locked. Only admins can transfer outstanding jobs.')
+                        admin_transfers.add(day_key)
                 removed = apply_move(plans, operation)
                 if removed:
                     cancellations.append((removed, operation))
@@ -381,9 +398,10 @@ def register_calendar_edit(app, db, require, now, actor):
             records, changed_runs = {}, set()
             for jid in transfers:
                 job = conn.execute('SELECT * FROM bf_jobs WHERE id=?', (jid,)).fetchone()
-                ensure_job_editable(conn, job)
+                closed_source = (job['state'],job['scheduled_date']) in admin_transfers
+                ensure_job_editable(conn, job, closed_source=closed_source)
                 records[jid] = job
-                if job['truck_id']:
+                if job['truck_id'] and not closed_source:
                     changed_runs.add((job['truck_id'], job['scheduled_date']))
                 conn.execute('UPDATE bf_jobs SET schedule_week_id=NULL WHERE id=?', (jid,))
 
@@ -404,7 +422,7 @@ def register_calendar_edit(app, db, require, now, actor):
                         # including when the surrounding week is a draft or has never been saved.
                         continue
                 plans[identity] = clean_plan(conn, plans[identity], original[identity], state, start,
-                                             row['id'] if row else None)
+                                             row['id'] if row else None, admin_transfers=admin_transfers)
                 if row and row['status'] == 'published' and row['driver_id'] not in {u['id'] for u in drivers(conn, state)}:
                     raise ValueError(f'Open Calendar options in the calendar to update the assigned {state} driver before saving.')
 
@@ -423,8 +441,11 @@ def register_calendar_edit(app, db, require, now, actor):
                 publish = row['status'] == 'published'
                 if identity not in order_weeks:
                     sync_jobs(conn, previous, plan, row, row['driver_id'], publish, uid, actor(), stamp,
-                              app.extensions['bf_review_allocation'], deferred_runs=changed_runs, calendar_move=True)
+                              app.extensions['bf_review_allocation'], deferred_runs=changed_runs, calendar_move=True,
+                              admin_transfers=admin_transfers)
                 label = 'Calendar moves saved and republished' if publish else 'Calendar moves saved as draft'
+                if admin_transfers:
+                    label = 'Admin transferred work across a locked day'
                 if identity in order_weeks:
                     label = 'Same-day stop order saved by admin'
                 write_week_revision(conn, row, state, start, plan, label, uid, stamp)
@@ -444,6 +465,8 @@ def register_calendar_edit(app, db, require, now, actor):
                 action = {'day':'Days swapped', 'move_day':'Day moved', 'item':'Job moved'}[op['kind']]
                 target = rows[key(op['state'], op['target'])]
                 status = 'Published schedule updated.' if target and target['status'] == 'published' else 'Destination week is a draft. Approve it to publish the schedule.'
+                if (op['state'],op['target']) in admin_transfers:
+                    status = 'Saved to the locked day for planning only. The finished run stays closed.'
                 return jsonify(message=f"{action}. {op['state']} · {checked_day(op['target']):%a %d %b %Y}. {status}")
             return jsonify(message='Calendar changes saved. Published weeks updated. Draft weeks still need approval.')
         except (ValueError, TypeError, sqlite3.IntegrityError) as exc:

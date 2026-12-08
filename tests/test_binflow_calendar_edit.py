@@ -221,6 +221,61 @@ class CalendarEditTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT status,driver_id FROM bf_schedule_weeks WHERE week_start='2026-11-02'"),[dict(status='draft',driver_id=None)])
         self.as_user(driver);self.assertNotIn(b'Job / allocation',self.client.get('/binflow/driver/my-day?summary=1&date=2026-11-03').data)
 
+    def test_admin_transfers_into_returned_day_and_back_without_reopening_the_run(self):
+        driver=self.user()
+        p=self.prepare_job()
+        self.job(deliver=[2],site=4,legacy=False)
+        self.post('/binflow/pickups/2/truck',dict(truck_id=1))
+        p['days'][4]['items']=[dict(id='job-2',kind='job',job_id=2,time='08:00',notes='')]
+        self.assertEqual(self.save(p,action='approve',driver=driver).status_code,200)
+        source,target='2026-10-27','2026-10-30'
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_jobs SET status='complete',pod_signed_at='signed' WHERE id=2")
+            conn.execute("UPDATE bf_runs SET departed_at='started',returned_at='finished',accepted_at='signed',accepted_manifest='unchanged' WHERE truck_id=1 AND run_date=?",(target,))
+        run=self.rows("SELECT * FROM bf_runs WHERE truck_id=1 AND run_date=?",(target,))
+        self.assertTrue(run)
+        history=self.rows('SELECT * FROM bf_jobs WHERE id=2')
+        before=self.rows('SELECT * FROM bf_job_bins')
+        self.assertIn(target,self.data().json['weeks'][0]['closed'])
+        into=self.move(source,target,'item',item_id='job-1',before='job-2')
+        manager=self.user('Manager',role='manager')
+        self.as_user(manager)
+        blocked=self.calendar_save([into])
+        self.assertEqual(blocked.status_code,400)
+        self.assertIn('locked',blocked.json['error'])
+        self.post('/logout');self.login()
+        moved=self.calendar_save([into])
+        self.assertEqual(moved.status_code,200,moved.json)
+        self.assertIn('planning only',moved.json['message'])
+        self.assertEqual(self.rows('SELECT scheduled_date,schedule_live FROM bf_jobs WHERE id=1'),
+                         [dict(scheduled_date=target,schedule_live=0)])
+        self.assertIn(target,self.data().json['weeks'][0]['closed'])
+        bad=self.calendar_save([self.move(target,source,'item',item_id='job-2')])
+        self.assertEqual(bad.status_code,400,bad.json)
+        back=self.calendar_save([self.move(target,source,'item',item_id='job-1')])
+        self.assertEqual(back.status_code,200,back.json)
+        self.assertEqual(self.rows('SELECT scheduled_date,schedule_live FROM bf_jobs WHERE id=1'),
+                         [dict(scheduled_date=source,schedule_live=1)])
+        self.assertEqual(history,self.rows('SELECT * FROM bf_jobs WHERE id=2'))
+        self.assertEqual(run,self.rows("SELECT * FROM bf_runs WHERE truck_id=1 AND run_date=?",(target,)))
+        self.assertEqual(before,self.rows('SELECT * FROM bf_job_bins'))
+        self.assertFalse(self.rows('SELECT * FROM bf_calendar_holds'))
+
+    def test_manual_closed_day_cross_week_preserves_existing_closure(self):
+        driver=self.user();p=self.prepare_job()
+        self.assertEqual(self.save(p,action='approve',driver=driver).status_code,200)
+        with self.connection() as conn:
+            conn.execute("""INSERT INTO bf_manual_day_closures VALUES('QLD','2026-11-03','closed',?,'test','{}')""",(driver,))
+        result=self.calendar_save([self.move('2026-10-27','2026-11-03','move_day')])
+        self.assertEqual(result.status_code,200,result.json)
+        day=self.data().json['weeks'][1]['plan']['days'][1]
+        item=next(i for i in day['items'] if i.get('job_id')==1)
+        self.assertIn('Planning only',item['detail'])
+        result=self.calendar_save([self.move('2026-11-03','2026-10-27','item',item_id=item['id'])])
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(self.rows("SELECT closed_at FROM bf_manual_day_closures"),[dict(closed_at='closed')])
+        self.assertEqual(self.rows("SELECT scheduled_date FROM bf_jobs WHERE id=1"),[dict(scheduled_date='2026-10-27')])
+
     def test_started_job_and_stale_tokens_roll_back_both_weeks(self):
         driver=self.user();p=self.prepare_job();self.save(p,action='approve',driver=driver)
         tokens={w['key']:w['token'] for w in self.data().json['weeks']}

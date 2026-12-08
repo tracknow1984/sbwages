@@ -3,6 +3,7 @@
   const root = document.querySelector('[data-calendar-editor], [data-calendar-readonly]');
   if (!root) return;
   const editable = root.hasAttribute('data-calendar-editor');
+  const adminTransfers = editable && root.hasAttribute('data-admin-transfers');
   let opener = null;
   const panel = document.getElementById('calendar-expanded-day');
   const moveDialog = document.getElementById('calendar-stop-move');
@@ -82,7 +83,8 @@
   }
   function apply(op) {
     const a = dayAt(op.state,op.source), b = dayAt(op.state,op.target);
-    if (lockedDay(op.state,op.source) || lockedDay(op.state,op.target)) throw Error('This day is completed and locked. Choose another date.');
+    if ((lockedDay(op.state,op.source) || lockedDay(op.state,op.target)) &&
+        (!adminTransfers || op.source===op.target)) throw Error('This day is completed and locked. Choose another date.');
     if (!a || !b) throw Error('Load both dates before moving work.');
     const crossWeek = monday(op.source) !== monday(op.target);
     if (op.kind === 'day') {
@@ -169,13 +171,13 @@
       if (day.items.length > 3) preview.append(el('small', '+' + (day.items.length - 3) + ' more'));
       card.append(preview);
       if(pending.length){card.classList.add('needs-attention');card.append(el('span',pending.length+' fixed visits need arrangement','bf-cal-event-warning'));}
-      if(editable && !lockedDay(week.state,day.date)) {
+      if(editable && (adminTransfers || !lockedDay(week.state,day.date))) {
         if(day.items.some(item=>item.kind!=='baling' && movable(item))){
           const move=el('button',root.dataset.state?'Move a job':'Move a job · '+week.state,'secondary bf-move-one');
           move.type='button';move.dataset.state=week.state;move.dataset.moveOne=day.date;
           move.setAttribute('aria-haspopup','dialog');list.append(move);
         }
-        if(day.items.length && !day.baling_reserved)list.append(grip(week.state,day.date));
+        if(day.items.length && !day.baling_reserved && !lockedDay(week.state,day.date))list.append(grip(week.state,day.date));
       }
       list.append(card);
     }
@@ -254,15 +256,17 @@
     const locked=lockedDay(state,date);
     if(editable) {
       panel.querySelector('[data-whole-day-target]').value=date;
-      panel.querySelector('[data-whole-day-move]').hidden=locked;
+      panel.querySelector('[data-whole-day-move]').hidden=locked && (!adminTransfers || !day.items.every(movable));
       panel.querySelectorAll('[data-day-action]').forEach(control=>control.disabled=locked);
-      if(locked) panel.querySelector('[data-expanded-status]').textContent='Completed · Day locked';
+      if(locked) panel.querySelector('[data-expanded-status]').textContent=adminTransfers
+        ? 'Day locked · Admin can transfer outstanding jobs. Work moved here stays off the finished run.'
+        : 'Completed · Day locked';
     }
     panel.querySelector('[data-expanded-notes]').textContent=day.notes||'';
     const list=panel.querySelector('[data-expanded-stops]');list.replaceChildren();
     day.items.forEach((item,n)=>{
       const card=el('article',undefined,'bf-expanded-stop');card.dataset.stopId=item.id;card.dataset.recordText='';
-      if (editable && !locked && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
+      if (editable && (!locked || adminTransfers) && movable(item) && !(day.baling_reserved && item.kind==='baling')) card.append(grip(state,date,item));
       const heading=el('small','Stop '+(n+1)+(item.time?' · '+item.time:''));
       if(item.job_id)heading.append(resultBadge(item));
       const title=el('strong',stopTitle(item));
@@ -278,7 +282,17 @@
       if(item.kind!=='visit' || !item.bin_lines)card.append(el('p',item.detail));
       if(item.notes)card.append(el('p',item.notes));
       list.append(card);
-      if (!editable || locked || (day.baling_reserved && item.kind==='baling')) return;
+      if (!editable || (day.baling_reserved && item.kind==='baling')) return;
+      if (item.calendar_outcome==='cancelled' && item.can_rebook) {
+        const link=el('a','Reschedule cancelled job','button secondary');
+        link.href='/binflow/cancelled-jobs?state='+state+'#cancelled-'+item.job_id;
+        card.append(link);
+      }
+      if (!movable(item)) return;
+      if (locked) {
+        if (adminTransfers) card.append(button('Move job',()=>openMove(state,date,item.id),'primary'));
+        return;
+      }
       const actions=el('div',undefined,'bf-expanded-stop-actions');
       if(item.kind==='visit'){
         card.append(el('p','Needs bin allocation before this stop can be scanned.','bf-note'));
@@ -310,7 +324,7 @@
     for(const pending of outstanding(week,date))loads.append(el('p',pending.title+' · Needs arrangement: '+pending.reason,'bf-note'));
   }
   function movable(item) {
-    return item.kind!=='job' || item.status==='scheduled';
+    return item.kind!=='job' || (!item.calendar_outcome && item.status==='scheduled');
   }
   async function openMove(state,source,item_id) {
     if(saving||actionPending)return;
@@ -318,7 +332,7 @@
     actionPending=true;changed();
     try {
       await ensure(state,source);
-      if(lockedDay(state,source))throw Error('This day is completed and locked.');
+      if(!adminTransfers && lockedDay(state,source))throw Error('This day is completed and locked.');
       const day=dayAt(state,source);
       const choices=day.items.flatMap((item,n)=>movable(item) && (item.kind!=='baling' || item.id===item_id && !day.baling_reserved)
         ? [new Option([n+1,item.calendar_reference,item.calendar_label||item.title].filter(Boolean).join(' · '),item.id)] : []);
@@ -355,7 +369,7 @@
       await ensure(state,target);
       if(version!==positionRequest)return;
       const day=dayAt(state,target),sameDay=source===target;
-      if(lockedDay(state,target))throw Error('This day is completed and locked. Choose another date.');
+      if(lockedDay(state,target) && (!adminTransfers || sameDay))throw Error('Choose a different date to transfer this job.');
       if(!sameDay && day.baling_reserved)throw Error('Wednesday is reserved for warehouse baling. Choose another date.');
       const others=day.items.filter(i=>!sameDay || i.id!==selected);
       position.replaceChildren(...others.map((i,n)=>new Option((n+1)+' · Before '+stopTitle(i),i.id)),
@@ -364,7 +378,10 @@
       position.dataset.ready=target;submit.disabled=false;
       const week=weeks.get(identity(state,target));
       const destination=dateLabel(target)+' '+target.slice(0,4)+' · ';
-      if(week.status==='published'){
+      if(lockedDay(state,target)){
+        status.textContent=destination+'Admin transfer to a locked day. Saved for planning only. The finished run stays closed.';
+        submit.textContent='Move to locked day';
+      }else if(week.status==='published'){
         status.textContent=destination+'Published week. Saving updates the run for '+(week.driver||'the assigned driver')+' immediately.';
         if(weeks.get(identity(state,source)).status!=='published')submit.textContent='Move and publish';
       }else status.textContent=destination+'Only the selected job moves. The week stays in draft.';

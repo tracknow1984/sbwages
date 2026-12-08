@@ -94,6 +94,24 @@ class StopExceptionTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT COUNT(*) AS n FROM bf_events WHERE bin_id=4 AND event IN ('Empty bin scanned to client','Unused replacement taken back onto truck')"),
                          [dict(n=2)])
 
+    def test_driver_reschedules_only_the_unscanned_balance_and_rejects_a_closed_destination(self):
+        self.depart(['BF000003','BF000004'])
+        self.action('client-arrival',job_id=2)
+        self.assertTrue(self.scan('deliver','BF000003').json['ok'])
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("""INSERT INTO bf_manual_day_closures VALUES('QLD','2026-10-21','closed',?,'office','{}')""",(self.uid,))
+        self.action('cancel-stop',job_id=1,decision='reschedule',new_date='2026-10-22',reason='Wrong job')
+        self.action('cancel-stop',job_id=2,decision='reschedule',new_date='2026-10-21',reason='Already closed')
+        self.assertFalse(self.rows('SELECT * FROM bf_stop_exceptions'))
+        self.assertEqual(self.stage(),'deliver')
+        self.action('cancel-stop',job_id=2,decision='reschedule',new_date='2026-10-22',reason='Client closed')
+        replacement=self.rows('SELECT replacement_id FROM bf_stop_exceptions WHERE original_id=2')[0]['replacement_id']
+        self.assertEqual(self.rows('SELECT bin_code FROM bf_job_bins WHERE job_id=2'),[dict(bin_code='BF000003')])
+        rest=self.rows('SELECT bin_code FROM bf_job_bins WHERE job_id=?',(replacement,))
+        self.assertEqual(len(rest),3)
+        self.assertNotIn(dict(bin_code='BF000003'),rest)
+        self.assertEqual(len(self.rows('SELECT * FROM bf_unused_returns')),1)
+
     def test_all_stops_cancelled_still_requires_both_empty_receipts(self):
         self.depart(['BF000003','BF000004'])
         self.action('cancel-stop',job_id=2,reason='Closed all day')

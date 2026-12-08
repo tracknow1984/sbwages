@@ -46,6 +46,33 @@ class RolloutScanTests(unittest.TestCase):
         self.start();self.accept_overview();self.choose();self.simple_prestart()
         self.assertEqual(self.stage(),'load')
 
+    def test_driver_moves_current_to_end_and_reschedules_upcoming_rollout(self):
+        self.prepare_run()
+        for code in ['BF000005','BF000006','BF000007']:
+            self.assertTrue(self.scan('load',code).json['ok'])
+        page=self.action('depart')
+        self.assertIn('Reschedule job',page.text)
+        self.assertIn('Return to current stop later today',page.text)
+        self.action('cancel-stop',job_id=3,decision='later',reason='Loading dock occupied')
+        self.assertEqual(self.rows("SELECT id FROM bf_jobs WHERE status='scheduled' AND truck_id=1 ORDER BY run_order,id"),
+                         [dict(id=4),dict(id=3)])
+        self.assertEqual(self.stage(),'navigate')
+        self.action('cancel-stop',job_id=3,decision='reschedule',new_date=RUN_DATE,reason='Closed')
+        self.assertFalse(self.rows('SELECT * FROM bf_stop_exceptions WHERE job_id=3'))
+        self.assertEqual(self.rows('SELECT status FROM bf_jobs WHERE id=3'),[dict(status='scheduled')])
+        args=dict(job_id=3,decision='reschedule',new_date='2026-11-03',reason='Client requested another day')
+        response=self.action('cancel-stop',**args)
+        self.assertIn('pending office approval',response.text)
+        self.action('cancel-stop',**args)
+        self.assertEqual(self.rows("""SELECT e.decision,j.approval_status,j.scheduled_date,j.schedule_live
+            FROM bf_stop_exceptions e JOIN bf_jobs j ON j.id=e.replacement_id WHERE e.job_id=3"""),
+            [dict(decision='rescheduled',approval_status='pending',scheduled_date='2026-11-03',schedule_live=0)])
+        self.assertEqual(len(self.rows('SELECT * FROM bf_rollout_slots WHERE job_id>4')),2)
+        week=self.rows("SELECT plan_json FROM bf_schedule_weeks WHERE state='QLD' AND week_start='2026-11-02'")[0]
+        self.assertEqual(sum(i.get('job_id')==5 for i in json.loads(week['plan_json'])['days'][1]['items']),1)
+        self.assertEqual(self.stage(),'navigate')
+        self.assertEqual(len(self.rows('SELECT * FROM bf_bins WHERE truck_id=1')),3)
+
     def test_driver_signs_own_rollout_before_finish(self):
         from datetime import timedelta
         import re

@@ -46,7 +46,7 @@
 {% if stage in ('deliver','collect') and current_rows|selectattr('direction','equalto','collect')|rejectattr('picked_up_at')|list %}
 <a class="button secondary bf-next" href="{{ url_for('bf_run',truck_id=truck.id,date=run_date,review='skip',stop=current.id) }}">Skip one bin</a>
 {% endif %}
-{% if stage in ('navigate','deliver','collect','handover') and current_rows|rejectattr('delivered_at')|rejectattr('picked_up_at')|list %}{% include 'binflow/cancel_stop.html' %}{% endif %}
+{% if current and stage in ('load','ready','navigate','deliver','collect','handover') %}{% include 'binflow/cancel_stop.html' %}{% endif %}
 {% include 'binflow/run_photo_links.html' %}
 {% if action and action != 'deliver' and not driver_demo %}<div data-driver-stock>{% include 'binflow/run_bins.html' %}</div>{% endif %}
 {% if jobs %}<details class="bf-panel bf-pad bf-secondary-details"><summary>{{ icon('pod') }} Today’s stops <span>{{ completed_stops }} / {{ jobs|length }}</span></summary><ol class="bf-run-stops">{% for job in jobs %}<li><strong>{{ job.client_name }}</strong><span>{{ job.site_name }} · {{ 'Completed' if job.collected_at else 'Current stop' if current and current.id==job.id and run.departed_at else 'Upcoming' }}</span>{% if not driver_demo and job.collected_at and not job.pod_signed_at and rows|selectattr('job_id','equalto',job.id)|selectattr('delivered_at')|list %}<a href="{{ url_for('bf_delivery_photos',job_id=job.id) }}">Drop-off photos</a>{% endif %}{% if job.pod_signed_at and not job.pod_deleted_at %}<a href="{{ url_for('bf_pod',job_id=job.id) }}">View POD</a>{% endif %}</li>{% endfor %}</ol></details>{% endif %}

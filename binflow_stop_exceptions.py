@@ -48,11 +48,14 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
     from binflow_journey import complete_scanned_client
     if not reason or len(reason)>500:
         raise ValueError('Give a reason for cancelling this stop (up to 500 characters).')
-    job = data['current']
-    if (not job or job['id']!=job_id or data['stage'] not in ('navigate','deliver','collect','handover')
-            or not data['clock_ready'] or not data['acceptance_ok'] or not data['run']['departed_at']):
+    job = next((j for j in data['jobs'] if j['id']==job_id and j['status']=='scheduled'),None)
+    if (not job or data['stage'] not in ('load','ready','navigate','deliver','collect','handover')
+            or not data['clock_ready'] or not data['acceptance_ok'] or data['run']['returned_at']
+            or (data['run']['accepted_by'] and data['run']['accepted_by']!=user['id'])):
         raise ValueError('This stop has changed. Refresh your driver day.')
-    rows = data['current_rows']
+    rows = data['current_rows'] if job_id==data['current']['id'] else [r for r in data['rows'] if r['job_id']==job_id]
+    if not data['run']['departed_at'] and any(r['loaded_at'] for r in rows):
+        raise ValueError('Unload this stop’s empties before cancelling at the depot. After departure unused bins come back with the run.')
     missed = [i for i in rows if not (i['delivered_at'] if i['direction']=='deliver' else i['picked_up_at'])]
     if not missed:
         raise ValueError('All movements are recorded. Finish the client handover.')
@@ -94,6 +97,68 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
         # Preserve the original signed manifest in acceptance history. The active route now omits the missed work.
         conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?',
                      (manifest(conn,job['truck_id'],job['scheduled_date'])[2],job['truck_id'],job['scheduled_date']))
+
+
+    return exc_id
+
+
+def driver_change_stop(conn, data, form, user, who, stamp):
+    job_id=form.get('job_id',type=int)
+    reason=form.get('reason','').strip()
+    action=form.get('decision','cancel')
+    if action not in ('cancel','reschedule','later'):
+        raise ValueError('Choose cancel, return later or reschedule.')
+    if action=='later':
+        return retry_later(conn,data,job_id,reason,user['id'],who,stamp)
+    exc_id=report_stop(conn,data,job_id,reason,user,who,stamp)
+    if action=='cancel':
+        return 'Stop sent to operations. Return any unused empties to the depot.'
+    # The cancellation and its replacement commit together. Invalid dates or stock
+    # conflicts leave the original stop, scanned bins and acceptance untouched.
+    source=conn.execute('SELECT * FROM bf_jobs WHERE id=?',(exc_id,)).fetchone()
+    replacement=rebook(conn,source,form.get('new_date'),user['id'],who,stamp)
+    conn.execute("""UPDATE bf_stop_exceptions SET decision='rescheduled',reviewed_at=?,reviewed_by=?,replacement_id=?
+        WHERE job_id=?""",(stamp,who,replacement,exc_id))
+    code=conn.execute('SELECT code FROM bf_jobs WHERE id=?',(replacement,)).fetchone()[0]
+    allocation_history(conn,exc_id,'Driver rescheduled stop',who,user['id'],stamp,code+' · '+form['new_date'])
+    return f"{code} rescheduled for {form['new_date']} pending office approval. Return unused empties to the depot."
+
+
+def retry_later(conn,data,job_id,reason,uid,who,stamp):
+    from binflow_acceptance import manifest
+    from binflow_schedule import saved_week, monday
+    from binflow_calendar_edit import write_week_revision
+    current=data['current']
+    pending=[j for j in data['jobs'] if j['status']=='scheduled']
+    if (not current or current['id']!=job_id or len(pending)<2 or data['stage'] not in ('navigate','deliver','collect')
+            or not data['clock_ready'] or not data['acceptance_ok'] or not data['run']['departed_at']
+            or data['run']['returned_at'] or (data['run']['accepted_by'] and data['run']['accepted_by']!=uid)):
+        raise ValueError('Choose the current stop with another stop still to visit.')
+    if not reason or len(reason)>500:
+        raise ValueError('Give a reason for returning later today.')
+    if any(r['picked_up_at'] or r['delivered_at'] for r in data['current_rows']):
+        raise ValueError('Scans have started. Finish the exchange or reschedule the outstanding bins for another date.')
+    truck,day,state=current['truck_id'],current['scheduled_date'],current['state']
+    # Keep the same docket, truck load and reservations, changing sequence only.
+    position=max(j['run_order'] or 0 for j in data['jobs'])+1
+    conn.execute('UPDATE bf_jobs SET run_order=? WHERE id=?',(position,job_id))
+    week=saved_week(conn,state,monday(day))
+    if week:
+        plan=json.loads(week['plan_json'])
+        block=next(d for d in plan['days'] if d['date']==day)
+        item=next((i for i in block['items'] if i.get('job_id')==job_id),None)
+        if item:
+            block['items'].remove(item)
+            block['items'].append(item)
+            block['estimate_valid']=False
+            write_week_revision(conn,week,state,week['week_start'],plan,'Driver moved stop to end of run',uid,stamp)
+    if data['run']['accepted_at']:
+        latest=manifest(conn,truck,day)[2]
+        conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?',(latest,truck,day))
+        conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,notes,created_at)
+            VALUES(?,?,?,?,?,?,?,?)""",(truck,day,'Driver moved stop to end of run',uid,who,latest,reason,stamp))
+    allocation_history(conn,job_id,'Driver returning later today',who,uid,stamp,reason)
+    return 'Moved to the end of today’s run. Keep the bins on the truck.'
 
 
 def skip_pickup(conn, data, form, user, who, stamp, event):
@@ -179,7 +244,8 @@ def receive_empty(conn, item_id, who, stamp, event):
 def closeouts(conn, first, last, state='', test=False):
     # A training truck can neither lock nor reopen the real state calendar.
     rows=conn.execute("""SELECT j.state,j.scheduled_date,j.status,j.approval_status,j.site_id,
-            j.truck_id,r.departed_at,r.returned_at,j.pod_signed_at,j.pod_deleted_at,e.job_id AS missed
+            j.truck_id,r.departed_at,r.returned_at,j.pod_signed_at,j.pod_deleted_at,e.job_id AS missed,
+            (j.schedule_live=0 AND EXISTS(SELECT 1 FROM bf_calendar_holds h WHERE h.job_id=j.id)) AS held
         FROM bf_jobs j LEFT JOIN bf_runs r ON r.truck_id=j.truck_id AND r.run_date=j.scheduled_date
         LEFT JOIN bf_stop_exceptions e ON e.job_id=j.id
         WHERE j.scheduled_date BETWEEN ? AND ? AND (?='' OR j.state=?)
@@ -190,7 +256,7 @@ def closeouts(conn, first, last, state='', test=False):
         key=(row['state'],row['scheduled_date'])
         day=result.setdefault(key,dict(locked=True,worked=False,pods=0,sites=set()))
         day['sites'].add(row['site_id'])
-        terminal = row['status'] in ('received','complete','cancelled')
+        terminal = row['held'] or row['status'] in ('received','complete','cancelled')
         if row['departed_at'] and not row['returned_at']:
             terminal=False
         day['locked'] &= terminal
@@ -232,7 +298,7 @@ def rebook(conn, source, new_date, uid, who, stamp):
     require_active_site(conn,source['site_id'])
     from binflow_runs import valid_date
     from binflow_requirements import site_plan
-    from binflow_schedule import saved_week,monday,job_item
+    from binflow_schedule import get_plan,saved_week,monday,job_item
     new_date=valid_date(new_date)
     from binflow_calendar_limits import ensure_collection_day
     ensure_collection_day(new_date)
@@ -296,20 +362,21 @@ def rebook(conn, source, new_date, uid, who, stamp):
         conn.execute("UPDATE bf_collection_requests SET job_id=?,review_state='pending',updated_at=? WHERE id=?",(jid,stamp,req['id']))
         request_history(conn,req['id'],'Rescheduled after missed stop',who,stamp)
     allocation_history(conn,jid,'Replacement allocation awaiting approval',who,uid,stamp,'Original docket '+source['code'])
-    week=saved_week(conn,source['state'],monday(new_date))
-    if week and not test:
-        plan=json.loads(week['plan_json'])
+    from binflow_route_calendar import START
+    from binflow_calendar_edit import write_week_revision
+    start=monday(new_date)
+    week=saved_week(conn,source['state'],start)
+    if not test and (week or start>=START.isoformat()):
+        # Include the pending replacement even when nobody has yet opened that week.
+        plan=json.loads(week['plan_json']) if week else get_plan(conn,source['state'],start)[1]
         day=next(d for d in plan['days'] if d['date']==new_date)
-        day['items']=[i for i in day['items'] if not(i['kind']=='visit' and i.get('site_id')==source['site_id'])]
+        day['items']=[i for i in day['items'] if i.get('job_id')!=jid and
+                      not (i['kind']=='visit' and i.get('site_id')==source['site_id'])]
         day['items'].append(job_item(conn.execute('SELECT * FROM bf_jobs WHERE id=?',(jid,)).fetchone()))
         day['estimate_valid']=False
+        write_week_revision(conn,week,source['state'],start,plan,'Replacement stop added for approval',uid,stamp)
+        week=week or saved_week(conn,source['state'],start)
         conn.execute('UPDATE bf_jobs SET schedule_week_id=? WHERE id=?',(week['id'],jid))
-        rev=week['revision']+1
-        conn.execute('UPDATE bf_schedule_weeks SET plan_json=?,revision=?,updated_at=?,updated_by=? WHERE id=?',
-                     (json.dumps(plan),rev,stamp,uid,week['id']))
-        snapshot=dict(plan=plan,state=source['state'],week=week['week_start'],driver_id=week['driver_id'],status=week['status'])
-        conn.execute('INSERT INTO bf_schedule_history(week_id,revision,action,actor_id,created_at,snapshot) VALUES(?,?,?,?,?,?)',
-                     (week['id'],rev,'Replacement stop added for approval',uid,stamp,json.dumps(snapshot)))
     return jid
 
 
