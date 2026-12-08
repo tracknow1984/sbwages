@@ -525,6 +525,15 @@ def register(app, db, access, require, render, client_access, now, actor):
         return invoice_locked(bid) or db().execute(
             'SELECT 1 FROM bf_transfer_pods WHERE booking_id=? AND signed_at IS NOT NULL',(bid,)).fetchone()
 
+    def team_job_lock(row, manifest):
+        if row['cancelled_at']:
+            return 'This job has been deleted from the active calendar.'
+        if protected(row['id']):
+            return 'This job has a signed POD or an invoice. Contact SB Empire to correct it.'
+        if not can_move_dates(row,manifest) or manifest=='loading':
+            return 'Work has started on this job. Contact SB Empire to change or cancel it.'
+        return None
+
     def replacement(bid):
         return db().execute('SELECT replacement_id FROM bf_reissued_bookings WHERE original_id=?',(bid,)).fetchone()
 
@@ -548,6 +557,7 @@ def register(app, db, access, require, render, client_access, now, actor):
         return form_page(True,reissue=source)
 
     def form_page(external, row=None, reissue=None):
+        team_edit = bool(external and row and team_access())
         values = dict(row) if row else dict(job_type='internal',handling='bulk' if external else 'scanned',client_name=g.bf_client['name'] if external else '')
         if reissue:
             values=dict(reissue)
@@ -590,7 +600,7 @@ def register(app, db, access, require, render, client_access, now, actor):
             if row and row['vehicle']=='RIGID' and row['rigid_hours_units'] is None:
                 legacy_route = (PLACES[row['origin']][1],PLACES[row['destination']][1])
             hourly, bps = freight.rigid_terms(db(), aid, previous_terms)
-            return page('interstate_form',external,reissue=reissue,values=values,key=key,row=row,error=error,rates=rate_card(db()),
+            return page('interstate_form',external,team_edit=team_edit,reissue=reissue,values=values,key=key,row=row,error=error,rates=rate_card(db()),
                         hourly=hourly,bps=bps,minimum=freight.MIN_RIGID_HOURS,
                         booking_vehicles=('RIGID', *freight.MATRIX_VEHICLES),
                         legacy_route=legacy_route,billing_name=billing_name,payers=payers,payer_id=aid,
@@ -609,7 +619,7 @@ def register(app, db, access, require, render, client_access, now, actor):
             try:
                 data = parse_booking(values,client=external,previous=row,billing_name=billing_name)
                 if not sbtx.is_sbtx():
-                    if not external or row is None:
+                    if not external or row is None or team_edit:
                         clock = values.get('pickup_time',row['pickup_time'] if row else '').strip()
                         if clock and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',clock):
                             raise ValueError('Enter a valid local pickup time.')
@@ -648,10 +658,21 @@ def register(app, db, access, require, render, client_access, now, actor):
                     manifest = current_manifest(row['id'])
                     if current['cancelled_at'] or has_delivered(current,manifest) or values.get('version',type=int)!=current['version']:
                         raise ValueError('The load changed or is closed. Reopen it before editing.')
-                    if external and not sbtx.is_sbtx() and booking_notice(current,now(),pending_change(row['id']))['late']:
-                        abort(409,'Booking details require at least 24 hours before pickup.')
-                    if external and (current['locked_at'] and current['origin'] or pending_change(row['id'])):
-                        abort(409)
+                    if team_edit:
+                        blocked=team_job_lock(current,manifest['status'] if manifest else None)
+                        if blocked:
+                            abort(409,blocked)
+                        # Only the office can change how goods are accounted for.
+                        data['handling']=current['handling']
+                        if not any(current[k]!=v for k,v in data.items()):
+                            conn.rollback()
+                            return redirect(details_url(row['id'],True))
+                        data.update(locked_at=None,locked_by=None,email_status='pending',email_attempt_at=None)
+                    elif external:
+                        if not sbtx.is_sbtx() and booking_notice(current,now(),pending_change(row['id']))['late']:
+                            abort(409,'Booking details require at least 24 hours before pickup.')
+                        if (current['locked_at'] and current['origin']) or pending_change(row['id']):
+                            abort(409)
                     if sbtx.is_sbtx() and not current['origin']:
                         data.update(locked_at=None, locked_by=None, email_status='pending', email_attempt_at=None)
                     if not external:
@@ -672,7 +693,11 @@ def register(app, db, access, require, render, client_access, now, actor):
                     assignments = ','.join(f'{field}=?' for field in data)
                     conn.execute(f'UPDATE bf_interstate_bookings SET {assignments},version=version+1 WHERE id=?',
                                  (*data.values(),row['id']))
-                    if not external:
+                    if team_edit:
+                        record_change(current,'Modified','Client updated the transfer request. Awaiting confirmation.',
+                                      g.bf_client['username'])
+                        dispatch.update_previous(conn,booking(row['id']),'On hold',now())
+                    elif not external:
                         record_change(current,'Modified',reason)
                         updated = booking(row['id'])
                         dispatch.update_previous(conn,updated,'Updated' if updated['locked_at'] else 'On hold',now())
@@ -697,7 +722,7 @@ def register(app, db, access, require, render, client_access, now, actor):
                             conn.execute('INSERT INTO bf_reissued_bookings VALUES(?,?,?,?)',(reissue['id'],bid,now(),username))
                             record_change(reissue,'Reissued',f'Replaced by IT-{bid:06d}',username,supersede=False)
                 conn.commit()
-                if row and not external:
+                if row and (not external or team_edit):
                     dispatch.deliver_mail(conn,bid,app.config,now())
                 return redirect(details_url(bid,external))
             except ValueError as error:
@@ -722,6 +747,12 @@ def register(app, db, access, require, render, client_access, now, actor):
     @client_access
     def bf_client_interstate_edit(bid):
         row=booking(bid,True)
+        if team_access():
+            manifest=current_manifest(bid)
+            blocked=team_job_lock(row,manifest['status'] if manifest else None)
+            if blocked:
+                abort(409,blocked)
+            return form_page(True,row)
         if not sbtx.is_sbtx() and booking_notice(row,now(),pending_change(bid))['late']:
             abort(409,'Booking details require at least 24 hours before pickup.')
         if row['cancelled_at'] or (row['locked_at'] and row['origin']) or pending_change(bid):
@@ -742,7 +773,7 @@ def register(app, db, access, require, render, client_access, now, actor):
             abort(409,'The booking has changed. Reopen it and try again.')
         notice=booking_notice(row,now(),pending_change(bid))
         cancel=request.endpoint=='bf_client_interstate_cancel'
-        if cancel and team_access() and protected(bid):
+        if team_access() and protected(bid):
             abort(409,'This job already has a signed POD or invoice.')
         try:
             if cancel:
@@ -782,7 +813,10 @@ def register(app, db, access, require, render, client_access, now, actor):
             conn.rollback()
             return detail(bid,True,change_error=str(error)),400
         dispatch.deliver_mail(conn,bid,app.config,now())
-        flash('Booking cancelled.' if cancel else 'Booking details saved.','success')
+        if cancel and team_access():
+            flash('Job removed from active transfers. You can reissue it from Cancelled loads.','success')
+        else:
+            flash('Booking cancelled.' if cancel else 'Booking details saved.','success')
         return redirect(details_url(bid,True))
 
     @sbtx_office.route('/transfers/<int:bid>/edit', endpoint='edit', methods=['GET','POST'])
@@ -847,15 +881,16 @@ def register(app, db, access, require, render, client_access, now, actor):
         notice = booking_notice(row,now(),change) if not sbtx.is_sbtx() and row['origin'] else None
         client_actions = external and notice and booking_right('edit') in g.client_rights and can_move_dates(row,manifest_status) and manifest_status!='loading'
         team=external and team_access()
-        if team and protected(bid):
-            client_actions=False
+        job_lock=team_job_lock(row,manifest_status) if team else None
+        if team:
+            client_actions=not job_lock
         reissue_allowed=team and 'bookings.add' in g.client_rights and row['cancelled_at'] and not protected(bid) and not row['bulk_dispatched_at'] and not row['bulk_delivered_at'] and manifest_status not in ('loading','transit','received','handed_over')
-        return page('interstate_detail',external,notice=notice,team=team,po_revision=po_revision(bid),
+        return page('interstate_detail',external,notice=notice,team=team,job_lock=job_lock,po_revision=po_revision(bid),
                     replacement=replacement(bid) if reissue_allowed else None,reissue_allowed=reissue_allowed,
                     po_locked=team and invoice_locked(bid),client_actions=client_actions,transfer_pod=transfer_pods.record(db(),bid),handoff=handoff,route_options=route_options,history=history,invoice=invoice,billed=billed,change_error=change_error,
                     editable=not row['cancelled_at'] and not has_delivered(row,manifest),b=row,manifest=manifest,status=status,po=po_metadata(bid),
                     po_error=po_error,can_update_booking=can_update_booking(external), change=change,
-                    movable=bool(row['delivery_date']) and can_move_dates(row, manifest_status), date_error=date_error,
+                    movable=not job_lock and bool(row['delivery_date']) and can_move_dates(row, manifest_status), date_error=date_error,
                     price=freight.quote(row['rate_cents'],row['fuel_bps']), minimum=freight.MIN_RIGID_HOURS)
 
     @sbtx_office.get('/transfers/<int:bid>', endpoint='detail')
@@ -880,6 +915,10 @@ def register(app, db, access, require, render, client_access, now, actor):
         conn.execute('BEGIN IMMEDIATE')
         row = booking(bid, True)
         manifest = current_manifest(bid)
+        if team_access():
+            blocked=team_job_lock(row,manifest['status'] if manifest else None)
+            if blocked:
+                abort(409,blocked)
         if row['cancelled_at']:
             abort(409, 'This load was cancelled.')
         if not row['delivery_date']:
@@ -934,10 +973,11 @@ def register(app, db, access, require, render, client_access, now, actor):
         row = booking(bid,external)
         if not can_update_booking(external):
             abort(403)
-        if not row['locked_at']:
+        team=external and team_access()
+        if not team and not row['locked_at']:
             abort(409,'A purchase order can be supplied once the booking dates are confirmed.')
         action=request.form.get('po_action','save')
-        if action!='save' and (action not in ('delete','reissue') or not external or not team_access()):
+        if action!='save' and (action not in ('delete','reissue') or not team):
             abort(403)
         if action=='delete' and request.form.get('confirm_delete')!='yes':
             abort(400,'Confirm deletion of the purchase order.')
@@ -954,16 +994,21 @@ def register(app, db, access, require, render, client_access, now, actor):
 
         conn=db()
         conn.execute('BEGIN IMMEDIATE')
-        if not booking(bid,external)['locked_at']:
+        row=booking(bid,external)
+        if not team and not row['locked_at']:
             abort(409,'The dates have changed. Review the booking before updating its purchase order.')
+        if row['cancelled_at'] and action!='delete':
+            abort(409,'This booking is cancelled.')
         previous=po_metadata(bid)
-        if external and team_access() and invoice_locked(bid):
+        if team and invoice_locked(bid):
             abort(409,'This purchase order is linked to an invoice.')
         revision=po_revision(bid)
         if request.form.get('po_revision',type=int)!=revision:
             conn.rollback()
             return detail(bid,external,'This PO changed. Review the saved details before submitting again.'),409
         who = 'Client login '+g.bf_client['username'] if external else actor()
+        if team and action=='save':
+            record_change(row,'PO updated' if previous else 'PO added','Client saved purchase order details.',who,supersede=False)
         if action!='save':
             if not previous:
                 abort(409,'This purchase order has already been removed.')

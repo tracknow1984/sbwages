@@ -18,6 +18,7 @@
 <p>Check dates, details and pricing. The new job goes to Awaiting confirmation. Add a fresh PO once confirmed.</p></div>{% endif %}
 <a href="{{ transfer_url('calendar',external) }}">← Transfer calendar</a>
 <section class="bf-panel bf-pad"><h2>{{ 'Modify load' if row and not external else 'Review booking details' if row else 'Request a transfer' }}</h2>
+{% if team_edit %}<p class="bf-note">Editing IT-{{ '%06d'|format(row.id) }}. Saving changes returns this job to Awaiting confirmation. The IT number and any attached PO stay with the job.</p>{% endif %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if payers %}<form method="get" class="bf-filters"><label>Billing client<select name="bill_to" data-autosubmit><option value="">Use booking name</option>{% for a in payers %}<option value="{{ a.id }}" {{ 'selected' if payer_id==a.id }}>{{ a.name }}</option>{% endfor %}</select></label>{% if request.args.get('pickup') %}<input type="hidden" name="pickup" value="{{ request.args.pickup }}">{% endif %}<button class="secondary">Use billing client</button></form>{% endif %}
 <form method="post" class="bf-form it-form" data-it-booking data-rigid="{{ {'hourly':hourly,'bps':bps,'minimum':minimum,'legacyRoute':legacy_route}|tojson|forceescape }}" data-rates="{{ rates|tojson|forceescape }}" data-lanes="{{ lanes|tojson|forceescape }}">
@@ -30,11 +31,11 @@
     <small class="bf-muted">Local RIGID · {{ minimum }}-hour minimum{% if hourly is not none %} · {{ hourly|money }}/hour ex GST{% endif %}</small>
   </div>
   <div class="bf-grid two">{% if not external %}<label>Job type<select name="job_type" required><option value="internal" {{ 'selected' if values.job_type=='internal' }}>Internal · SB Empire</option><option value="external" {{ 'selected' if values.job_type=='external' }}>External · subcontractor</option></select></label>{% endif %}
-  {% if bulk_only %}<div><strong>Goods recording</strong><p>Bulk movement</p></div>{% else %}<label>Goods recording<select name="handling" required><option value="scanned" {{ 'selected' if values.handling=='scanned' }}>Scan each bale</option><option value="bulk" {{ 'selected' if bulk_only or values.handling=='bulk' }}>Bulk movement · list goods</option></select></label>{% endif %}</div>
+  {% if bulk_only %}<div><strong>Goods recording</strong><p>{{ 'Scan each bale' if team_edit and row.handling=='scanned' else 'Bulk movement' }}</p></div>{% else %}<label>Goods recording<select name="handling" required><option value="scanned" {{ 'selected' if values.handling=='scanned' }}>Scan each bale</option><option value="bulk" {{ 'selected' if bulk_only or values.handling=='bulk' }}>Bulk movement · list goods</option></select></label>{% endif %}</div>
   <h3>Pickup location</h3>{{ entry('pickup_company','Pick Up Company Name',external) }}<div class="bf-grid two">{{ address_input('pickup_address','Pickup address','origin') }}{{ state_select('origin','Pickup state') }}
   {{ entry('pickup_contact','Primary contact name') }}{{ entry('pickup_phone','Pickup contact number',false,'tel',50) }}
   <label>Pickup date<input type="date" name="pickup_date" min="2000-01-01" max="2100-12-31" value="{{ values.get('pickup_date','') }}"></label></div>
-  {% if not sbtx_portal and (not row or not external) %}<label>Pickup time (local, if known)<input type="time" name="pickup_time" value="{{ values.get('pickup_time','') }}"></label>{% endif %}
+  {% if not sbtx_portal and (not row or not external or team_edit) %}<label>Pickup time (local, if known)<input type="time" name="pickup_time" value="{{ values.get('pickup_time','') }}"></label>{% endif %}
   {% if not sbtx_portal %}<label>Booking comments or instructions<textarea name="client_notes" maxlength="2000" rows="2">{{ values.get('client_notes','') }}</textarea></label>{% endif %}
   <h3>Delivery location</h3>{{ entry('delivery_company','Delivery Company Name',external) }}<div class="bf-grid two">{{ address_input('delivery_address','Delivery address','destination') }}{{ state_select('destination','Delivery state') }}
   {{ entry('delivery_contact','Delivery contact name') }}{{ entry('delivery_phone','Delivery contact number',false,'tel',50) }}

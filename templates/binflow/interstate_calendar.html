@@ -115,6 +115,7 @@
   </section>{% endif %}
   {% if external %}
   <div class="it-share-actions">
+    {% if not sbtx_portal and g.client_site_approval and 'bookings.edit' in g.client_rights %}<a href="{{ transfer_url('detail',true,bid=id) }}">Manage job &amp; PO</a>{% endif %}
     <a href="{{ bf_share_dates_link(b) }}" data-bf-icon="mail">Share by email</a>
     {% if can_update_booking and b.movable %}<a href="{{ transfer_url('detail',true,bid=id,reschedule=1,_anchor='reschedule') }}">Request a date change</a>{% endif %}
   </div>
