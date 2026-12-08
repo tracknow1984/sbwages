@@ -1,0 +1,9 @@
+.bf-driver-inbox { display:grid; gap:16px; margin:24px 0; grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)); align-items:start; }
+.bf-driver-inbox section,.bf-driver-inbox article { min-width:0; overflow-wrap:anywhere; scroll-margin-top:90px; }
+.bf-driver-inbox section:target { outline:2px solid #21867c; }
+.bf-driver-inbox article { border-top:1px solid #cbd8e1; padding:18px 0 8px; }
+.bf-driver-inbox h3 { margin:8px 0; }
+.bf-driver-inbox .bf-note { white-space:pre-line; }
+.bf-driver-inbox .bf-form { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); margin:12px 0; }
+.bf-driver-inbox summary { cursor:pointer; font-weight:700; padding:14px 0; }
+.bf-driver-inbox article>a { display:inline-flex; align-items:center; min-height:44px; margin-right:10px; }

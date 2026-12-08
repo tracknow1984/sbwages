@@ -105,6 +105,13 @@ class StopExceptionTests(unittest.TestCase):
         self.assertFalse(self.rows('SELECT * FROM bf_stop_exceptions'))
         self.assertEqual(self.stage(),'deliver')
         self.action('cancel-stop',job_id=2,decision='reschedule',new_date='2026-10-22',reason='Client closed')
+        missed=self.rows('SELECT * FROM bf_stop_exceptions WHERE original_id=2')[0]
+        self.assertEqual((missed['decision'],missed['reschedule_requested'],missed['replacement_id']),('pending',1,None))
+        driver=self.client
+        self.client=self.app.test_client()
+        self.login()
+        self.post('/binflow/cancelled-jobs/'+str(missed['job_id']),dict(decision='rescheduled',date='2026-10-22'))
+        self.client=driver
         replacement=self.rows('SELECT replacement_id FROM bf_stop_exceptions WHERE original_id=2')[0]['replacement_id']
         self.assertEqual(self.rows('SELECT bin_code FROM bf_job_bins WHERE job_id=2'),[dict(bin_code='BF000003')])
         rest=self.rows('SELECT bin_code FROM bf_job_bins WHERE job_id=?',(replacement,))
@@ -114,7 +121,7 @@ class StopExceptionTests(unittest.TestCase):
 
     def test_all_stops_cancelled_still_requires_both_empty_receipts(self):
         self.depart(['BF000003','BF000004'])
-        self.action('cancel-stop',job_id=2,reason='Closed all day')
+        self.action('cancel-stop',job_id=2,decision='cancel',reason='Closed all day')
         self.assertEqual(self.stage(),'navigate_depot')
         with sqlite3.connect(self.path) as conn:
             conn.execute("UPDATE bf_bins SET service_status='damaged' WHERE status='empty' AND truck_id IS NULL")
@@ -142,7 +149,7 @@ class StopExceptionTests(unittest.TestCase):
         self.depart(['BF000003','BF000004'])
         self.action('client-arrival',job_id=2)
         self.assertTrue(self.scan('deliver','BF000003').json['ok'])
-        self.action('cancel-stop',job_id=2,reason='Gate closed during exchange')
+        self.action('cancel-stop',job_id=2,decision='cancel',reason='Gate closed during exchange')
         self.assertEqual(self.stage(),'navigate_depot')
         self.assertEqual(self.rows('SELECT direction,bin_code FROM bf_job_bins WHERE job_id=2'),
                          [dict(direction='deliver',bin_code='BF000003')])
@@ -187,9 +194,9 @@ class StopExceptionTests(unittest.TestCase):
             for code in drops:self.assertTrue(self.scan('deliver',code).json['ok'])
             for code in pickups:self.assertTrue(self.scan('collect',code).json['ok'])
         for jid,_,_ in stops[2:]:
-            self.action('cancel-stop',job_id=jid,reason=' ')
+            self.action('cancel-stop',job_id=jid,decision='cancel',reason=' ')
             self.assertEqual(self.stage(),'navigate')
-            self.action('cancel-stop',job_id=jid,reason='Site closed')
+            self.action('cancel-stop',job_id=jid,decision='cancel',reason='Site closed')
         self.assertEqual(self.stage(),'navigate_depot')
         self.assertEqual(len(self.rows("SELECT id FROM bf_bins WHERE truck_load='empty'")),4)
         self.assertEqual(len(self.rows("SELECT id FROM bf_bins WHERE truck_load='full'")),4)

@@ -1,0 +1,63 @@
+{% macro origin() %}
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="source" value="calendar">
+  <input type="hidden" name="calendar_date" value="{{ chosen.isoformat() }}">
+  <input type="hidden" name="calendar_state" value="{{ selected }}">
+  <input type="hidden" name="calendar_view" value="{{ view }}">
+{% endmacro %}
+<div class="bf-driver-inbox no-print">
+<section id="driver-requests" class="bf-panel bf-pad">
+  <h2>Driver change requests ({{ driver_changes|length }})</h2>
+  <p>Open requests across all dates · {{ selected or 'All states' }}</p>
+  {% for q in driver_changes %}
+  <article>
+    <span class="bf-kicker">{{ q.state }} · {{ q.work_date|display_date }} · {{ q.driver_name }}</span>
+    <h3>{{ q.title }}</h3>
+    <p>{{ q.address }}</p>
+    <p><strong>{{ 'Move job' if q.kind=='move' else 'Contact driver' }}</strong> · {{ q.created_at|display_datetime }}</p>
+    <p class="bf-note">{{ q.comment }}</p>
+    {% if q.job_id and q.job_status!='scheduled' %}<p>Current job status · {{ q.job_status or 'Unavailable' }}</p>
+    {% elif q.current_date_job and q.current_date_job!=q.work_date %}<p>Now scheduled for {{ q.current_date_job|display_date }}</p>{% endif %}
+    <div class="bf-actions">
+      {% if q.mobile %}<a class="button secondary" href="tel:{{ q.mobile|replace(' ','') }}">Call {{ q.mobile }}</a>{% endif %}
+      {% if q.transfer_id %}<a class="button secondary" href="{{ url_for('bf_interstate_detail',bid=q.transfer_id) }}">Open transfer</a>
+      {% else %}<a class="button secondary" href="{{ url_for('bf_collection_calendar',state=q.state,date=q.current_date_job or q.work_date,view='week',open_day='1') }}">Open day</a>{% endif %}
+      {% if q.job_id %}<a class="button secondary" href="{{ url_for('bf_job',job_id=q.job_id) }}">View job</a>{% endif %}
+    </div>
+    <details><summary>Record outcome and close</summary>
+      <form class="bf-form" method="post" action="{{ url_for('bf_resolve_driver_request',request_id=q.id) }}">
+        {{ origin() }}
+        <label>Outcome for driver<textarea name="outcome" required maxlength="500" rows="2" placeholder="Describe what changed or why the job is staying in place."></textarea></label>
+        <p>Make any schedule changes first. Closing a request only records your reply.</p>
+        <button class="primary">Close request</button>
+      </form>
+    </details>
+  </article>
+  {% else %}<p>No driver changes awaiting review.</p>{% endfor %}
+</section>
+<section id="reschedule-requests" class="bf-panel bf-pad">
+  <h2>Requested reschedules ({{ reschedule_requests|length }})</h2>
+  <p>Cancelled jobs needing a new date or approval · All dates · {{ selected or 'All states' }}</p>
+  {% for r in reschedule_requests %}
+  <article>
+    <span class="bf-kicker">{{ r.state }} · {{ r.scheduled_date|display_date }} · {{ r.reported_by }}</span>
+    <h3>{{ r.original_code }} · {{ r.client_name }} · {{ r.site_name }}</h3>
+    <p>{{ r.site_address }}</p>
+    {% if r.original_id!=r.job_id %}<p>Partial stop · Only outstanding work on {{ r.code }} will be rebooked.</p>{% endif %}
+    <p class="bf-note"><strong>Reason</strong> · {{ r.reason }}</p>
+    {% if r.decision=='pending' %}
+      <form class="bf-form" method="post" action="{{ url_for('bf_decide_cancel',job_id=r.job_id) }}">
+        {{ origin() }}
+        <label>New service date<input type="date" name="date" min="{{ today }}" value="{{ r.suggested_date or '' }}" required></label>
+        <button class="primary" name="decision" value="rescheduled">Reschedule for approval</button>
+      </form>
+    {% else %}
+      <p>{{ r.new_code }} · {{ r.new_date|display_date }} · {{ 'Rejected — review required' if r.approval_status=='rejected' else 'Awaiting approval' if r.approval_status=='pending' else 'Awaiting publication' }}</p>
+      <a class="button secondary" href="{{ url_for('bf_job',job_id=r.replacement_id) }}">Review replacement</a>
+      <a class="button secondary" href="{{ url_for('bf_collection_calendar',state=r.state,date=r.new_date,view='week',open_day='1') }}">Open replacement day</a>
+    {% endif %}
+    <a href="{{ url_for('bf_cancelled_jobs',state=r.state,_anchor='cancelled-' ~ r.job_id) }}">Review cancellation</a>
+  </article>
+  {% else %}<p>No outstanding driver reschedules.</p>{% endfor %}
+</section>
+</div>

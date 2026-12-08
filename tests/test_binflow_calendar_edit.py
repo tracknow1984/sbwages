@@ -400,7 +400,7 @@ class CalendarEditTests(unittest.TestCase):
         result=self.client.get('/binflow/schedule?date=2026-10-26')
         self.assertEqual(result.status_code,302);self.assertIn('/binflow/driver/my-day?',result.location)
         legacy=self.client.get('/binflow/calendar?date=2026-10-26')
-        self.assertEqual(legacy.status_code,302);self.assertIn('/binflow/driver/my-day?',legacy.location)
+        self.assertEqual(legacy.status_code,302);self.assertEqual(legacy.location,'/binflow/driver/calendar?date=2026-10-26')
         page=self.client.get(result.location).data
         self.assertNotIn(b'My weekly schedule',page);self.assertNotIn(b'My week</a>',page)
 

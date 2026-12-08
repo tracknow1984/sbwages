@@ -1,0 +1,44 @@
+{% macro controls(truck_id,run_date,jobs,selected,source) %}
+{% set pending=jobs|selectattr('status','equalto','scheduled')|list %}
+{% set target=url_for('bf_run_action',truck_id=truck_id,action='cancel-stop') %}
+{% macro identify() %}
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="date" value="{{ run_date }}">
+  <input type="hidden" name="source" value="{{ source }}">
+  {% if source=='calendar' %}<input type="hidden" name="job_id" value="{{ selected }}">
+  {% else %}<label>Choose a stop<select name="job_id" required>
+    {% for job in pending %}<option value="{{ job.id }}" {{ 'selected' if job.id==selected }}>{{ 'Current · ' if job.id==selected }}{{ job.code }} · {{ job.client_name }} · {{ job.site_name }}</option>{% endfor %}
+  </select></label>{% endif %}
+{% endmacro %}
+{% if pending|length>1 %}
+<details class="mw-action">
+  <summary>Change today’s stop order</summary>
+  <form method="post" action="{{ target }}" class="bf-form">
+    {{ identify() }}
+    <input type="hidden" name="sequence" value="{{ pending|map(attribute='id')|join(',') }}">
+    <label>Position among remaining stops<select name="position" required>
+      <option value="">Choose position</option>
+      {% for job in pending %}<option value="{{ loop.index }}">{{ loop.index }} · {{ 'Next stop' if loop.first else 'Last stop' if loop.last else 'In place of ' + job.site_name }}</option>{% endfor %}
+    </select></label>
+    <label>Reason<textarea name="reason" required maxlength="500" rows="2"></textarea></label>
+    <button class="secondary bf-next" name="decision" value="move">Update today’s order</button>
+  </form>
+</details>
+{% endif %}
+<details class="mw-action">
+  <summary>Cancel job</summary>
+  <form class="bf-form" method="post" action="{{ target }}">
+    {{ identify() }}
+    <label>Does this job need to be rescheduled?
+      <select name="decision" required>
+        <option value="">Choose yes or no</option>
+        <option value="reschedule">Yes — ask admin to reschedule</option>
+        <option value="cancel">No — cancellation only</option>
+      </select>
+    </label>
+    <label>Reason for cancellation or rescheduling<textarea name="reason" required maxlength="500" rows="3"></textarea></label>
+    <p>Completed scans stay recorded. Return unused empties to the depot. Admin will review the cancellation and book any replacement.</p>
+    <button class="secondary bf-next" type="submit">Confirm cancellation</button>
+  </form>
+</details>
+{% endmacro %}

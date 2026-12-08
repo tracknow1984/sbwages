@@ -41,7 +41,7 @@
   {% else %}<section class="mw-empty">No work allocated to you on this date.</section>{% endif %}
   {% set n=namespace(stop=0) %}
   {% for item in chosen.stops %}
-  <article>
+  <article{% if item.request_key %} id="item-{{ item.request_key }}"{% endif %}>
     <div class="mw-info">
       {% if item.kind!='baling' %}{% set n.stop=n.stop+1 %}<strong>Stop {{ n.stop }}</strong>{% else %}<strong>Warehouse</strong>{% endif %}
       {% if item.time %}<strong>{{ item.time }}</strong>{% endif %}
@@ -56,7 +56,11 @@
     {% for line in item.lines %}<p class="mw-bins"><b>{{ line.label }}</b> {{ line.detail }}</p>{% endfor %}
     {% if item.kind=='visit' %}<p>Awaiting bin allocation</p>{% endif %}
     {% for text in [item.instructions,item.notes,item.dispatch] if text %}<p class="mw-note">{{ text }}</p>{% endfor %}
+    {% include 'binflow/driver_feedback.html' %}
   </article>
+  {% endfor %}
+  {% for reply in past_requests %}
+  <section><strong>{{ reply.title }}</strong><p>{{ reply.comment }}</p><p class="mw-note">{{ reply.outcome or 'Awaiting admin review' }}</p></section>
   {% endfor %}
   <a class="mw-return" href="{{ url_for('employee_dashboard') }}">Back to driver menu</a>
 </div>

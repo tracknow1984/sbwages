@@ -49,7 +49,7 @@ def add_transfers(conn, uid, state, days):
             when = row[prefix+'_date']
             if when in days:
                 company = row[prefix+'_company'] or row['client_name']
-                days[when]['stops'].append(dict(kind='transfer',title=f'{label} · {company}',
+                days[when]['stops'].append(dict(kind='transfer',transfer_id=row['id'],leg=prefix,title=f'{label} · {company}',
                     reference=f"IT-{row['id']:06d}", address=row[prefix+'_address'],
                     time=row['pickup_time'] if prefix=='pickup' else '', notes=row['client_notes'],
                     instructions=row['goods'], calendar_outcome='completed' if done else '',
@@ -80,7 +80,7 @@ def week_data(conn, user, state, selected):
             if not runs[truck, when]:
                 continue
         item = job_item(row)
-        item.update(truck=row['truck'], depot=row['warehouse_name'], notes=row['notes'],
+        item.update(truck_id=truck,truck=row['truck'], depot=row['warehouse_name'], notes=row['notes'],
                     instructions=row['driver_instructions'])
         jobs[when, row['id']] = item
         sites[when, row['site_id']] = item
@@ -142,7 +142,9 @@ def register(app, db, access, render, now, event):
         except ValueError:
             abort(400)
         days, totals = week_data(conn, g.user, state, selected)
-        response = make_response(render('driver_calendar', driver_mode=True, journey_mode=True,
+        from binflow_driver_requests import preview_actions
+        active_run, past_requests = preview_actions(conn,g.user,days[selected.isoformat()],today)
+        response = make_response(render('driver_calendar', driver_mode=True, journey_mode=True,active_run=active_run,past_requests=past_requests,
             today=today, tomorrow=tomorrow, selected=selected, state=state, days=list(days.values()),
             chosen=days[selected.isoformat()], totals=totals,
             previous=selected-timedelta(days=7), following=selected+timedelta(days=7)))

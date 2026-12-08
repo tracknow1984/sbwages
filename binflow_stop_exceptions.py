@@ -15,6 +15,8 @@ def migrate(conn):
         reason TEXT NOT NULL, reported_at TEXT NOT NULL, reported_by TEXT NOT NULL,
         decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending','approved','rescheduled')),
         reviewed_at TEXT, reviewed_by TEXT, replacement_id INTEGER REFERENCES bf_jobs(id))""")
+    from binflow_driver_requests import migrate as migrate_driver_requests
+    migrate_driver_requests(conn)
     conn.execute("""CREATE TABLE IF NOT EXISTS bf_unused_returns (
         item_id INTEGER PRIMARY KEY REFERENCES bf_job_bins(id), returned_at TEXT, received_by TEXT)""")
     conn.execute("CREATE INDEX IF NOT EXISTS bf_stop_exception_queue ON bf_stop_exceptions(decision,reported_at)")
@@ -103,62 +105,91 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
 
 
 def driver_change_stop(conn, data, form, user, who, stamp):
-    job_id=form.get('job_id',type=int)
-    reason=form.get('reason','').strip()
-    action=form.get('decision','cancel')
-    if action not in ('cancel','reschedule','later'):
-        raise ValueError('Choose cancel, return later or reschedule.')
-    if action=='later':
-        return retry_later(conn,data,job_id,reason,user['id'],who,stamp)
-    exc_id=report_stop(conn,data,job_id,reason,user,who,stamp)
-    if action=='cancel':
-        return 'Stop sent to operations. Return any unused empties to the depot.'
-    # The cancellation and its replacement commit together. Invalid dates or stock
-    # conflicts leave the original stop, scanned bins and acceptance untouched.
-    source=conn.execute('SELECT * FROM bf_jobs WHERE id=?',(exc_id,)).fetchone()
-    replacement=rebook(conn,source,form.get('new_date'),user['id'],who,stamp)
-    conn.execute("""UPDATE bf_stop_exceptions SET decision='rescheduled',reviewed_at=?,reviewed_by=?,replacement_id=?
-        WHERE job_id=?""",(stamp,who,replacement,exc_id))
-    code=conn.execute('SELECT code FROM bf_jobs WHERE id=?',(replacement,)).fetchone()[0]
-    allocation_history(conn,exc_id,'Driver rescheduled stop',who,user['id'],stamp,code+' · '+form['new_date'])
-    return f"{code} rescheduled for {form['new_date']} pending office approval. Return unused empties to the depot."
+    from binflow_permissions import is_driver
+    from binflow_runs import valid_date
+    job_id = form.get('job_id',type=int)
+    reason = form.get('reason','').strip()
+    action = form.get('decision')
+    if is_driver(conn,user):
+        workday = data['workday']
+        if (not workday or workday['finished_at'] or workday['route_closed_at']
+                or data['run']['driver_id']!=user['id']):
+            raise ValueError('Start your assigned driver day before changing this run.')
+    if action in ('later','move'):
+        return reorder_stop(conn,data,job_id,reason,user['id'],who,stamp,form)
+    if action not in ('cancel','reschedule'):
+        raise ValueError('Choose whether this job needs to be rescheduled.')
+    # Older mobile forms may supply a date. It is only a suggestion until office review.
+    suggested = form.get('new_date','').strip() if action=='reschedule' else ''
+    if suggested:
+        from binflow_calendar_limits import ensure_collection_day
+        valid_date(suggested)
+        ensure_collection_day(suggested)
+        if suggested<=data['run']['run_date']:
+            raise ValueError('Choose a later service date.')
+        ensure_day_open(conn,data['operating_state'],suggested)
+    exc_id = report_stop(conn,data,job_id,reason,user,who,stamp)
+    conn.execute('UPDATE bf_stop_exceptions SET reschedule_requested=?,suggested_date=? WHERE job_id=?',
+                 (int(action=='reschedule'),suggested or None,exc_id))
+    if action=='reschedule':
+        allocation_history(conn,exc_id,'Driver requested rescheduling',who,user['id'],stamp,reason)
+        return 'Job cancelled. Admin received your reschedule request. Return unused empties to the depot.'
+    return 'Cancellation sent to admin for review. No reschedule requested. Return unused empties to the depot.'
 
 
-def retry_later(conn,data,job_id,reason,uid,who,stamp):
+def reorder_stop(conn,data,job_id,reason,uid,who,stamp,form):
     from binflow_acceptance import manifest
     from binflow_schedule import saved_week, monday
     from binflow_calendar_edit import write_week_revision
-    current=data['current']
-    pending=[j for j in data['jobs'] if j['status']=='scheduled']
-    if (not current or current['id']!=job_id or len(pending)<2 or data['stage'] not in ('navigate','deliver','collect')
-            or not data['clock_ready'] or not data['acceptance_ok'] or not data['run']['departed_at']
-            or data['run']['returned_at'] or (data['run']['accepted_by'] and data['run']['accepted_by']!=uid)):
-        raise ValueError('Choose the current stop with another stop still to visit.')
+    current = data['current']
+    pending = [j for j in data['jobs'] if j['status']=='scheduled']
+    ids = [j['id'] for j in pending]
+    if (not current or job_id not in ids or len(pending)<2
+            or data['stage'] not in ('load','ready','navigate','deliver','collect','handover')
+            or not data['clock_ready'] or not data['acceptance_ok'] or data['run']['returned_at']
+            or (data['run']['accepted_by'] and data['run']['accepted_by']!=uid)):
+        raise ValueError('Check your current run and choose a remaining stop.')
+    if form.get('decision')=='later':
+        if current['id']!=job_id or not data['run']['departed_at']:
+            raise ValueError('Choose the current stop with another stop still to visit.')
+        position = len(ids)
+    else:
+        if form.get('sequence')!=','.join(map(str,ids)):
+            raise ValueError('The order has changed. Review the stops and try again.')
+        position = form.get('position',type=int)
+        if not position or not 1<=position<=len(ids):
+            raise ValueError('Choose a position among the remaining stops.')
     if not reason or len(reason)>500:
-        raise ValueError('Give a reason for returning later today.')
-    if any(r['picked_up_at'] or r['delivered_at'] for r in data['current_rows']):
-        raise ValueError('Scans have started. Finish the exchange or reschedule the outstanding bins for another date.')
+        raise ValueError('Give a reason for the change, up to 500 characters.')
+    if ids.index(job_id)==position-1:
+        raise ValueError('Choose a different position.')
+    ids.remove(job_id)
+    ids.insert(position-1,job_id)
+    if ids[0]!=current['id'] and any(r['picked_up_at'] or r['delivered_at'] for r in data['current_rows']):
+        raise ValueError('Finish the current exchange before moving it behind another stop.')
     truck,day,state=current['truck_id'],current['scheduled_date'],current['state']
-    # Keep the same docket, truck load and reservations, changing sequence only.
-    position=max(j['run_order'] or 0 for j in data['jobs'])+1
-    conn.execute('UPDATE bf_jobs SET run_order=? WHERE id=?',(position,job_id))
-    week=saved_week(conn,state,monday(day))
+    # Completed jobs keep their positions. Renumber remaining stops after them, including tied run orders.
+    base = max((j['run_order'] for j in data['jobs'] if j['status']!='scheduled'),default=0)
+    conn.executemany('UPDATE bf_jobs SET run_order=? WHERE id=?',enumerate(ids,base+1))
+    week = saved_week(conn,state,monday(day))
+    label = 'Driver changed stop order'
     if week:
         plan=json.loads(week['plan_json'])
         block=next(d for d in plan['days'] if d['date']==day)
-        item=next((i for i in block['items'] if i.get('job_id')==job_id),None)
-        if item:
-            block['items'].remove(item)
-            block['items'].append(item)
+        by_id={i['job_id']:i for i in block['items'] if i.get('job_id') in ids}
+        if by_id:
+            ordered=iter(by_id[jid] for jid in ids if jid in by_id)
+            block['items']=[next(ordered) if i.get('job_id') in by_id else i for i in block['items']]
             block['estimate_valid']=False
-            write_week_revision(conn,week,state,week['week_start'],plan,'Driver moved stop to end of run',uid,stamp)
+            write_week_revision(conn,week,state,week['week_start'],plan,label,uid,stamp)
+    note = f'Job {job_id} moved to remaining stop {position} · {reason}'
     if data['run']['accepted_at']:
         latest=manifest(conn,truck,day)[2]
         conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?',(latest,truck,day))
         conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,notes,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",(truck,day,'Driver moved stop to end of run',uid,who,latest,reason,stamp))
-    allocation_history(conn,job_id,'Driver returning later today',who,uid,stamp,reason)
-    return 'Moved to the end of today’s run. Keep the bins on the truck.'
+            VALUES(?,?,?,?,?,?,?,?)""",(truck,day,label,uid,who,latest,note,stamp))
+    allocation_history(conn,job_id,label,who,uid,stamp,note)
+    return 'Today’s run order updated. Keep the bins on the truck.'
 
 
 def skip_pickup(conn, data, form, user, who, stamp, event):
@@ -396,6 +427,9 @@ def register(app,db,access,render,now,actor,success,failure,event):
     @access
     def bf_decide_cancel(job_id):
         if not is_office(g.user): abort(403)
+        from binflow_driver_requests import calendar_return
+        to_calendar = request.form.get('source')=='calendar'
+        args = calendar_return() if to_calendar else {}
         conn=db()
         try:
             conn.execute('BEGIN IMMEDIATE')
@@ -419,9 +453,14 @@ def register(app,db,access,render,now,actor,success,failure,event):
             conn.execute('UPDATE bf_stop_exceptions SET decision=?,reviewed_at=?,reviewed_by=?,replacement_id=? WHERE job_id=?',
                          (action,stamp,actor(),replacement,job_id))
             allocation_history(conn,job_id,'Cancellation '+action,actor(),g.user['id'],stamp)
+            if to_calendar:
+                return success('Replacement created. Review and approve the new allocation.' if replacement else 'Cancellation approved.',
+                               'bf_collection_calendar',_anchor='reschedule-requests',**args)
             return success('Replacement booking created for scheduling.' if replacement else 'Cancellation approved.',
                            'bf_cancelled_jobs',state=source['state'])
         except ValueError as error:
+            if to_calendar:
+                return failure(error,'bf_collection_calendar',**args)
             return failure(error,'bf_cancelled_jobs')
 
     @app.post('/binflow/warehouse/unused-empties')

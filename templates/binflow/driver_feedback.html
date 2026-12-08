@@ -1,0 +1,31 @@
+{% if item.feedback %}
+<p class="mw-note">{{ 'Admin reviewed' if item.feedback.reviewed_at else 'Sent to admin' }} · {{ 'Move job' if item.feedback.kind=='move' else 'Contact driver' }}<br>{{ item.feedback.comment }}</p>
+{% if item.feedback.outcome %}<p class="mw-note"><b>Admin reply</b> · {{ item.feedback.outcome }}</p>{% endif %}
+{% endif %}
+{% if item.request_key %}
+<details class="mw-action">
+  <summary>{{ 'Manage job or contact admin' if item.can_change else 'Request a change' }}</summary>
+  {% if not item.feedback or item.feedback.reviewed_at %}
+  <form class="bf-form" method="post" action="{{ url_for('bf_driver_request') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="date" value="{{ selected.isoformat() }}">
+    <input type="hidden" name="item_key" value="{{ item.request_key }}">
+    <input type="hidden" name="previous" value="{{ item.feedback.id if item.feedback else '' }}">
+    <label>What should admin do?
+      <select name="kind" required>
+        <option value="">Choose a request</option>
+        <option value="move">Move this job</option>
+        <option value="contact">Contact me to discuss changes</option>
+      </select>
+    </label>
+    <label>Comment for admin<textarea name="comment" required rows="3" maxlength="1000" placeholder="Explain the change and any preferred time, date or stop order."></textarea></label>
+    <p>Your booking stays in place until admin changes it.</p>
+    <button type="submit" class="primary">Send request to admin</button>
+  </form>
+  {% else %}<p>Admin has your request. You’ll see the outcome here when it’s reviewed.</p>{% endif %}
+  {% if item.can_change %}
+    {% from 'binflow/driver_stop_actions.html' import controls with context %}
+    {{ controls(item.truck_id,selected.isoformat(),active_run.jobs,item.job_id,'calendar') }}
+  {% endif %}
+</details>
+{% endif %}

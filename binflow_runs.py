@@ -478,9 +478,13 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 # Journey mode hides routine scan confirmations. Show the changed stop and any replacement.
                 db().commit()
                 flash(message,'info')
+                if request.form.get('source')=='calendar':
+                    return redirect(url_for('bf_driver_calendar',date=run_date))
                 return redirect(url_for('bf_run',truck_id=truck_id,date=run_date))
             return success(message,'bf_run',truck_id=truck_id,date=run_date)
         except ValueError as error:
+            if action=='cancel-stop' and request.form.get('source')=='calendar':
+                return failure(error,'bf_driver_calendar',date=run_date or today())
             return failure(error,'bf_run',truck_id=truck_id,date=run_date or today(),
                            **({'review':'bins'} if action=='correct-material' else {}))
 

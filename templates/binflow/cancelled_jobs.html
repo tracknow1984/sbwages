@@ -9,6 +9,7 @@
   <h2>{{ item.site_name }}</h2>
   <p>{{ item.code }} · Reported by {{ item.reported_by }} · {{ item.reported_at|display_datetime }}</p>
   <p><strong>Reason</strong> · {{ item.reason }}</p>
+  {% if item.reschedule_requested is not none %}<p><strong>{{ 'Driver requested rescheduling' if item.reschedule_requested else 'Driver requested cancellation only' }}</strong></p>{% endif %}
   {% if item.original_id!=item.job_id %}<p>Partial exchange · <a href="{{ url_for('bf_job',job_id=item.original_id) }}">View completed movements</a></p>{% endif %}
   {% if item.empties_due %}<p>{{ item.empties_due }} unused {{ 'empty is' if item.empties_due==1 else 'empties are' }} due back.</p>{% endif %}
   {% if item.decision=='pending' %}

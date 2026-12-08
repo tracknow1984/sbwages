@@ -69,6 +69,24 @@ class TransferDispatchTests(unittest.TestCase):
         self.login('employee','Errol')
         self.assertNotIn('IT-000001',self.client.get(preview).text)
 
+    def test_transfer_request_reaches_office_without_accepting_assignment(self):
+        self.person('Errol','QLD')
+        self.post(CAL+'/new',self.rigid())
+        self.post(CAL+'/1/lock',dict(version=1))
+        self.post('/logout')
+        self.login('employee','Errol')
+        preview=self.client.get('/binflow/driver/calendar?date=2026-11-13').text
+        key=re.search(r'name="item_key" value="([^"]+)"',preview)[1]
+        self.post('/binflow/driver/calendar/request',dict(date='2026-11-13',item_key=key,
+                  kind='contact',comment='Discuss this pickup window'))
+        self.assertIsNone(self.rows('SELECT decision FROM bf_load_dispatches')[0]['decision'])
+        self.post('/logout')
+        self.login()
+        page=self.client.get('/binflow/collection-calendar?state=QLD').text
+        self.assertIn('Discuss this pickup window',page)
+        self.assertIn('Open transfer',page)
+        self.assertIn('IT-000001',page)
+
     def test_driver_default_and_changed_approval(self):
         first=self.person('NSWOne','NSW')
         self.person('NSWTwo','NSW')

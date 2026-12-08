@@ -626,5 +626,11 @@
       });
     } catch (_) { /* Ignore an obsolete view preference. */ }
   }
-  else loadSelectedState();
+  else {
+    const query = new URLSearchParams(location.search);
+    const day = query.get('date') || '';
+    if (editable && query.get('open_day') === '1' && root.dataset.state && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      openDay(root.dataset.state,day).then(() => { if (!panel.hidden) panel.scrollIntoView({block:'start'}); });
+    } else loadSelectedState();
+  }
 })();

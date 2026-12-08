@@ -53,7 +53,7 @@ class DispatchUpdatesTests(unittest.TestCase):
         pdf=office.get('/binflow/pickups/3/pod.pdf')
         self.assertEqual(pdf.status_code,200)
         self.assertGreaterEqual(pdf.data.count(b'/Subtype /Image'),3)
-        self.action('cancel-stop',job_id=4,reason='Client closed')
+        self.action('cancel-stop',job_id=4,decision='cancel',reason='Client closed')
         check('1 / 2','<td>1</td>')
         with sqlite3.connect(self.path) as conn:
             conn.execute('UPDATE bf_driver_sessions SET last_seen=last_seen-100 WHERE user_id=?',(self.uid,))

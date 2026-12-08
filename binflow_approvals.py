@@ -84,6 +84,16 @@ def register_approvals(app,db,access,require,allowed,render,job,items,bins,event
         if decision=='reject':
             db().execute("UPDATE bf_jobs SET status='cancelled' WHERE id=?",(job_id,))
             db().execute('UPDATE bf_job_bins SET active=0 WHERE job_id=?',(job_id,))
+            # Rejecting a replacement must not lose the original reschedule request.
+            missed = db().execute("""SELECT job_id FROM bf_stop_exceptions WHERE replacement_id=?
+                AND decision='rescheduled' AND reschedule_requested=1""",(job_id,)).fetchone()
+            if missed:
+                db().execute("""UPDATE bf_stop_exceptions SET decision='pending',reviewed_at=NULL,
+                    reviewed_by=NULL,replacement_id=NULL WHERE job_id=?""",(missed['job_id'],))
+                db().execute("""UPDATE bf_collection_requests SET job_id=?,updated_at=?
+                    WHERE status='scheduled' AND job_id=?""",(missed['job_id'],stamp,job_id))
+                allocation_history(db(),missed['job_id'],'Reschedule reopened after replacement rejection',
+                                   who,g.user['id'],stamp,j['code']+' · '+notes)
             reopen_requests(db(),job_id,who,stamp)
         else:
             approve_requests(db(),job_id,who,stamp)

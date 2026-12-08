@@ -1,21 +1,5 @@
-<details class="bf-panel bf-pad">
-  <summary>Cancel or reschedule a job</summary>
-  <form class="bf-form" method="post" action="{{ url_for('bf_run_action',truck_id=truck.id,action='cancel-stop') }}">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ run_date }}">
-    {% set pending=jobs|selectattr('status','equalto','scheduled')|list %}
-    <label>Choose a stop
-      <select name="job_id" required>{% for job in pending %}
-        <option value="{{ job.id }}" {{ 'selected' if job.id==current.id }}>{{ 'Current · ' if job.id==current.id }}{{ job.code }} · {{ job.client_name }} · {{ job.site_name }}</option>
-      {% endfor %}</select>
-    </label>
-    <label>Reason<textarea name="reason" maxlength="500" required></textarea></label>
-    <p>Completed scans stay recorded. Return unused empties to the depot.</p>
-    {% if pending|length>1 and stage in ('navigate','deliver','collect') and not (current_rows|selectattr('delivered_at')|list or current_rows|selectattr('picked_up_at')|list) %}
-    <button type="submit" class="secondary bf-next" name="decision" value="later">Return to current stop later today</button>
-    {% endif %}
-    <label>New date for rescheduling<input type="date" name="new_date" min="{{ run_date }}"></label>
-    <p>Choose a later date. The replacement goes to the office for approval.</p>
-    <button type="submit" class="primary bf-next" name="decision" value="reschedule">Reschedule job</button>
-    <button type="submit" class="secondary bf-next" name="decision" value="cancel">Send cancellation to operations</button>
-  </form>
-</details>
+{% from 'binflow/driver_stop_actions.html' import controls with context %}
+<section class="bf-panel bf-pad">
+  <h2>Manage today’s jobs</h2>
+  {{ controls(truck.id,run_date,jobs,current.id,'run') }}
+</section>

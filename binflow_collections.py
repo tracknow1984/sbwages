@@ -320,6 +320,10 @@ def register_collections(app,db,access,require,render,success,now,actor):
         if request.args.get('export')=='excel':
             from binflow_calendar_export import download
             return download(db(),data,hours=hours,dropoffs=dropoffs,office=True)
+        from binflow_driver_requests import inbox
+        from binflow_permissions import is_office
+        if is_office(g.user):
+            data.update(inbox(db(),data['selected']))
         return render(template, warehouse_hours=hours, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])

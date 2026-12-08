@@ -29,3 +29,15 @@
 .mw-info .mw-done { background:#daefe1; color:#145434; }
 .my-week .mw-note { border-left:3px solid #e6b358; padding-left:10px; white-space:pre-line; }
 .my-week .mw-return { margin-top:12px; background:#e3edf6; }
+.my-week .mw-action { margin-top:10px; border-top:1px solid #d8e2ea; }
+.my-week .mw-action summary { color:#095b56; cursor:pointer; padding:14px 2px; line-height:1.35; font-weight:750; }
+.my-week .mw-action .mw-action summary { color:#18334f; }
+.my-week .mw-action .mw-action:last-child summary { color:#a12a2a; }
+.my-week .bf-form { display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.my-week .bf-form label { display:grid; gap:6px; font-weight:650; min-width:0; }
+.my-week .bf-form :is(select,textarea,button) { min-height:46px; min-width:0; width:100%; font-size:16px; box-sizing:border-box; }
+.my-week article:target { border-color:#14746b; }
+/* The collapsed job card is a single touch target. Keep the Empire Wire link independent. */
+.my-week article[id] { position:relative; }
+.my-week article[id] > details:not([open]) > summary::after { content:""; position:absolute; inset:0; cursor:pointer; }
+.my-week article[id] .mw-ref a { position:relative; z-index:1; }

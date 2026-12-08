@@ -18,12 +18,16 @@
 <p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_manual_close_day',state=selected,date=chosen.isoformat()) }}">Close {{ selected }} day · <span data-mobile-date-label>{{ chosen.isoformat()|display_date }}</span></a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_clear_planning_calendar') }}">Clear planning calendar — all states</a></p>{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button primary" data-mobile-date-link href="{{ url_for('bf_collection_rollout',state=selected,date=chosen.isoformat()) }}">BIN ROLL OUT</a></p>{% endif %}
+{% if not portal_calendar and binflow_office %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-driver-inbox.css') }}">
+<p><a class="button secondary" href="#driver-requests">Driver requests ({{ driver_changes|length }})</a> <a class="button secondary" href="#reschedule-requests">Requested reschedules ({{ reschedule_requests|length }})</a></p>
+{% endif %}
 {% if not portal_calendar and binflow_office %}<p><a class="button secondary" href="{{ url_for('bf_cancelled_jobs',state=selected) }}">Cancelled jobs · Operations review</a></p>{% endif %}
 </div>
 {% include 'binflow/allocation_popup.html' %}
 {% if expanded_calendar %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-calendar-edit.css',v='calendar-names-2') }}">
-<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='admin-moves-1') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-calendar-edit.js',v='request-day-1') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-calendar-progress.js',v='admin-moves-1') }}" defer></script>
 {% if calendar_edit %}<script src="{{ url_for('static',filename='binflow-calendar-actions.js') }}" defer></script>{% endif %}
 {% endif %}
@@ -184,4 +188,5 @@
 {% if route_pending %}<details class="bf-panel bf-pad"><summary><strong>{{ route_pending|length }} client sites need location details</strong></summary><p>These remain in the current register but cannot be assigned to a state run yet.</p><ul>{% for p in route_pending %}<li>{{ profile_name(p) }} · {{ p.schedule or 'Schedule missing' }}</li>{% endfor %}</ul></details>{% endif %}
 <details class="bf-panel bf-pad"><summary><strong>Ad hoc / schedules to confirm · {{ route_undated|length }}</strong></summary><div class="bf-table-wrap"><table><thead><tr><th>State</th><th>Client site</th><th>Requested schedule</th><th>Suburb</th></tr></thead><tbody>{% for p in route_undated %}<tr><td>{{ p.state or 'To confirm' }}</td><td>{{ profile_name(p) }}</td><td>{{ p.schedule or 'To confirm' }}</td><td>{{ p.suburb or 'To confirm' }}</td></tr>{% else %}<tr><td colspan="4">No ad hoc sites in this view.</td></tr>{% endfor %}</tbody></table></div></details>
 {% endif %}
+{% if not portal_calendar and binflow_office %}{% include 'binflow/calendar_driver_inbox.html' %}{% endif %}
 {% endblock %}

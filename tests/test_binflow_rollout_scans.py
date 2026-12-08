@@ -51,8 +51,8 @@ class RolloutScanTests(unittest.TestCase):
         for code in ['BF000005','BF000006','BF000007']:
             self.assertTrue(self.scan('load',code).json['ok'])
         page=self.action('depart')
-        self.assertIn('Reschedule job',page.text)
-        self.assertIn('Return to current stop later today',page.text)
+        self.assertIn('Does this job need to be rescheduled?',page.text)
+        self.assertIn('Change today’s stop order',page.text)
         self.action('cancel-stop',job_id=3,decision='later',reason='Loading dock occupied')
         self.assertEqual(self.rows("SELECT id FROM bf_jobs WHERE status='scheduled' AND truck_id=1 ORDER BY run_order,id"),
                          [dict(id=4),dict(id=3)])
@@ -62,8 +62,15 @@ class RolloutScanTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT status FROM bf_jobs WHERE id=3'),[dict(status='scheduled')])
         args=dict(job_id=3,decision='reschedule',new_date='2026-11-03',reason='Client requested another day')
         response=self.action('cancel-stop',**args)
-        self.assertIn('pending office approval',response.text)
+        self.assertIn('Admin received your reschedule request',response.text)
         self.action('cancel-stop',**args)
+        self.assertEqual(self.rows('SELECT decision,replacement_id,reschedule_requested FROM bf_stop_exceptions WHERE job_id=3'),
+                         [dict(decision='pending',replacement_id=None,reschedule_requested=1)])
+        driver=self.client
+        self.client=self.app.test_client()
+        self.login()
+        self.post('/binflow/cancelled-jobs/3',dict(decision='rescheduled',date='2026-11-03'))
+        self.client=driver
         self.assertEqual(self.rows("""SELECT e.decision,j.approval_status,j.scheduled_date,j.schedule_live
             FROM bf_stop_exceptions e JOIN bf_jobs j ON j.id=e.replacement_id WHERE e.job_id=3"""),
             [dict(decision='rescheduled',approval_status='pending',scheduled_date='2026-11-03',schedule_live=0)])
@@ -284,7 +291,7 @@ class RolloutScanTests(unittest.TestCase):
             self.assertTrue(self.scan('load',code).json['ok'])
         self.action('depart');self.action('client-arrival',job_id=3)
         self.scan('deliver','BF000007')
-        self.action('cancel-stop',job_id=3,reason='Site only accepted the large bin')
+        self.action('cancel-stop',job_id=3,decision='cancel',reason='Site only accepted the large bin')
         self.assertEqual(self.stage(),'navigate')
         self.action('client-arrival',job_id=4)
         self.assertTrue(self.scan('deliver','BF000006').json['ok'])
