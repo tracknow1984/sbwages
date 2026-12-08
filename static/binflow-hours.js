@@ -3,11 +3,22 @@
   const rows = [...document.querySelectorAll('[data-hours-row]')].map(row => {
     const closed = row.querySelector('input[type=checkbox]');
     const times = [...row.querySelectorAll('input[type=time]')];
-    const update = () => times.forEach(field => {
-      field.disabled = closed.checked;
-      field.required = !closed.checked;
-    });
+    const update = () => {
+      const partial = !closed.checked && times.some(field => field.value);
+      times.forEach(field => {
+        field.disabled = closed.checked;
+        field.required = partial;
+      });
+    };
     closed.addEventListener('change',update);
+    times.forEach(field => field.addEventListener('input',update));
+    const clear = row.querySelector('[data-clear-day]');
+    clear.hidden = false;
+    clear.addEventListener('click', () => {
+      closed.checked = false;
+      times.forEach(field => { field.value = ''; });
+      update();
+    });
     update();
     return {closed, times, update};
   });

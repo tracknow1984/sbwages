@@ -182,7 +182,11 @@ def register_binflow(app, db, require):
         migrate_day_close(db())
         from binflow_client_access import stage_invoice_reader
         reader_setup = stage_invoice_reader(db(), now())
+        from binflow_warehouse_hours import reset_nsw_december_2026
+        hours_reset = reset_nsw_december_2026(db(), now())
         db().commit()
+        if hours_reset is not None:
+            app.logger.warning('BinFlow NSW warehouse hours reset committed: %s', hours_reset)
         if reader_setup:
             app.logger.warning('BinFlow invoice reader setup: %s', reader_setup)
         if sbtx_bookings or sbtx_orders:
