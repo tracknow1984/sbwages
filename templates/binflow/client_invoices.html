@@ -44,6 +44,10 @@
     {{ document_action(url_for('bf_client_invoice_pdf',identifier=r.key,invoice_only=1),'invoice','Download invoice ' ~ r.number,true) }}
     {% for pod in r.pods %}{{ document_action(url_for('bf_client_invoice_pod',identifier=r.key,kind=pod.kind,doc_id=pod.id,download=1),'pod','Download POD ' ~ pod.label ~ ' for invoice ' ~ r.number,true) }}{% endfor %}
     {% if r.pods %}{{ document_action(url_for('bf_client_invoice_pdf',identifier=r.key),'documents','Download Invoice + PODs PDF · ' ~ r.number,true) }}{% endif %}
+    {% if g.invoice_owner_id %}
+    <a class="bf-document-icon bf-query-action" href="{{ url_for('bf_client_invoice_query',identifier=r.key) }}" aria-label="Query invoice {{ r.number }}">{{ icon('query') }} QUERY</a>
+    {% if r.query %}<small class="bf-query-result">{{ 'Closed' if r.query.status=='CLOSED' else 'Reply received' if r.query.replied else 'Query ' ~ r.query.status|lower }}</small>{% endif %}
+    {% endif %}
   </div></td>
 </tr>
 {% endfor %}

@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from openpyxl import load_workbook
+from PIL import Image
 from binflow_client_access import stage_invoice_reader
 from test_binflow_interstate import CAL, CLIENT, data
 import test_binflow_client_permissions as portal
@@ -259,3 +260,81 @@ class Reader(unittest.TestCase):
             self.assertEqual(jo.get(route).status_code,403,route)
         self.post(path,dict(version=2,action='disable'))
         self.assertEqual(jo.get(invoices.PORTAL).status_code,302)
+
+    send = portal.PortalPermissionTests.send
+
+    def prepare_query(self):
+        self.connect()
+        owner=self.account('blocktexx1')
+        self.link(owner)
+        with self.connection() as conn:
+            stage_invoice_reader(conn,'now')
+            reader=conn.execute('SELECT account_id FROM bf_invoice_readers').fetchone()[0]
+        self.post(f'{CAL}/access/{reader}/invoice-reader',dict(version=1,action='activate',password='sample-password'))
+        vals=self.values(owner)
+        self.post(invoices.BASE+'/new',vals,follow=False)
+        with self.connection() as conn:
+            conn.execute("UPDATE bf_rental_invoices SET status='created',invoice_id=? WHERE id=?",(billing.INVOICE,vals['draft_key']))
+        remote=dict(InvoiceID=billing.INVOICE,InvoiceNumber='INV-QLD-123',Contact={'ContactID':billing.CONTACT},
+                    Type='ACCREC',Status='AUTHORISED',DateString='2026-11-09',DueDateString='2026-12-15',
+                    Total=120.75,AmountDue=120.75)
+        return owner, invoices.PORTAL+'/'+vals['draft_key']+'/query', remote
+
+    @billing.connected_organisation
+    def test_jo_invoice_query_goes_to_warehouse_and_returns_only_its_replies(self):
+        owner,path,remote=self.prepare_query()
+        warehouse='/binflow/warehouse/messages'
+        general='/binflow/client/warehouses/QLD'
+        with patch('binflow_xero.api',return_value={'Invoices':[remote]}):
+            jo=self.visit('jo')
+            team=self.visit('blocktexx1')
+            self.assertIn('Query invoice INV-QLD-123',jo.get(invoices.PORTAL).text)
+            self.assertNotIn('Query invoice',team.get(invoices.PORTAL).text)
+            self.assertEqual(team.get(path).status_code,403)
+            self.assertEqual(jo.get(invoices.PORTAL+'/not-owned/query').status_code,404)
+            self.send(team,general,dict(body='Unrelated request',submission_key=uuid4().hex))
+            self.assertNotIn('Unrelated request',jo.get(path).text)
+            values=dict(body='Please clarify the freight rate',state='NSW',submission_key=uuid4().hex)
+            self.assertEqual(self.send(jo,path,dict(values,reply_to=1)).status_code,404)
+            self.assertEqual(self.send(jo,path,dict(values,body='   ')).status_code,400)
+            photo=io.BytesIO()
+            Image.new('RGB',(4,4)).save(photo,format='PNG')
+            for _ in range(2):
+                result=self.send(jo,path,dict(values,attachment=(io.BytesIO(photo.getvalue()),'freight.png')))
+                self.assertEqual(result.status_code,200)
+                self.assertIn('Please clarify the freight rate',result.text)
+            query,=self.rows('SELECT * FROM bf_invoice_queries')
+            mid=query['message_id']
+            route=f'{warehouse}/QLD/{owner}?message={mid}'
+            self.assertEqual(jo.get(path+f'/files/{mid}').data,photo.getvalue())
+            self.assertEqual(self.client.get(f'{warehouse}/QLD/{owner}/files/{mid}').data,photo.getvalue())
+            self.assertEqual(team.get(general+f'/files/{mid}').status_code,404)
+            self.assertEqual(team.get(path+f'/files/{mid}').status_code,403)
+            self.assertIn('Invoice query · INV-QLD-123',self.client.get(warehouse+'?state=QLD').text)
+            self.assertNotIn('INV-QLD-123',self.client.get(warehouse+'?state=NSW').text)
+            page=self.client.get(route).text
+            self.assertIn('Please clarify',page)
+            self.assertIn('Invoice queries',page)
+            filtered=self.client.get(warehouse+'?state=QLD&invoices=1').text
+            self.assertIn('INV-QLD-123',filtered)
+            self.assertNotIn('Unrelated request',filtered)
+            self.assertEqual(team.get(general+f'?message={mid}').status_code,404)
+            self.assertNotIn('Please clarify',team.get(general).text)
+            self.assertNotIn('Please clarify',team.get('/binflow/client/communications').text)
+            self.assertEqual(jo.get(general).status_code,403)
+            self.post(route,dict(body='The freight rate is confirmed.',submission_key=uuid4().hex))
+            self.assertIn('Reply received',jo.get(invoices.PORTAL).text)
+            self.assertIn('The freight rate is confirmed.',jo.get(path).text)
+            with self.connection() as conn:
+                conn.execute("UPDATE bf_warehouse_enquiries SET status='ACTIONED' WHERE message_id=?",(mid,))
+            follow=dict(body='Thank you',submission_key=uuid4().hex,reply_to=mid)
+            self.assertEqual(self.send(jo,path,follow).status_code,200)
+            self.assertNotIn('Reply received',jo.get(invoices.PORTAL).text)
+            self.assertIn('INV-QLD-123',self.client.get(warehouse+'?invoices=1&status=SENT').text)
+            self.assertIn('Thank you',self.client.get(route).text)
+            with self.connection() as conn:
+                conn.execute("UPDATE bf_warehouse_enquiries SET status='CLOSED' WHERE message_id=?",(mid,))
+            self.assertEqual(self.send(jo,path,dict(follow,submission_key=uuid4().hex)).status_code,409)
+            remote['Status']='VOIDED'
+            self.assertEqual(jo.get(path).status_code,404)
+            self.assertEqual(self.send(jo,path,dict(values,submission_key=uuid4().hex)).status_code,404)

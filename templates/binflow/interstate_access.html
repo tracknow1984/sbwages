@@ -47,7 +47,7 @@
     <div class="it-login-heading"><strong>{{ a.name }}</strong><span class="bf-badge">{{ 'Enabled' if a.active else 'Disabled' }}</span></div>
     <div>Username <strong>{{ a.username }}</strong></div>
     {% if a.invoice_owner %}
-    <div id="invoice-reader"><p>BlockTexx invoices only. No bookings, PODs or other portal access.</p>
+    <div id="invoice-reader"><p>BlockTexx invoices only. Jo can view and download invoices, send queries to QLD and read replies. No bookings, PODs or other portal access.</p>
     {% if current_user.role=='admin' %}
     <form method="post" action="{{ url_for('bf_invoice_reader_access',aid=a.id) }}" class="bf-form">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ a.auth_version }}">

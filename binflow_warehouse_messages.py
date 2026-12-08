@@ -46,6 +46,12 @@ def migrate(conn):
     if 'reply_to' not in columns:
         conn.execute('ALTER TABLE bf_warehouse_messages ADD COLUMN reply_to INTEGER REFERENCES bf_warehouse_messages(id)')
     conn.executescript("""
+        CREATE TABLE IF NOT EXISTS bf_invoice_queries (
+            message_id INTEGER PRIMARY KEY REFERENCES bf_warehouse_messages(id),
+            reader_id INTEGER NOT NULL REFERENCES bf_client_accounts(id),
+            invoice_key TEXT NOT NULL REFERENCES bf_rental_invoices(id),
+            tenant_id TEXT NOT NULL, xero_id TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS bf_query_invoice ON bf_invoice_queries(reader_id,invoice_key,message_id);
         CREATE INDEX IF NOT EXISTS bf_warehouse_replies ON bf_warehouse_messages(reply_to,id);
         CREATE TABLE IF NOT EXISTS bf_warehouse_enquiries (
             message_id INTEGER PRIMARY KEY REFERENCES bf_warehouse_messages(id),
@@ -99,7 +105,8 @@ def mark_opened(conn, item, uid, stamp):
 
 
 def message_list(conn, states, aid=None):
-    selected_state = request.args.get('state','')
+    invoice_only = aid is None and request.args.get('invoices')=='1'
+    selected_state = 'QLD' if invoice_only else request.args.get('state','')
     status = request.args.get('status','')
     if selected_state and selected_state not in states:
         abort(403)
@@ -114,8 +121,10 @@ def message_list(conn, states, aid=None):
         LEFT JOIN bf_warehouse_messages r ON r.id=(SELECT MAX(x.id) FROM bf_warehouse_messages x WHERE x.reply_to=m.id AND x.staff_id IS NOT NULL)
         WHERE m.state IN ({marks})"""
     args = list(visible)
+    if invoice_only:
+        sql+=' AND EXISTS(SELECT 1 FROM bf_invoice_queries q WHERE q.message_id=m.id)'
     if aid is not None:
-        sql+=' AND m.account_id=?'
+        sql+=' AND m.account_id=? AND NOT EXISTS(SELECT 1 FROM bf_invoice_queries q WHERE q.message_id=m.id)'
         args.append(aid)
     if status:
         sql+=' AND e.status=?'
@@ -126,10 +135,11 @@ def message_list(conn, states, aid=None):
         args.append(before)
     rows=conn.execute(sql+' ORDER BY m.id DESC LIMIT ?',(*args,PAGE_SIZE+1)).fetchall()
     return dict(threads=rows[:PAGE_SIZE],older=rows[PAGE_SIZE-1]['id'] if len(rows)>PAGE_SIZE else None,
-                selected=selected_state,selected_status=status,warehouse_statuses=STATUSES,inbox_states=states)
+                selected=selected_state,selected_status=status,warehouse_statuses=STATUSES,
+                inbox_states=('QLD',) if invoice_only else states,invoice_only=invoice_only)
 
 
-def register(app, db, client_access, access, render, now):
+def register(app, db, client_access, access, render, now, issued_invoice):
     @app.context_processor
     def inbox_navigation():
         def warehouse_queue():
@@ -149,13 +159,15 @@ def register(app, db, client_access, access, render, now):
     @client_access
     def bf_client_warehouses():
         rows = db().execute("""SELECT state,staff_id,created_at FROM bf_warehouse_messages WHERE id IN
-            (SELECT MAX(id) FROM bf_warehouse_messages WHERE account_id=? GROUP BY state)""",
+            (SELECT MAX(m.id) FROM bf_warehouse_messages m WHERE m.account_id=?
+             AND NOT EXISTS(SELECT 1 FROM bf_invoice_queries q WHERE q.message_id=COALESCE(m.reply_to,m.id))
+             GROUP BY m.state)""",
             (g.bf_client['id'],)).fetchall()
         return render_template('binflow/client_warehouses.html', account=g.bf_client,
                                warehouses=WAREHOUSES, map_centres=WAREHOUSE_MAP_CENTRES,
                                latest={row['state']: row for row in rows})
 
-    def save_message(state, aid, *, staff=False, parent=None):
+    def save_message(state, aid, *, staff=False, parent=None, invoice=None):
         conn=db()
         body=request.form.get('body','').strip()
         key=request.form.get('submission_key','')
@@ -163,6 +175,8 @@ def register(app, db, client_access, access, render, now):
             abort(400,'Enter a message between 1 and 4,000 characters.')
         if not re.fullmatch(r'[0-9a-f]{32}',key):
             abort(400,'Reopen the conversation and try again.')
+        if invoice and parent is None:
+            body=f"Invoice query · {invoice['number']} · {g.bf_client['name']}\n{body}"
         upload=request.files.get('attachment')
         file=None
         if upload and upload.filename:
@@ -180,6 +194,10 @@ def register(app, db, client_access, access, render, now):
                 WHERE m.account_id=? AND m.state=? AND m.staff_id IS ? AND m.submission_key=?""",
                 (aid,state,sender,key)).fetchone()
             if previous:
+                if invoice and (previous['reply_to']!=parent or not conn.execute(
+                        'SELECT 1 FROM bf_invoice_queries WHERE message_id=? AND reader_id=? AND invoice_key=? AND tenant_id=? AND xero_id=?',
+                        (parent or previous['id'],g.bf_client['id'],invoice['key'],invoice['tenant'],invoice['iid'])).fetchone()):
+                    abort(409,'Open the invoice again to send this query.')
                 if (previous['body']!=body or previous['name']!=(file[0] if file else None)
                         or previous['digest']!=(file[2] if file else None)
                         or parent is not None and previous['reply_to']!=parent):
@@ -195,8 +213,14 @@ def register(app, db, client_access, access, render, now):
                 abort(409,'This communication is closed. Start a new enquiry for the warehouse.')
             mid=conn.execute("""INSERT INTO bf_warehouse_messages(account_id,state,staff_id,body,created_at,submission_key,reply_to)
                 VALUES(?,?,?,?,?,?,?)""",(aid,state,sender,body,stamp,key,parent)).lastrowid
+            if invoice and parent is not None:
+                conn.execute("""UPDATE bf_warehouse_enquiries SET status='SENT',version=version+1
+                    WHERE message_id=? AND status IN ('ACTIONED','OPENED')""",(parent,))
             if not staff and parent is None:
                 conn.execute('INSERT INTO bf_warehouse_enquiries(message_id) VALUES(?)',(mid,))
+                if invoice:
+                    conn.execute('INSERT INTO bf_invoice_queries(message_id,reader_id,invoice_key,tenant_id,xero_id) VALUES(?,?,?,?,?)',
+                                 (mid,g.bf_client['id'],invoice['key'],invoice['tenant'],invoice['iid']))
             if file:
                 conn.execute('INSERT INTO bf_warehouse_files(message_id,name,mime,digest,contents) VALUES(?,?,?,?,?)',(mid,*file))
         return mid
@@ -222,6 +246,8 @@ def register(app, db, client_access, access, render, now):
         if raw is not None and mid is None:
             abort(404)
         item=enquiry(conn,state,aid,mid) if mid is not None else None
+        if not staff and item and conn.execute('SELECT 1 FROM bf_invoice_queries WHERE message_id=?',(mid,)).fetchone():
+            abort(404)
         if request.method=='POST':
             if staff and mid is None and 'reply_to' in request.form:
                 mid=request.form.get('reply_to',type=int)
@@ -240,6 +266,8 @@ def register(app, db, client_access, access, render, now):
             LEFT JOIN bf_warehouse_enquiries e ON e.message_id=m.id
             LEFT JOIN bf_warehouse_files f ON f.message_id=m.id WHERE m.account_id=? AND m.state=?"""
         args=[aid,state]
+        if not staff:
+            sql+=' AND NOT EXISTS(SELECT 1 FROM bf_invoice_queries q WHERE q.message_id=COALESCE(m.reply_to,m.id))'
         if item:
             sql+=' AND (m.id=? OR m.reply_to=?)'
             args.extend((mid,mid))
@@ -318,6 +346,9 @@ def register(app, db, client_access, access, render, now):
     @app.get('/binflow/client/warehouses/<state>/files/<int:mid>')
     @client_access
     def bf_client_message_attachment(state,mid):
+        if db().execute("""SELECT 1 FROM bf_warehouse_messages m JOIN bf_invoice_queries q
+            ON q.message_id=COALESCE(m.reply_to,m.id) WHERE m.id=?""",(mid,)).fetchone():
+            abort(404)
         return attachment(state,g.bf_client['id'],mid)
 
     @app.get('/binflow/warehouse/messages/<state>/<int:aid>/files/<int:mid>')
@@ -326,3 +357,50 @@ def register(app, db, client_access, access, render, now):
         if state not in staff_states(db()):
             abort(403)
         return attachment(state,aid,mid)
+
+    def query_context(identifier):
+        if not g.get('invoice_owner_id'):
+            abort(403)
+        # Verify current Xero status, tenant, contact and billing account on every request.
+        link, invoice=issued_invoice(identifier)
+        invoice['tenant']=link['tenant_id']
+        return invoice,(g.bf_client['id'],identifier,link['tenant_id'],invoice['iid'],link['account_id'])
+
+    query_scope="""q.reader_id=? AND q.invoice_key=? AND q.tenant_id=? AND q.xero_id=?
+        AND m.account_id=? AND m.state='QLD'"""
+
+    @app.route('/binflow/client/invoices/<identifier>/query',methods=['GET','POST'])
+    @client_access
+    def bf_client_invoice_query(identifier):
+        invoice,params=query_context(identifier)
+        conn=db()
+        if request.method=='POST':
+            parent=None
+            if 'reply_to' in request.form:
+                parent=request.form.get('reply_to',type=int)
+                if not parent or not conn.execute("""SELECT 1 FROM bf_invoice_queries q
+                    JOIN bf_warehouse_messages m ON m.id=q.message_id WHERE """+query_scope+
+                    ' AND q.message_id=?',(*params,parent)).fetchone():
+                    abort(404)
+            mid=save_message('QLD',g.invoice_owner_id,parent=parent,invoice=invoice)
+            return redirect(url_for(request.endpoint,identifier=identifier,_anchor=f'query-{parent or mid}'),303)
+        results=conn.execute("""SELECT q.message_id,e.status,m.id,m.staff_id,m.created_at,m.body,f.name AS attachment
+            FROM bf_invoice_queries q JOIN bf_warehouse_enquiries e ON e.message_id=q.message_id
+            JOIN bf_warehouse_messages m ON m.id=q.message_id OR m.reply_to=q.message_id
+            LEFT JOIN bf_warehouse_files f ON f.message_id=m.id WHERE """+query_scope+
+            ' ORDER BY q.message_id DESC,m.id',params)
+        threads={}
+        for row in results:
+            thread=threads.setdefault(row['message_id'],dict(id=row['message_id'],status=row['status'],messages=[]))
+            thread['messages'].append(row)
+        return render_template('binflow/client_invoice_query.html',account=g.bf_client,invoice=invoice,
+                               threads=threads.values(),new_key=lambda:secrets.token_hex(16))
+
+    @app.get('/binflow/client/invoices/<identifier>/query/files/<int:mid>')
+    @client_access
+    def bf_client_invoice_query_file(identifier,mid):
+        _,params=query_context(identifier)
+        if not db().execute("""SELECT 1 FROM bf_warehouse_messages m JOIN bf_invoice_queries q
+            ON q.message_id=COALESCE(m.reply_to,m.id) WHERE """+query_scope+' AND m.id=?',(*params,mid)).fetchone():
+            abort(404)
+        return attachment('QLD',g.invoice_owner_id,mid)

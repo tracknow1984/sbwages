@@ -1,6 +1,12 @@
 <section class="bf-panel bf-pad">
-  <h2>{{ 'Warehouse inbox' if staff else 'Sent communications' }}</h2>
+  <h2>{{ 'QLD invoice queries' if invoice_only else 'Warehouse inbox' if staff else 'Sent communications' }}</h2>
+  {% if invoice_only %}
+    <a href="{{ url_for('bf_warehouse_messages',state='QLD') }}">All QLD messages</a>
+  {% elif staff and 'QLD' in inbox_states %}
+    <a class="button secondary" href="{{ url_for('bf_warehouse_messages',state='QLD',invoices=1) }}">Invoice queries</a>
+  {% endif %}
   <form method="get" class="bf-filters">
+    {% if invoice_only %}<input type="hidden" name="invoices" value="1"><input type="hidden" name="state" value="QLD">{% endif %}
     {% if inbox_states|length > 1 %}<label>Warehouse<select name="state">
       <option value="">All warehouses</option>
       {% for code in inbox_states %}<option {{ 'selected' if selected==code }}>{{ code }}</option>{% endfor %}
@@ -19,5 +25,5 @@
     {% if thread.reply %}<p>Replied · {{ thread.reply|truncate(150) }}</p>{% elif not thread.legacy and thread.status in ('SENT','OPENED') %}<small>Awaiting reply</small>{% endif %}
   </article>
   {% else %}<p>No communications match this selection.</p>{% endfor %}
-  {% if older %}<p><a href="{{ url_for(request.endpoint,state=selected,status=selected_status,before=older) }}">Older communications</a></p>{% endif %}
+  {% if older %}<p><a href="{{ url_for(request.endpoint,state=selected,status=selected_status,before=older,invoices=1 if invoice_only else none) }}">Older communications</a></p>{% endif %}
 </section>

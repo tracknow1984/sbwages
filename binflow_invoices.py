@@ -433,6 +433,18 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                     row['pods']=supporting.get(row['key'],[])
                 if selected is not None:
                     return client_invoice_download(app,conn,link,rows,groups,period,file_format,pdf)
+                if g.get('invoice_owner_id'):
+                    # One lookup for the list, scoped to this reader and billing organisation.
+                    queries = conn.execute("""SELECT q.invoice_key,q.xero_id,e.status,
+                          (SELECT r.staff_id IS NOT NULL FROM bf_warehouse_messages r
+                           WHERE r.reply_to=q.message_id ORDER BY r.id DESC LIMIT 1) AS replied
+                        FROM bf_invoice_queries q JOIN bf_warehouse_messages m ON m.id=q.message_id
+                        JOIN bf_warehouse_enquiries e ON e.message_id=m.id
+                        WHERE q.reader_id=? AND m.account_id=? AND q.tenant_id=? AND m.state='QLD'
+                        ORDER BY q.message_id""",(g.bf_client['id'],link['account_id'],link['tenant_id']))
+                    latest = {(q['invoice_key'],q['xero_id']):q for q in queries}
+                    for row in rows:
+                        row['query']=latest.get((row['key'],row['iid']))
                 for row in rows:
                     groups[row['category']]['rows'].append(row)
             except (xero.XeroError,KeyError,TypeError,ValueError):
@@ -487,3 +499,5 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                              download_name=(secure_filename(str(row['number'])) or 'Invoice')+'.pdf')
         response.cache_control.no_store=True
         return response
+
+    return issued_invoice

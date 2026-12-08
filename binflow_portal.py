@@ -194,9 +194,9 @@ def register_portal(app, db, access, require, render, success, failure, now, act
     from binflow_interstate import register as register_interstate
     register_interstate(app,db,access,require,render,client_access,now,actor)
     from binflow_invoices import register as register_invoices
-    register_invoices(app,db,require,render,client_access,now,actor,pdf)
+    issued_invoice = register_invoices(app,db,require,render,client_access,now,actor,pdf)
     register_management(app, db, client_access, now)
-    warehouse_messages.register(app, db, client_access, access, render, now)
+    warehouse_messages.register(app, db, client_access, access, render, now, issued_invoice)
     from binflow_client_directory import register as register_directory
     register_directory(app,db,client_access,now)
     from binflow_supplier_profiles import register_suppliers

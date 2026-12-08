@@ -123,6 +123,8 @@
 /* Icon actions retain full labels for hover and assistive technology. */
 .bf-document-actions {display:flex;flex-wrap:wrap;gap:6px;max-width:200px}
 .bf .bf-document-icon {position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;min-height:44px;padding:10px;border:1px solid #cbd9e6;border-radius:8px;background:#f6f9fd;color:#245985;text-decoration:none;box-sizing:border-box}
+.bf .bf-document-icon.bf-query-action {width:auto;gap:5px;padding:8px;color:#14554c;background:#eaf8f4;border-color:#9bcfc1;font-size:12px;font-weight:750}
+.bf-query-result {display:block;width:100%;color:#14554c;font-weight:650}
 .bf-document-icon>.bf-icon {width:22px;height:22px;flex:none}
 .bf .bf-document-icon:hover {background:#e7f0fa;border-color:#83a8cc;text-decoration:none}
 .bf .bf-document-icon:focus-visible {outline:3px solid #317dc1;outline-offset:2px}
