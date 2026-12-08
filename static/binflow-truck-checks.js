@@ -42,6 +42,7 @@ if (inspection) {
   nav.className='bf-inspection-nav';
   const back=document.createElement('button'), next=document.createElement('button'), progress=document.createElement('span');
   back.type=next.type='button'; back.className='secondary'; next.className='primary';
+  back.dataset.inspectionBack='';
   back.textContent='Back'; next.textContent='Next'; progress.setAttribute('role','status');
   nav.append(back,progress,next);inspection.append(nav);
   function save(){

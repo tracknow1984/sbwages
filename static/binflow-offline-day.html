@@ -5,6 +5,8 @@
   <title>BinFlow · Offline scanner</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/binflow.css">
+  <link rel="stylesheet" href="/static/driver-navigation.css">
+  <script defer src="/static/driver-navigation.js"></script>
   <script defer src="/static/binflow-offline-day.js"></script>
   <script defer src="/static/vendor/jsQR.min.js"></script>
   <script defer src="/static/binflow-outbox.js"></script>
@@ -13,7 +15,16 @@
   <script defer src="/static/binflow-driver.js"></script>
 </head>
 <body><main class="bf">
-  <section class="bf-panel bf-pad">
+  <div class="driver-back-row">
+    <a class="driver-back" data-driver-back href="/binflow/driver/my-day?summary=1"><span aria-hidden="true">‹</span> Back</a>
+    <span class="driver-back-message" data-back-message role="status" hidden></span>
+  </div>
+  <section class="bf-panel bf-pad" id="offline-summary" hidden>
+    <h1>Driver day · Offline</h1>
+    <p>Reconnect to view your full day. Saved scans will upload when you have signal.</p>
+    <button type="button" class="primary" id="resume-scanner">Resume scanner</button>
+  </section>
+  <section class="bf-panel bf-pad" id="offline-scanner">
     <h1>Offline scanner</h1>
     <p id="instructions">Reconnect and open your current scan step to start scanning.</p>
     <section id="offline-dropoff-plan" hidden>

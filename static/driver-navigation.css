@@ -1,0 +1,28 @@
+.driver-back-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; flex-wrap:wrap; }
+.driver-back-row .driver-menu-back { margin:0; }
+.driver-back-switch { margin:0; }
+body .driver-back,body button.driver-back {
+  display:inline-flex; align-items:center; justify-content:center; flex:none; gap:7px;
+  color:#123e65; background:#edf4fc; border:1px solid #c8d9eb; border-radius:12px;
+  min-height:44px; padding:0 14px 0 11px; font:700 15px/1.2 system-ui,sans-serif;
+  cursor:pointer; white-space:nowrap; text-decoration:none; box-shadow:none; box-sizing:border-box;
+}
+body .driver-back:hover,body .driver-back:focus-visible { background:#dae9fa; text-decoration:none; }
+body .driver-back:focus-visible { outline:3px solid #2867ac; outline-offset:2px; }
+.driver-back > span { font:normal 30px/1 Arial,sans-serif; transform:translateY(-1px); }
+body .driver-back[hidden],body .driver-back-switch[hidden],.driver-back-message[hidden] { display:none!important; }
+.driver-back-message { display:block; flex-basis:100%; font-size:14px; color:#5a410a; padding:10px 14px; background:#fff5db; border-radius:10px; }
+.driver-appbar .driver-back-message { position:absolute; top:100%; left:10px; right:10px; z-index:50; }
+body.driver-account .driver-appbar:has(.driver-back) { gap:8px; padding-inline:max(12px,calc((100vw - 520px)/2)); }
+@media (max-width:470px) {
+  .driver-account .driver-appbar .driver-home-link { display:none; }
+}
+@media (min-width:471px) {
+  .driver-account .driver-appbar nav .driver-nav-home { display:none; }
+}
+@media (max-width:340px) {
+  .driver-appbar .bf-product-brand .bf-brand-wordmark { font-size:16px; }
+  .driver-appbar .bf-product-brand { gap:5px; }
+}
+@media print { .driver-back,.driver-back-row,.driver-back-switch,.driver-back-message {display:none!important;} }
+.bf-day a.bf-next.driver-calendar-link { white-space:normal; text-align:center; line-height:1.35; }

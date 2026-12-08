@@ -1,0 +1,12 @@
+{% if nav.warehouse %}
+<form class="driver-back-switch no-print" method="post" action="{{ url_for('bf_switch_workspace') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="workspace" value="driver">
+  <button type="submit" class="driver-back" data-driver-switch data-no-icon><span aria-hidden="true">‹</span> Back</button>
+</form>
+{% endif %}
+{% set review_day = request.endpoint == 'bf_workday' and workday and workday.flow_version == 2
+    and not workday.finished_at and not workday.truck_id and overview_valid and request.args.get('review') != 'overview' %}
+<a class="driver-back no-print" data-driver-back data-no-icon
+   {% if review_day %}data-driver-step href="{{ url_for('bf_workday', review='overview') }}"{% else %}href="{{ nav.parent }}"{% endif %} {% if nav.warehouse %}hidden{% endif %}><span aria-hidden="true">‹</span> Back</a>
+<span class="driver-back-message" data-back-message role="status" hidden></span>

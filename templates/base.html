@@ -1,6 +1,7 @@
 {% from 'binflow/brand.html' import brand as binflow_brand %}
 {% from 'empire_brand.html' import logo, credit %}
 {% set bf_surface = tab == 'binflow' or (request.endpoint or '').startswith('bf_') %}
+{% set nav = driver_navigation(csrf_token()) if current_user and not induction_gate and (binflow_driver or driver_demo or (binflow_warehouse and 'driver' in staff_workspaces)) else none %}
 <!doctype html>
 <html lang="en-AU">
 <head>
@@ -21,6 +22,11 @@
     {% if request.endpoint == 'admin_dashboard' %}<link rel="stylesheet" href="{{ url_for('static', filename='owner-dashboard.css') }}">{% endif %}
     <script src="{{ url_for('static', filename='empire-nav.js') }}" defer></script>
   {% endif %}
+  {% if nav %}
+  <meta name="driver-navigation" content="{{ nav.scope }}" data-page="{{ nav.page }}"{% if nav.root %} data-root{% endif %}>
+  <link rel="stylesheet" href="{{ url_for('static',filename='driver-navigation.css') }}">
+  <script defer src="{{ url_for('static',filename='driver-navigation.js') }}"></script>
+  {% endif %}
   {% if binflow_driver %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-portal.css') }}">{% endif %}
   {% if current_user and binflow_allowed and not driver_demo and not session.get('live_test_driver') and not session.get('testdriver_version') %}
   <meta name="bf-scan-owner" content="{{ current_user.id }}">
@@ -32,12 +38,14 @@
 <body class="{{ 'bf-field-worker ' if binflow_driver or binflow_warehouse or driver_demo }}{{ 'bf-ui ' if bf_surface }}{{ 'employee-app' if current_user and current_user.role == 'employee' else 'admin-app' }}{{ ' binflow-app' if current_user and tab == 'binflow' else '' }}{{ ' driver-mode' if driver_mode else '' }}{{ ' driver-journey' if journey_mode else '' }}{{ ' driver-account' if binflow_driver else '' }}">
 {% if journey_mode %}
 <header class="driver-appbar">
+  {% if nav and not nav.root %}{% include 'binflow/driver_back.html' %}{% endif %}
   <a class="brand" href="{{ url_for('bf_workday') }}">{{ binflow_brand() }}</a>
   <div class="driver-appbar-menu">
     {% if binflow_driver %}<a class="driver-home-link" href="{{ url_for('employee_dashboard') }}">Driver menu</a>{% endif %}
     <details>
     <summary aria-label="Open BinFlow options">{% if binflow_driver %}<span aria-hidden="true">•••</span>{% else %}Menu <span aria-hidden="true">☰</span>{% endif %}</summary>
     <nav aria-label="BinFlow menu">
+      {% if binflow_driver %}<a class="driver-nav-home" href="{{ url_for('employee_dashboard') }}">Driver menu</a>{% endif %}
       <a href="{{ url_for('bf_workday') }}">Driver day</a>
       {% if binflow_driver and not driver_demo and not g.live_cycle %}<a href="{{ url_for('bf_driver_calendar') }}">My calendar</a>{% endif %}
       <a href="{{ url_for('bf_daily_pods') }}">Daily PODs</a>
@@ -72,9 +80,14 @@
 </nav>{% endif %}{% endif %}
 {% endif %}
 <main class="{{ 'auth-main' if not current_user else 'main' }}{{ ' driver-menu-page' if binflow_driver and tab in ('home','details-menu') else '' }}">
-{% if binflow_driver and not induction_gate and not journey_mode and tab != 'home' %}
-  {% set personal_page = tab in ('details','payslips','history','induction','documents','leave') %}
-  <a class="driver-menu-back no-print" href="{{ url_for('employee_details_menu' if personal_page else 'employee_dashboard') }}"><span aria-hidden="true">←</span> {{ 'My Details' if personal_page else 'Driver menu' }}</a>
+{% if nav and not nav.root and not journey_mode %}
+  <div class="driver-back-row no-print">
+    {% include 'binflow/driver_back.html' %}
+    {% if binflow_driver %}
+    {% set personal_page = tab in ('details','payslips','history','induction','documents','leave') %}
+    <a class="driver-menu-back" href="{{ url_for('employee_details_menu' if personal_page else 'employee_dashboard') }}">{{ 'My Details' if personal_page else 'Driver menu' }}</a>
+    {% endif %}
+  </div>
 {% endif %}
 {% if g.live_cycle and tab=='binflow' %}<p class="bf-note no-print"><strong>LIVE TEST</strong> · Records appear in the live admin registers. <a href="{{ url_for('bf_live_labels') }}">Bin IDs &amp; QR labels</a></p>{% endif %}
 {% block dashboard_greeting %}{% endblock %}

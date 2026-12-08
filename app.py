@@ -404,6 +404,8 @@ def create_app(test_config=None):
 
     app.jinja_env.filters.update(money=money, hours=hours, display_date=display_date, display_datetime=display_datetime,
                                 recording_datetime=recording_datetime)
+    from driver_navigation import driver_navigation
+    app.jinja_env.globals['driver_navigation'] = driver_navigation
     app.context_processor(lambda: dict(csrf_token=csrf_token, current_user=g.user, today=today(), mail_ready=mail_ready(), work_weeks=WORK_WEEKS,
                                        business_roles=BUSINESS_ROLES, working_states=WORKING_STATES, assigned_roles=assigned_roles,
                                        binflow_office=can_manage_binflow(g.user), staff_workspaces=workspaces(g.user), active_workspace=current_workspace(g.user)))

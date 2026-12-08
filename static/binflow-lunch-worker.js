@@ -11,10 +11,11 @@ self.addEventListener('notificationclick', event => {
 });
 
 importScripts('/static/binflow-outbox.js');
-const scanCache = 'binflow-offline-scanner-v3';
+const scanCache = 'binflow-offline-scanner-v4';
 const scannerAssets = [
   '/static/binflow-offline-day.html', '/static/binflow-offline-day.js', '/static/vendor/jsQR.min.js',
   '/static/binflow-driver.js', '/static/binflow-sync.js', '/static/binflow-outbox.js',
+  '/static/driver-navigation.js', '/static/driver-navigation.css',
   '/static/binflow-scan-feedback.js', '/static/style.css', '/static/binflow.css'
 ];
 self.addEventListener('install', event => {
