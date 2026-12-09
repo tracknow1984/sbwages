@@ -1,5 +1,6 @@
 """State collection profiles and a dated planning calendar; never fabricate stock/jobs."""
 import calendar
+from binflow_dropoffs import BOOKINGS_WITH_RECEIPTS
 import binflow_warehouse_hours as warehouse_hours
 import json
 import re
@@ -312,7 +313,7 @@ def register_collections(app,db,access,require,render,success,now,actor):
         for (region,day),info in closeouts(db(),start.isoformat(),end.isoformat(),data['selected'],test=True).items():
             test_closed.setdefault(day,{})[region]=info
         dropoffs={}
-        for row in db().execute("""SELECT state,day,arrival,stock FROM bf_dropoffs WHERE status='Approved'
+        for row in db().execute(BOOKINGS_WITH_RECEIPTS + """WHERE d.status='Approved'
                 AND day BETWEEN ? AND ? AND (?='' OR state=?) ORDER BY arrival,id""",
                 (start.isoformat(),end.isoformat(),data['selected'],data['selected'])):
             dropoffs.setdefault(row['day'],[]).append(row)

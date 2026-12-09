@@ -1,0 +1,3 @@
+{% macro received(booking) -%}
+{% if booking.received_packages %}<div><small>{{ booking.received_packages }} {{ 'package' if booking.received_packages==1 else 'packages' }} received</small></div>{% endif %}
+{%- endmacro %}

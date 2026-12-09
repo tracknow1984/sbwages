@@ -49,6 +49,7 @@
       <a href="{{ url_for('bf_workday') }}">Driver day</a>
       {% if binflow_driver and not driver_demo and not g.live_cycle %}<a href="{{ url_for('bf_driver_calendar') }}">My calendar</a>{% endif %}
       <a href="{{ url_for('bf_daily_pods') }}">Daily PODs</a>
+      {% if can_receive_stock %}<a href="{{ url_for('bf_receipts') }}">Receive warehouse stock</a>{% endif %}
       {% if driver_demo or (binflow_driver and 'warehouse' in staff_workspaces) %}
       {% from 'binflow/phone_warehouse_actions.html' import task_button with context %}
       <div class="bf-phone-only bf-phone-actions">{{ task_button('weigh','Weigh now') }}{{ task_button('bale','CREATE BALE') }}</div>

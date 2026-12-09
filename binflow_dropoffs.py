@@ -10,6 +10,11 @@ from binflow_warehouse_messages import WAREHOUSES
 ZONES = {'QLD':'Australia/Brisbane', 'VIC':'Australia/Melbourne', 'NSW':'Australia/Sydney'}
 
 
+BOOKINGS_WITH_RECEIPTS = """SELECT d.*,
+    (SELECT COUNT(*) FROM bf_warehouse_receipts r WHERE r.booking_id=d.id) AS received_packages
+    FROM bf_dropoffs d """
+
+
 def migrate(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS bf_dropoffs (
         id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES bf_client_accounts(id),
@@ -53,7 +58,7 @@ def register_client(app,db,client_access,now):
                 return redirect(url_for('bf_client_dropoffs'),303)
             except ValueError as exc:
                 error=str(exc)
-        rows=db().execute('SELECT * FROM bf_dropoffs WHERE account_id=? ORDER BY id DESC',(aid,)).fetchall()
+        rows=db().execute(BOOKINGS_WITH_RECEIPTS+'WHERE d.account_id=? ORDER BY d.id DESC',(aid,)).fetchall()
         return render_template('binflow/client_dropoffs.html',account=g.bf_client,warehouses=WAREHOUSES,
             rows=rows,error=error,token=secrets.token_hex(16)),400 if error else 200
 

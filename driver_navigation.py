@@ -12,6 +12,7 @@ PAGES = {
     'employee_leave_history', 'employee_leave', 'employee_prestart', 'employee_prestart_detail',
     'bf_workday', 'bf_run', 'bf_driver_calendar', 'bf_driver_preload', 'bf_daily_pods',
     'bf_driver_pods', 'bf_job', 'bf_pod', 'bf_load_list', 'bf_delivery_photos',
+    'bf_receipts', 'bf_receipt_new', 'bf_receipt_detail',
     'bf_phone_weigh', 'bf_bin_weigh', 'bf_warehouse', 'bf_bales', 'bf_bale_new', 'bf_bale',
     'bf_bale_transfer', 'bf_bale_transfer_new', 'bf_warehouse_messages',
 }
@@ -47,6 +48,10 @@ def driver_navigation(csrf):
         parent = url_for('bf_run',truck_id=request.view_args['truck_id'],date=request.args.get('date'))
     elif endpoint == 'bf_run':
         parent = url_for('bf_workday',summary=1)
+    elif endpoint in ('bf_receipt_label', 'bf_receipt_weigh'):
+        parent = url_for('bf_receipt_detail', rid=request.view_args['rid'])
+    elif endpoint in ('bf_receipt_new', 'bf_receipt_detail'):
+        parent = url_for('bf_receipts')
     elif endpoint == 'bf_pod':
         parent = url_for('bf_job',job_id=request.view_args['job_id'])
     elif endpoint == 'bf_job':

@@ -25,6 +25,25 @@ def migrate_bale_scans(conn):
     if 'override_total_g' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_open_bale_sources)')}:
         conn.execute('ALTER TABLE bf_open_bale_sources ADD COLUMN override_total_g INTEGER')
 
+    conn.execute("""CREATE TABLE IF NOT EXISTS bf_receipt_bale_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_id INTEGER NOT NULL REFERENCES bf_warehouse_receipts(id),
+        draft_key TEXT NOT NULL, bale_id INTEGER REFERENCES bf_bales(id),
+        net_g INTEGER NOT NULL CHECK(net_g>0), scanned_at TEXT NOT NULL,
+        scanned_by TEXT NOT NULL, override_total_g INTEGER,
+        UNIQUE(receipt_id,draft_key))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS bf_receipt_bale_draft ON bf_receipt_bale_sources(draft_key,bale_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS bf_receipt_bale_finished ON bf_receipt_bale_sources(bale_id)")
+
+
+# Includes portions physically moved into open drafts as well as completed bales.
+RECEIPT_BALANCE = """r.net_g - COALESCE((SELECT SUM(a.net_g)
+    FROM bf_receipt_bale_sources a WHERE a.receipt_id=r.id),0)"""
+
+
+def receipt_remaining_g(conn, rid):
+    row = conn.execute(f'SELECT {RECEIPT_BALANCE} FROM bf_warehouse_receipts r WHERE r.id=?',(rid,)).fetchone()
+    return row[0] if row else None
+
 
 BALE_LIMIT_G = 300_000
 BALE_OVERRIDE_LIMIT_G = 330_000
@@ -225,6 +244,14 @@ def register(app,db,access,require,render,success,failure,now,actor):
                 AND NOT EXISTS (SELECT 1 FROM bf_bale_sources c WHERE c.item_id=i.id)
                 ORDER BY l.name,m.name COLLATE NOCASE,b.code""",tuple(ids)).fetchall()
 
+    def receipt_stock(wid):
+        if not wid or g.get('live_cycle') or g.get('bf_demo_token'):
+            return []
+        return db().execute(f"""SELECT r.*, {RECEIPT_BALANCE} AS remaining_g
+            FROM bf_warehouse_receipts r JOIN bf_material_classes m ON m.id=r.material_id AND m.active=1
+            WHERE r.warehouse_id=? AND r.net_g IS NOT NULL AND {RECEIPT_BALANCE}>0
+            ORDER BY r.material_name COLLATE NOCASE,r.id""",(wid,)).fetchall()
+
     @app.get('/binflow/bales')
     @warehouse_staff
     def bf_bales():
@@ -278,9 +305,60 @@ def register(app,db,access,require,render,success,failure,now,actor):
         return i
 
     def draft_rows(key):
-        return db().execute("""SELECT s.*,s.bin_code AS code,s.material_name AS material,i.job_id
+        bins = db().execute("""SELECT s.*,s.bin_code AS code,s.material_name AS material,i.job_id
             FROM bf_open_bale_sources s JOIN bf_job_bins i ON i.id=s.item_id
             WHERE s.draft_key=? ORDER BY s.event_id""",(key,)).fetchall()
+        receipts = db().execute("""SELECT -a.id AS item_id, NULL AS bin_id, r.id AS receipt_id,
+            r.code, r.code AS bin_code, r.warehouse_id, r.material_id, r.material_name, r.material_name AS material,
+            r.client_name, r.package_type, a.net_g,a.scanned_at,a.scanned_by,a.override_total_g
+            FROM bf_receipt_bale_sources a JOIN bf_warehouse_receipts r ON r.id=a.receipt_id
+            WHERE a.draft_key=? AND a.bale_id IS NULL ORDER BY a.id""",(key,)).fetchall()
+        return [*bins,*receipts]
+
+    def scan_receipt(r, key, rows, mid, wid, action):
+        if r['warehouse_id'] != wid or r['net_g'] is None:
+            raise ValueError('Receive and weigh this package at the selected warehouse first.')
+        if mid is not None and r['material_id'] != mid:
+            raise ValueError('This package has a different material classification.')
+        saved = next((s for s in rows if 'receipt_id' in s.keys() and s['receipt_id']==r['id']),None)
+        if action=='undo':
+            if not saved or request.form.get('source_item',type=int)!=saved['item_id']:
+                raise ValueError('Refresh this bale and check the current receipt allocation.')
+            db().execute('DELETE FROM bf_receipt_bale_sources WHERE id=? AND bale_id IS NULL',(-saved['item_id'],))
+        elif saved and request.form.get('portion_kg') and weight(request.form['portion_kg']) != saved['net_g']:
+            raise ValueError(f"This bale already has {saved['net_g']/1000:g} kg from {r['code']}. Undo the allocation to change it.")
+        elif not saved:
+            material(r['material_id'])
+            if len(rows)>=200:
+                raise ValueError('Use at most 200 sources per bale.')
+            remaining = receipt_remaining_g(db(),r['id'])
+            if remaining is None or remaining<=0:
+                raise ValueError('This receipt has no stock left to allocate.')
+            if not request.form.get('portion_kg'):
+                current=sum(s['net_g'] for s in rows)
+                db().rollback()
+                return jsonify(ok=False,quantity_required=True,code=r['code'],remaining_g=remaining,
+                               target_space_g=max(BALE_LIMIT_G-current,0),client_name=r['client_name'],
+                               package_type=r['package_type'],material_name=r['material_name'])
+            portion = weight(request.form['portion_kg'])
+            if portion>remaining:
+                raise ValueError(f'Only {remaining/1000:g} kg remains on this receipt. Enter a smaller portion.')
+            projected = sum(s['net_g'] for s in rows)+portion
+            check_bale_limit(projected)
+            override=projected>BALE_LIMIT_G
+            if override and (request.form.get('override_total_g',type=int)!=projected
+                             or request.form.get('override_item_id',type=int)!=-r['id']):
+                db().rollback()
+                return jsonify(ok=False,override_required=True,sources=[dict(s) for s in rows],projected_g=projected,
+                               item_id=-r['id'],code=r['code'],portion_kg=str(Decimal(portion)/1000),
+                               message=f"{r['code']} would take this bale to {projected/1000:g} kg."),409
+            db().execute("""INSERT INTO bf_receipt_bale_sources
+                (receipt_id,draft_key,net_g,scanned_at,scanned_by,override_total_g)
+                VALUES(?,?,?,?,?,?)""",(r['id'],key,portion,now(),actor(),projected if override else None))
+        current=[dict(s) for s in draft_rows(key)]
+        db().commit()
+        return jsonify(ok=True,sources=current,code=r['code'],receipt_id=r['id'],
+                       duplicate=bool(saved and action!='undo'))
 
     def draft_key():
         key = request.form.get('request_key','')
@@ -305,15 +383,20 @@ def register(app,db,access,require,render,success,failure,now,actor):
             if rows and (rows[0]['warehouse_id'] != wid or rows[0]['material_id'] != mid):
                 raise ValueError('Open the bale at its original warehouse with its original material.')
             code = request.form.get('code','').strip()
-            if '/binflow/qr/' in code:
-                code = urlparse(code).path.rstrip('/').split('/')[-1]
-            b = db().execute('SELECT * FROM bf_bins WHERE code=? OR token=?',(code.upper(),code)).fetchone()
-            if not b:
-                raise ValueError('Bin QR code not recognised. Scan a physical bin label.')
-            saved = next((row for row in rows if row['bin_id']==b['id']), None)
-            action = request.form.get('action','scan')
+            action=request.form.get('action','scan')
             if action not in ('scan','undo'):
                 raise ValueError('Choose scan or undo.')
+            if '/binflow/warehouse/receipts/qr/' in code or '/binflow/qr/' in code:
+                code=urlparse(code).path.rstrip('/').split('/')[-1]
+            b=db().execute('SELECT * FROM bf_bins WHERE code=? OR token=?',(code.upper(),code)).fetchone()
+            if not b:
+                if not (g.get('live_cycle') or g.get('bf_demo_token')):
+                    r=db().execute('SELECT * FROM bf_warehouse_receipts WHERE warehouse_id=? AND (code=? OR token=?)',
+                                   (wid,code.upper(),code)).fetchone()
+                    if r:
+                        return scan_receipt(r,key,rows,mid,wid,action)
+                raise ValueError('QR code not recognised. Scan a bin or warehouse receipt from this warehouse.')
+            saved = next((row for row in rows if row['bin_id']==b['id']), None)
             undo = action=='undo'
             if undo:
                 if not saved or request.form.get('source_item',type=int)!=saved['item_id']:
@@ -382,7 +465,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
                     allowed(old['origin_id']);return success('This bale was already created.','bf_bale',bid=old['id'])
                 codes=request.form.getlist('source_code');versions=request.form.getlist('source_item')
                 if not codes or len(codes)>200 or len(codes)!=len(versions):
-                    raise ValueError('Scan between 1 and 200 source bins before creating the bale.')
+                    raise ValueError('Scan between 1 and 200 stock sources before creating the bale.')
                 sources=draft_rows(key)
                 if (not sources or sources[0]['warehouse_id']!=wid or
                         sources[0]['material_id']!=request.form.get('material_id',type=int) or
@@ -407,20 +490,23 @@ def register(app,db,access,require,render,success,failure,now,actor):
                     SELECT ?,item_id,bin_id,bin_code,material_id,material_name,net_g,scanned_at,scanned_by
                     FROM bf_open_bale_sources WHERE draft_key=?""",(bid,key))
                 db().execute('DELETE FROM bf_open_bale_sources WHERE draft_key=?',(key,))
+                receipt_count=db().execute("""UPDATE bf_receipt_bale_sources SET bale_id=?
+                    WHERE draft_key=? AND bale_id IS NULL""",(bid,key)).rowcount
                 if grams > BALE_LIMIT_G:
                     signers = [s['scanned_by'] for s in approvals]
                     if finish_override:
                         signers.append(actor())
                     event('Capacity override · '+f'{grams/1000:g} kg',bid,wid=wid,
                           details=json.dumps(dict(net_g=grams,approved_by=signers)))
-                event('Bale created from weighed bins',bid,wid=wid,details=json.dumps(dict(net_g=grams,material=sources[0]['material_name'])))
+                creation='Bale created from weighed stock' if receipt_count else 'Bale created from weighed bins'
+                event(creation,bid,wid=wid,details=json.dumps(dict(net_g=grams,material=sources[0]['material_name'])))
                 readiness(db(),wid,now())
                 return success('Bale created. Print and attach its label.','bf_bale',bid=bid)
             except (ValueError,InvalidOperation) as error:return failure(error,'bf_bale_new',draft=request.form.get('request_key',''))
         if request.args.get('stock') == '1':
             wid = request.args.get('warehouse',type=int)
             allowed(wid)
-            return render_template('binflow/bale_available.html',ready_bins=available_bins((wid,))), 200, {'Cache-Control':'no-store'}
+            return render_template('binflow/bale_available.html',ready_bins=available_bins((wid,)),ready_receipts=receipt_stock(wid)), 200, {'Cache-Control':'no-store'}
         key=request.args.get('draft') or secrets.token_urlsafe(24)
         closed=db().execute('SELECT id,origin_id FROM bf_bales WHERE request_key=?',(key,)).fetchone()
         if closed:
@@ -437,12 +523,18 @@ def register(app,db,access,require,render,success,failure,now,actor):
             selected = g.live_cycle['origin_id'] if g.get('live_cycle') else ws[0]['id']
         visible={w['id'] for w in ws}
         drafts=[r for r in db().execute("""SELECT s.draft_key,s.warehouse_id,l.name AS warehouse,
-            s.material_name,COUNT(*) AS bins,MIN(s.event_id) AS first_scan FROM bf_open_bale_sources s
-            JOIN bf_locations l ON l.id=s.warehouse_id GROUP BY s.draft_key ORDER BY first_scan""")
+            s.material_name,COUNT(*) AS bins,MIN(s.scanned_at) AS first_scan FROM (
+                SELECT draft_key,warehouse_id,material_name,scanned_at FROM bf_open_bale_sources
+                UNION ALL SELECT a.draft_key,r.warehouse_id,r.material_name,a.scanned_at
+                FROM bf_receipt_bale_sources a JOIN bf_warehouse_receipts r ON r.id=a.receipt_id WHERE a.bale_id IS NULL
+            ) s JOIN bf_locations l ON l.id=s.warehouse_id GROUP BY s.draft_key ORDER BY first_scan""")
             if r['warehouse_id'] in visible and r['draft_key']!=key]
         mid=rows[0]['material_id'] if rows else None
+        receipts=receipt_stock(selected)
+        selected_receipt=next((r for r in receipts if r['id']==request.args.get('receipt',type=int)),None)
         return view('bale_new',warehouses=ws,selected=selected,request_key=key,selected_material=mid,
           sources=[dict(s) for s in rows],drafts=drafts,ready_bins=available_bins((selected,)) if selected else [],
+          ready_receipts=receipts,selected_receipt=selected_receipt,
           materials=db().execute('SELECT * FROM bf_material_classes WHERE active=1 OR id=? ORDER BY name',(mid,)).fetchall())
 
     def bale(bid):
@@ -460,6 +552,10 @@ def register(app,db,access,require,render,success,failure,now,actor):
         b=bale(bid)
         return view('bale',bale=b,warehouse=db().execute('SELECT * FROM bf_locations WHERE id=?',(b['warehouse_id'],)).fetchone(),
           sources=db().execute('SELECT s.*,i.job_id FROM bf_bale_sources s JOIN bf_job_bins i ON i.id=s.item_id WHERE s.bale_id=? ORDER BY s.bin_code',(bid,)).fetchall(),
+          receipt_warehouses={w['id'] for w in warehouse_locations(db())},
+          receipt_sources=db().execute("""SELECT r.id,r.code,r.warehouse_id,r.material_name,r.client_name,r.package_type,a.net_g
+              FROM bf_receipt_bale_sources a JOIN bf_warehouse_receipts r ON r.id=a.receipt_id
+              WHERE a.bale_id=? ORDER BY r.code""",(bid,)).fetchall(),
           history=db().execute('SELECT * FROM bf_bale_events WHERE bale_id=? ORDER BY id',(bid,)).fetchall(),
           materials=db().execute('SELECT * FROM bf_material_classes WHERE active=1 ORDER BY name').fetchall())
 
@@ -510,8 +606,9 @@ def register(app,db,access,require,render,success,failure,now,actor):
                         raise ValueError('Confirm the capacity override for a corrected weight above 300 kg.')
                     if grams > BALE_LIMIT_G:
                         event(f'Capacity override · {grams/1000:g} kg',bid,wid=b['warehouse_id'],details=reason)
-                if m['id']!=b['material_id'] and db().execute('SELECT 1 FROM bf_bale_sources WHERE bale_id=?',(bid,)).fetchone():
-                    raise ValueError('Material is locked to the scanned source bins. It cannot be changed.')
+                if m['id']!=b['material_id'] and db().execute("""SELECT 1 FROM bf_bale_sources WHERE bale_id=?
+                        UNION ALL SELECT 1 FROM bf_receipt_bale_sources WHERE bale_id=? LIMIT 1""",(bid,bid)).fetchone():
+                    raise ValueError('Material is locked to the scanned sources. It cannot be changed.')
                 db().execute('UPDATE bf_bales SET net_g=?,material_id=?,material_name=?,version=version+1 WHERE id=?',(grams,m['id'],m['name'],bid))
                 event('Bale corrected; label reprint required',bid,wid=b['warehouse_id'],details=json.dumps(dict(reason=reason,old_g=b['net_g'],new_g=grams,old_material=b['material_name'],material=m['name'])))
             readiness(db(),b['warehouse_id'],now())

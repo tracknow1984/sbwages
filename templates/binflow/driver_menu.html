@@ -12,7 +12,8 @@
     ('EMPIRE WIRE', 'employee_hit_me', 'broadcast'),
     ('MY TIMESHEET', 'employee_timesheet', 'clock'),
     ('MY CALENDAR', 'bf_driver_calendar', 'calendar'),
-    ('START BIN FLOW', 'bf_resume', 'truck'),
+    ('START BIN FLOW', 'bf_resume', 'truck')
+  ] + ([('RECEIVE WAREHOUSE STOCK', 'bf_receipts', 'warehouse')] if can_receive_stock else []) + [
     ('PRESTART (YARD ONLY)', 'employee_prestart', 'prestart'),
     ('MY DETAILS', 'employee_details_menu', 'clients')
   ] %}

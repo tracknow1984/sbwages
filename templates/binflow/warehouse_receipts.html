@@ -1,0 +1,32 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}Receive warehouse stock{% endblock %}
+{% block subtitle %}Customer-delivered boxes and bales{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad">
+  <div class="bf-actions"><a class="button primary" href="{{ url_for('bf_receipt_new',warehouse=selected) }}">Receive a box or bale</a></div>
+  <form method="post" action="{{ url_for('bf_receipts',warehouse=selected) }}" class="bf-form" data-scan-form data-lookup="receipt">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="bf-camera-controls"><button type="button" class="secondary" data-camera-start>Scan package QR</button><button type="button" class="secondary" data-camera-stop hidden>Close camera</button></div>
+    <video class="bf-camera" data-camera playsinline muted hidden aria-label="Package QR scanner"></video>
+    <details><summary>Enter a package code</summary><label>Receipt code<input name="code" required data-scan-code maxlength="1000" autocomplete="off" placeholder="WR…"></label><button type="submit" class="secondary">Open receipt</button></details>
+    <p role="status" aria-live="polite" data-scan-feedback>{{ scan_error|default('') }}</p>
+  </form>
+  <script src="{{ url_for('static',filename='vendor/jsQR.min.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='binflow-driver.js') }}" defer></script>
+  <form method="get" class="bf-form">
+    {% if warehouses|length > 1 %}<label>Warehouse<select name="warehouse"><option value="">All my warehouses</option>{% for w in warehouses %}<option value="{{ w.id }}" {% if selected==w.id %}selected{% endif %}>{{ w.state }} · {{ w.name }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Find a receipt<input type="search" name="q" value="{{ search }}" placeholder="Receipt code, client, site or reference"></label>
+    <label>Show<select name="status">{% for value,label in [('all','All packages'),('weigh','Awaiting weigh-in'),('ready','Available for baling')] %}<option value="{{ value }}" {{ 'selected' if bucket==value }}>{{ label }}</option>{% endfor %}</select></label>
+    <button class="secondary">Find receipts</button>
+  </form>
+</section>
+<section class="bf-panel bf-pad">
+ <h2>Received packages</h2>
+ {% for r in rows %}
+ <p><a href="{{ url_for('bf_receipt_detail',rid=r.id) }}"><strong>{{ r.code }} · {{ r.package_type|title }}</strong> · {{ r.client_name }}{% if r.site_name!=r.client_name %} / {{ r.site_name }}{% endif %}</a><br>
+ <small>{{ r.depot_name }} · {{ r.created_at|display_date }} · {% if r.net_g is none %}Awaiting weigh-in{% elif r.available_g>0 %}{{ r.available_g|bfkg }} kg available for baling{% else %}Allocated to baling{% endif %}</small></p>
+ {% else %}<p>No packages match this view.</p>{% endfor %}
+ {% if number>1 %}<a class="button secondary" href="{{ url_for('bf_receipts',warehouse=selected,q=search,status=bucket,page=number-1) }}">Previous</a>{% endif %}
+ {% if more %}<a class="button secondary" href="{{ url_for('bf_receipts',warehouse=selected,q=search,status=bucket,page=number+1) }}">Next</a>{% endif %}
+</section>
+{% endblock %}

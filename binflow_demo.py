@@ -105,6 +105,8 @@ def install_demo_database(app, real_db, now):
             from binflow_supplier_profiles import migrate as migrate_suppliers
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='bf_supplier_site_profiles'").fetchone():
                 migrate_suppliers(conn)
+            from binflow_warehouse_receipts import migrate as migrate_receipts
+            migrate_receipts(conn)
             migrate_transfer_fields(conn)
             migrate_bale_scans(conn)
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='bf_interstate_manifests'").fetchone():

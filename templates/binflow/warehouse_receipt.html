@@ -1,0 +1,40 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}{{ r.code }} · {{ r.package_type|title }}{% endblock %}
+{% block subtitle %}Warehouse receipt · {{ warehouse.name }}, {{ warehouse.state }}{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad">
+  <a href="{{ url_for('bf_receipts',warehouse=warehouse.id) }}">Back to receipts</a>
+  <h2>{{ r.client_name }}</h2>
+  <p>{% if r.site_name!=r.client_name %}{{ r.site_name }} · {% endif %}Received {{ r.created_at|display_date }}{% if r.reference %} · {{ r.reference }}{% endif %}</p>
+  <p>{% if r.booking_id %}Customer drop-off booking #{{ r.booking_id }}{% else %}Walk-in delivery{% endif %}</p>
+  <div class="bf-actions"><a class="button primary" href="{{ url_for('bf_receipt_label',rid=r.id) }}">Print package QR label</a>
+    <a class="button secondary" href="{{ url_for('bf_receipt_new',warehouse=warehouse.id,site_id=r.site_id,booking_id=r.booking_id,package_type=r.package_type,reference=r.reference) }}">Receive another package</a>
+  </div>
+</section>
+{% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
+<section class="bf-panel bf-pad">
+{% if r.net_g is none %}
+ <h2>Weigh this package</h2>
+ <form method="post" action="{{ url_for('bf_receipt_weigh',rid=r.id) }}" class="bf-form" data-receipt-weigh>
+ <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+ <label>Material classification<select name="material_id" required><option value="">Select material</option>{% for m in materials %}<option value="{{ m.id }}" {{ 'selected' if (values.get('material_id')|int)==m.id }}>{{ m.name }}</option>{% endfor %}</select></label>
+ <label>Gross weight including packaging (kg)<input required type="number" inputmode="decimal" name="gross_kg" min="0.001" max="5000" step="0.001" value="{{ values.get('gross_kg','') }}"></label>
+ <label>Packaging or pallet tare (kg)<input required type="number" inputmode="decimal" name="tare_kg" min="0" max="5000" step="0.001" placeholder="Enter 0 if already excluded" value="{{ values.get('tare_kg','') }}"></label>
+ <output aria-live="polite" data-receipt-net></output>
+ <button type="submit" class="primary">Save weight for baling</button>
+ </form>
+ <script src="{{ url_for('static',filename='binflow-receipt-weigh.js') }}" defer></script>
+{% else %}
+ <h2>{{ r.net_g|bfkg }} kg net · {{ r.material_name }}</h2>
+ <p>Gross {{ r.gross_g|bfkg }} kg · Tare {{ r.tare_g|bfkg }} kg</p>
+ <p><strong>{{ remaining|bfkg }} kg</strong> available for baling.</p>
+ {% if remaining>0 %}
+   {% if r.package_type=='bale' %}<p>If this bale is ready for dispatch, add its full net weight to a new bale and attach the finished bale label. For repacking, enter only the kilos used.</p>{% endif %}
+   {% if binflow_driver %}
+   <form method="post" action="{{ url_for('bf_switch_workspace') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="workspace" value="warehouse"><input type="hidden" name="task" value="bale"><input type="hidden" name="warehouse" value="{{ warehouse.id }}"><input type="hidden" name="receipt" value="{{ r.id }}"><button class="primary">Use in a bale</button></form>
+   {% else %}<a class="button primary" href="{{ url_for('bf_bale_new',warehouse=warehouse.id,receipt=r.id) }}">Use in a bale</a>{% endif %}
+ {% endif %}
+ {% if allocations %}<h3>Bale history</h3><ul>{% for a in allocations %}<li>{{ a.net_g|bfkg }} kg · {% if a.bale_id %}{{ a.bale_code }} · {{ a.status }}{% else %}Reserved in open bale{% if not binflow_driver %} · <a href="{{ url_for('bf_bale_new',draft=a.draft_key) }}">Resume</a>{% endif %}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
+</section>
+{% endblock %}

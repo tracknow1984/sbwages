@@ -8,3 +8,14 @@
   </div>{% endfor %}
 </section>
 {% else %}<p class="bf-note">No full bins are ready for baling at this warehouse. Bins appear here once weighed and their collection POD is signed.</p>{% endfor %}
+
+{% if ready_receipts %}
+<h4>Warehouse drop-offs</h4>
+{% for r in ready_receipts %}
+<div class="bf-stock-group" data-stock-material="{{ r.material_id }}"><div class="bf-stock-bin">
+  <div><strong>{{ r.code }} · {{ r.client_name }}</strong><small>{{ r.package_type|capitalize }} · {{ r.material_name }}</small></div>
+  <span>{{ r.remaining_g|bfkg }} kg available</span>
+  <button type="button" class="secondary compact" data-select-receipt="{{ r.code }}" aria-label="Allocate {{ r.code }}">Allocate</button>
+</div></div>
+{% endfor %}
+{% endif %}

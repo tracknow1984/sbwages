@@ -1,4 +1,5 @@
 {% extends 'binflow/client_layout.html' %}
+{% from 'binflow/dropoff_count.html' import received %}
 {% block content %}
 <h1>Book a warehouse drop-off</h1>
 <p>Request a time to deliver stock. SB Empire will review the booking.</p>
@@ -12,5 +13,5 @@
 <label>Delivery contact name and number<input name="contact" maxlength="180" value="{{ request.form.contact }}" required></label>
 <button class="primary">Request drop-off</button></form>
 <h2>Your drop-offs</h2>
-{% for r in rows %}<article class="bf-panel bf-pad"><strong>{{ r.status }} · {{ r.day|display_date }} at {{ r.arrival }}</strong><p>{{ r.state }} · {{ warehouses[r.state][0] }} · {{ r.stock }}</p></article>{% else %}<p>No drop-offs requested.</p>{% endfor %}
+{% for r in rows %}<article class="bf-panel bf-pad"><strong>{{ r.status }} · {{ r.day|display_date }} at {{ r.arrival }}</strong><p>{{ r.state }} · {{ warehouses[r.state][0] }} · {{ r.stock }}</p>{{ received(r) }}</article>{% else %}<p>No drop-offs requested.</p>{% endfor %}
 {% endblock %}

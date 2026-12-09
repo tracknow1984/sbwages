@@ -1,7 +1,7 @@
 {% extends 'binflow/bale_base.html' %}{% block title %}Bales{% endblock %}{% block bale_body %}
 <div class="bf-phone-only bf-phone-actions"><a class="button primary" href="{{ url_for('bf_bale_new',warehouse=selected) }}">CREATE BALE</a><a href="{{ url_for('bf_bale_transfer_new',warehouse=selected) }}">New bale transfer</a></div>
 <div class="bf-pc-only">
-<p class="bf-note">Create a bale from weighed bins, print its label and scan it whenever it moves. Stock below is physically on site; truck loads in transit are shown separately.</p>
+<p class="bf-note">Create a bale from weighed bins or warehouse drop-offs, print its label and scan it whenever it moves. Stock below is physically on site; truck loads in transit are shown separately.</p>
 <form method="get" class="bf-filters"><label>Warehouse<select name="warehouse"><option value="">All my warehouses</option>{% for w in warehouses %}<option value="{{ w.id }}" {{ 'selected' if selected==w.id }}>{{ w.state }} · {{ w.name }}</option>{% endfor %}</select></label><label>State<select name="state"><option value="">All my states</option>{% for s in states %}<option {{ 'selected' if state==s }}>{{ s }}</option>{% endfor %}</select></label><button type="submit" class="secondary">Show stock</button></form>
 <details class="bf-panel bf-pad"{% if ready_bins %} open{% endif %}><summary>Bins ready for baling · {{ ready_bins|length }}</summary>
 {% if ready_bins %}<div class="bf-table-wrap"><table class="bf-plan-table"><thead><tr><th>Bin ID</th><th>Warehouse</th><th>Material</th><th>Net weight</th><th>Signed POD</th></tr></thead><tbody>

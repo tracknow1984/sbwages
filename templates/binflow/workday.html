@@ -12,6 +12,7 @@
 {% include 'binflow/driver_clock.html' %}
 <div class="bf-run-context">Driver day<span>{{ run_date|display_date }}</span></div>
 {% if binflow_driver and not driver_demo and not g.live_cycle %}<a class="button secondary bf-next driver-calendar-link" href="{{ url_for('bf_driver_calendar') }}">My calendar · Today, tomorrow &amp; week</a>{% endif %}
+{% if binflow_driver and can_receive_stock %}<a class="button secondary bf-next" href="{{ url_for('bf_receipts') }}">Receive warehouse stock</a>{% endif %}
 {% if not workday %}
 <section class="bf-panel bf-pad"><h1>Start your day</h1>{% if selected_state %}<p>{{ selected_state }}</p>{% endif %}<form method="post" action="{{ url_for('bf_start_workday') }}" data-clock-form><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="flow_version" value="2"><button class="primary bf-next">{{ icon('play') }} Start day {{ icon('arrow') }}</button></form></section>
 {% elif workday.finished_at %}

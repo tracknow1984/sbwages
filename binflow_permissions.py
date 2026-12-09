@@ -4,9 +4,14 @@ from flask import abort, request
 BUSINESS_ROLES = {'driver': 'DRIVER', 'labour': 'LABOUR', 'manager': 'MANAGER', 'contractor': 'CONTRACTOR', 'warehouse': 'WAREHOUSE'}
 WORKING_STATES = ('QLD', 'NSW', 'VIC', 'SA', 'WA', 'ACT')
 
+RECEIPT_ENDPOINTS = frozenset({
+    'bf_receipts', 'bf_receipt_new', 'bf_receipt_detail', 'bf_receipt_qr', 'bf_receipt_label',
+    'bf_receipt_qr_image', 'bf_receipt_weigh',
+})
+
 # Supporting routes belong to Driver day or Daily PODs.
 # New operations routes remain office-only until explicitly reviewed here.
-DRIVER_ENDPOINTS = frozenset({
+DRIVER_ENDPOINTS = RECEIPT_ENDPOINTS | frozenset({
     'bf_delivery_photos','bf_delivery_photo',
     'bf_live_restart','bf_live_labels','bf_live_label_qr','bf_week_schedule', 'bf_week_schedule_version',
     'bf_accept_overview', 'bf_overview_state', 'bf_workday_break', 'bf_clock_state', 'bf_test_prestart',
@@ -19,7 +24,7 @@ DRIVER_ENDPOINTS = frozenset({
 })
 
 
-WAREHOUSE_ENDPOINTS = frozenset({
+WAREHOUSE_ENDPOINTS = RECEIPT_ENDPOINTS | frozenset({
     'bf_delivery_photos','bf_delivery_photo','bf_warehouse_messages', 'bf_warehouse_reply', 'bf_warehouse_disposition', 'bf_warehouse_message_attachment',
     'bf_live_restart','bf_live_labels','bf_live_label_qr','bf_warehouse', 'bf_receive_unused','bf_phone_weigh', 'bf_warehouse_scan', 'bf_bin_weigh', 'bf_job', 'bf_weigh', 'bf_pod', 'bf_pod_pdf',
     'bf_pod_materials', 'bf_pod_sign', 'bf_daily_pods', 'bf_pod_record', 'bf_pod_qr',

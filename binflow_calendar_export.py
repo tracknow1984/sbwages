@@ -86,7 +86,9 @@ def download(conn, data, *, days=None, hours=None, dropoffs=None, office=False):
         for h in (hours or {}).get(key, []):
             row(h['state'], '—', h['name'], '', h['label'], '', 'Warehouse hours')
         for d in (dropoffs or {}).get(key, []):
-            row(d['state'], '—', 'Customer drop-off', '', 'Approved', d['arrival'], 'Drop-off', d['stock'])
+            count = d['received_packages'] if 'received_packages' in d.keys() else 0
+            status = 'Approved' if not count else f"Approved · {count} {'package' if count == 1 else 'packages'} received"
+            row(d['state'], '—', 'Customer drop-off', '', status, d['arrival'], 'Drop-off', d['stock'])
     sheet.auto_filter.ref = sheet.dimensions
     sheet.print_title_rows = '1:1'
     sheet.page_setup.orientation = 'landscape'

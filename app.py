@@ -451,8 +451,11 @@ def create_app(test_config=None):
             task = request.form.get('task')
             if task in ('weigh','sign'):
                 return redirect(url_for('bf_phone_weigh',job=request.form.get('job',type=int),sign=1 if task=='sign' else None))
+            if task == 'receive':
+                return redirect(url_for('bf_receipts'))
             if task == 'bale':
-                return redirect(url_for('bf_bale_new'))
+                return redirect(url_for('bf_bale_new', receipt=request.form.get('receipt', type=int),
+                                        warehouse=request.form.get('warehouse', type=int)))
         if mode == 'warehouse' and 'warehouse' not in assigned_roles(g.user):
             return redirect(url_for('bf_daily_pods', _anchor='pending-weigh-ins'))
         return redirect(url_for({'manager':'bf_dashboard','driver':'bf_resume','warehouse':'bf_bales'}[mode]))

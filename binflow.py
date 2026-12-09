@@ -20,7 +20,7 @@ import binflow_rollout
 import binflow_pickup_pricing
 import binflow_site_requests
 from binflow_handover import pod_weights_ready
-from binflow_permissions import (DRIVER_ENDPOINTS, WAREHOUSE_ENDPOINTS, is_driver, is_manager, is_warehouse, is_office, workspaces, can_view_job,
+from binflow_permissions import (DRIVER_ENDPOINTS, WAREHOUSE_ENDPOINTS, RECEIPT_ENDPOINTS, is_driver, is_manager, is_warehouse, is_office, workspaces, can_view_job,
     has_binflow_access, state_scope, eligible_driver, available_drivers)
 from binflow_runs import migrate_runs, register_runs, guard_movement, check_owner, valid_date
 from binflow_gps import migrate_gps, register_gps
@@ -164,6 +164,8 @@ def register_binflow(app, db, require):
         migrate_timings(db())
         from binflow_pod_records import migrate as migrate_pod_records
         migrate_pod_records(db())
+        from binflow_warehouse_receipts import migrate as migrate_warehouse_receipts
+        migrate_warehouse_receipts(db())
         from binflow_bales import migrate as migrate_bales
         migrate_bales(db())
         from binflow_interstate import migrate as migrate_interstate
@@ -252,7 +254,11 @@ def register_binflow(app, db, require):
     def allowed():
         return has_binflow_access(g.user)
 
-    app.context_processor(lambda: dict(driver_demo=getattr(g, 'bf_demo_token', ''), driver_server_now=now(), binflow_allowed=allowed(), binflow_driver=is_driver(db(), g.user),
+    def can_receive_stock():
+        return (not g.get('bf_demo_token') and not g.get('live_cycle') and not session.get('testdriver_version')
+                and (is_office(g.user) or 'warehouse' in workspaces(g.user)))
+
+    app.context_processor(lambda: dict(can_receive_stock=can_receive_stock(), driver_demo=getattr(g, 'bf_demo_token', ''), driver_server_now=now(), binflow_allowed=allowed(), binflow_driver=is_driver(db(), g.user),
                                       binflow_manager=is_manager(g.user), binflow_warehouse=is_warehouse(g.user), binflow_state=state_scope(g.user)))
 
     def access(fn):
@@ -263,6 +269,8 @@ def register_binflow(app, db, require):
                 return redirect(url_for('bf_signin'))
             if not allowed():
                 abort(403, 'BINFLOW requires a DRIVER, MANAGER, WAREHOUSE or CONTRACTOR profile with an allocated working state. Ask the office to update Staff details.')
+            if fn.__name__ in RECEIPT_ENDPOINTS and not can_receive_stock():
+                abort(403, 'Warehouse receiving requires a staff warehouse or driver profile.')
             if getattr(g, 'bf_demo_warehouse', False):
                 return fn(*args, **kwargs)
             if not is_office(g.user):
@@ -1482,6 +1490,8 @@ def register_binflow(app, db, require):
     register_portal(app, db, access, require, render, success, failure, now, actor, bf_pod_pdf.__wrapped__,render_pod_pdf)
     from binflow_bales import register as register_bales
     register_bales(app,db,access,require,render,success,failure,now,actor)
+    from binflow_warehouse_receipts import register as register_warehouse_receipts
+    register_warehouse_receipts(app,db,access,render,success,now,grams,kg)
 
     register_qr(app, db, access, require, allowed, render, success, failure, now, actor)
     register_approvals(app,db,access,require,allowed,render,job,items,bins,event,success,failure,now,actor,reopen_requests,approve_requests)

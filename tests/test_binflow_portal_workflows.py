@@ -41,6 +41,30 @@ class Workflows(unittest.TestCase):
     save = schedule.WeeklyScheduleTests.save
     visit_plan = schedule.WeeklyScheduleTests.visit_plan
 
+    def test_dropoff_shows_received_packages_without_closing_the_booking(self):
+        owner = self.account('blocktexx1')
+        other = self.account('other-dropoff')
+        portal_browser = self.visit('blocktexx1')
+        with self.connection() as conn:
+            def booking(aid, description):
+                return conn.execute("""INSERT INTO bf_dropoffs(account_id,token,state,day,arrival,stock,contact,status,created_at)
+                    VALUES(?,?,'QLD','2026-10-19','09:00',?,'Warehouse team','Approved','2026-10-19')""",
+                    (aid, uuid4().hex, description)).lastrowid
+            bid = booking(owner, 'Box and wrapped bale')
+            booking(other, 'Other customer only')
+        for quantity, package in enumerate(('box', 'bale'), start=1):
+            response = self.post('/binflow/warehouse/receipts/new', dict(warehouse_id=1, site_id=3,
+                package_type=package, request_key=uuid4().hex, booking_id=bid), follow=False)
+            self.assertIn(response.status_code, (302, 303))
+            summary = f"{quantity} {'package' if quantity == 1 else 'packages'} received"
+            portal_page = portal_browser.get('/binflow/client/drop-offs')
+            self.assertEqual(portal_page.status_code, 200)
+            self.assertIn('Approved', portal_page.text)
+            self.assertIn(summary, portal_page.text)
+            self.assertNotIn('Other customer only', portal_page.text)
+            self.assertIn(summary, self.client.get('/binflow/collection-requests?state=QLD').text)
+            self.assertIn(summary, self.client.get('/binflow/collection-calendar?state=QLD&date=2026-10-19').text)
+
     def test_national_driver_export_and_inactive_calendar_option(self):
         self.account('blocktexx1')
         client=self.visit('blocktexx1')

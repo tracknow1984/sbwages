@@ -1,0 +1,22 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}Receive a box or bale{% endblock %}
+{% block subtitle %}Create one QR label for each physical package.{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad">
+ <a href="{{ url_for('bf_receipts',warehouse=current.id) }}">Back to receipts</a>
+ {% if warehouses|length>1 %}
+ <form method="get" class="bf-form"><label>Receiving warehouse<select name="warehouse">{% for w in warehouses %}<option value="{{ w.id }}" {{ 'selected' if w.id==current.id }}>{{ w.state }} · {{ w.name }}</option>{% endfor %}</select></label><button class="secondary">Change warehouse</button></form>
+ {% endif %}
+ <h2>{{ current.name }} · {{ current.state }}</h2>
+ {% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
+ <form method="post" class="bf-form">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="request_key" value="{{ key }}"><input type="hidden" name="warehouse_id" value="{{ current.id }}">
+  <label>Client and site<select name="site_id" required><option value="">Choose the delivering client</option>{% for s in sites %}<option value="{{ s.id }}" {{ 'selected' if s.id==(values.get('site_id')|int) }}>{{ s.client_name }}{% if s.site_name!=s.client_name %} · {{ s.site_name }}{% endif %}</option>{% endfor %}</select></label>
+  <label>Package<select name="package_type" required><option value="">Select packaging</option>{% for v in ['box','bale'] %}<option value="{{ v }}" {{ 'selected' if values.get('package_type')==v }}>{{ v|title }}</option>{% endfor %}</select></label>
+  <label>Drop-off booking<select name="booking_id"><option value="">Walk-in / no booking</option>{% for b in bookings %}<option value="{{ b.id }}" {{ 'selected' if b.id==(values.get('booking_id')|int) }}>#{{ b.id }} · {{ b.day }} {{ b.arrival }} · {{ b.contact }} · {{ b.stock|truncate(70) }}</option>{% endfor %}</select></label>
+  <label>Customer reference (optional)<input name="reference" maxlength="160" value="{{ values.get('reference','') }}" placeholder="Delivery docket, PO or reference"></label>
+  <button type="submit" class="primary">Receive package &amp; create label</button>
+ </form>
+</section>
+{% endblock %}
