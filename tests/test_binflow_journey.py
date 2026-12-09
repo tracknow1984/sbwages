@@ -49,6 +49,53 @@ class DriverJourneyTests(unittest.TestCase):
     def action(self, action, suffix='', **values):
         return self.post(f'/binflow/driver/{self.truck_id}/day/'+action+suffix,dict(date=RUN_DATE,**values))
 
+    def test_confirm_return_with_pending_pickup_on_same_truck(self):
+        self.post('/logout')
+        self.login()
+        self.job(deliver=(5,), site=4)
+        self.exchange(3, (5,))
+        self.post('/binflow/pickups/new', dict(request_key='pending-warehouse-return-test', site_id=4,
+                  warehouse_id=1, scheduled_date=RUN_DATE, collect=[5]))
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE bf_jobs SET truck_id=1, schedule_live=1 WHERE id=4 AND approval_status='pending'")
+        self.post('/logout')
+        self.login('employee', 'phonedriver')
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        for code in ('BF000003', 'BF000004'):
+            self.scan('load', code)
+        self.action('depart')
+        self.action('client-arrival', job_id=2)
+        for code in ('BF000003', 'BF000004'):
+            self.scan('deliver', code)
+        for code in ('BF000001', 'BF000002'):
+            self.scan('collect', code)
+        self.action('depot-arrival', warehouse_id=1)
+        self.scan('return', 'BF000001')
+        self.action('arrive')
+        self.assertEqual(self.stage(), 'return')
+        self.assertIsNone(self.rows('SELECT returned_at FROM bf_runs')[0]['returned_at'])
+        self.scan('return', 'BF000002')
+        self.assertEqual(self.stage(), 'weighing')
+        # An existing run may already have every scan but lack its return timestamp.
+        with sqlite3.connect(self.path) as conn:
+            conn.execute('UPDATE bf_runs SET returned_at=NULL WHERE truck_id=1 AND run_date=?', (RUN_DATE,))
+        self.assertEqual(self.stage(), 'arrive')
+        scans = self.rows('SELECT * FROM bf_events ORDER BY id')
+        self.assertIn('Warehouse return complete', self.action('arrive').text)
+        saved = self.rows('SELECT returned_at FROM bf_runs')[0]['returned_at']
+        self.assertTrue(saved)
+        self.time += timedelta(minutes=5)
+        self.action('arrive')
+        self.assertEqual(self.stage(), 'weighing')
+        self.assertEqual(self.rows('SELECT returned_at FROM bf_runs')[0]['returned_at'], saved)
+        self.assertEqual(self.rows('SELECT * FROM bf_events ORDER BY id'), scans)
+        self.assertEqual(self.rows('SELECT approval_status, status FROM bf_jobs WHERE id=4'),
+                         [dict(approval_status='pending', status='scheduled')])
+        self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+
     def test_complete_live_day_records_manifest_automatic_pod_and_inbound(self):
         self.start()
         self.assertIn(b'Your daily overview',self.client.get('/binflow/driver/my-day').data)

@@ -21,6 +21,8 @@ from binflow_workday import run_workday, driver_today
 from binflow_permissions import can_view_job, is_office, require_state, run_operating_state, selected_state, eligible_driver
 
 CHECKS = VEHICLE_CHECKS
+RUN_JOB_SCOPE = """j.truck_id=? AND j.scheduled_date=? AND j.schedule_live=1
+    AND j.approval_status='approved' AND j.status!='cancelled'"""
 
 
 def migrate_runs(conn):
@@ -53,7 +55,9 @@ def valid_date(value):
 
 
 def run_jobs(conn, truck_id, run_date):
-    return conn.execute("SELECT j.*,p.driver_instructions AS site_driver_instructions FROM bf_jobs j LEFT JOIN bf_client_site_profiles p ON p.location_id=j.site_id WHERE j.truck_id=? AND j.scheduled_date=? AND j.schedule_live=1 AND j.approval_status='approved' AND j.status!='cancelled' ORDER BY j.run_order,j.id",
+    return conn.execute(f"""SELECT j.*,p.driver_instructions AS site_driver_instructions FROM bf_jobs j
+                        LEFT JOIN bf_client_site_profiles p ON p.location_id=j.site_id
+                        WHERE {RUN_JOB_SCOPE} ORDER BY j.run_order,j.id""",
                         (truck_id, run_date)).fetchall()
 
 
@@ -70,9 +74,9 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     person=conn.execute('SELECT role FROM users WHERE id=?',(driver_id,)).fetchone()
     clock_required=bool(person and person['role']=='employee' and run.get('clock_required',1))
     clock_ready=bool((workday and not workday['finished_at']) or (not clock_required and not workday))
-    rows = conn.execute('''SELECT i.*,j.client_name,j.site_name,j.warehouse_name,j.warehouse_id,j.site_id
+    rows = conn.execute(f'''SELECT i.*,j.client_name,j.site_name,j.warehouse_name,j.warehouse_id,j.site_id
         FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id
-        WHERE j.truck_id=? AND j.scheduled_date=? AND j.schedule_live=1 AND j.approval_status='approved' AND j.status!='cancelled'
+        WHERE {RUN_JOB_SCOPE}
         ORDER BY j.run_order,j.id,i.direction,i.bin_code''', (truck_id, run_date)).fetchall()
     loads = rollout.pool(conn,truck_id,run_date)
     rows = list(rows) + rollout.pending_rows(conn,truck_id,run_date,loads)
@@ -242,17 +246,19 @@ def guard_movement(conn, j, action, user, today):
 
 def mark_returned(conn, truck_id, run_date, timestamp):
     if rollout.pool(conn,truck_id,run_date):
-        return
-    if conn.execute("SELECT 1 FROM bf_jobs WHERE truck_id=? AND scheduled_date=? AND schedule_live=1 AND status='scheduled'", (truck_id,run_date)).fetchone():
-        return
-    if conn.execute('''SELECT 1 FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id WHERE j.truck_id=? AND j.scheduled_date=?
-        AND j.schedule_live=1 AND j.status!='cancelled' AND i.direction='collect' AND i.returned_at IS NULL''', (truck_id,run_date)).fetchone():
-        return
+        return False
+    if conn.execute(f"""SELECT 1 FROM bf_jobs j WHERE {RUN_JOB_SCOPE}
+            AND (j.status='scheduled' OR EXISTS (
+                SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect'
+                AND i.returned_at IS NULL)) LIMIT 1""", (truck_id,run_date)).fetchone():
+        return False
     if conn.execute("""SELECT 1 FROM bf_unused_returns u JOIN bf_job_bins i ON i.id=u.item_id
         JOIN bf_jobs j ON j.id=i.job_id WHERE j.truck_id=? AND j.scheduled_date=? AND u.returned_at IS NULL AND u.retained_at IS NULL""",
         (truck_id,run_date)).fetchone():
-        return
-    conn.execute('UPDATE bf_runs SET returned_at=COALESCE(returned_at,?) WHERE truck_id=? AND run_date=?', (timestamp,truck_id,run_date))
+        return False
+    saved = conn.execute('UPDATE bf_runs SET returned_at=COALESCE(returned_at,?) WHERE truck_id=? AND run_date=?',
+                         (timestamp,truck_id,run_date))
+    return saved.rowcount == 1
 
 
 def driver_plan_data(conn,user,run_date,state=''):
@@ -468,7 +474,8 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             elif action=='arrive':
                 if data['stage'] not in ('arrive','done','weighing','signoff'):
                     raise ValueError('Finish all client stops and scan every returning bin first.')
-                mark_returned(db(),truck_id,run_date,now())
+                if not data['run']['returned_at'] and not mark_returned(db(),truck_id,run_date,now()):
+                    raise ValueError('Warehouse return could not be saved. Ask the office to check this run and its outstanding bins.')
                 message='Warehouse return confirmed. You can finish your day.'
             else:
                 abort(404)
