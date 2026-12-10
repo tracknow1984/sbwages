@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block content %}
+<a class="back" href="{{ url_for('edit_staff', user_id=person.id) }}">← {{ person.first_name }} {{ person.last_name }}</a>
+<header class="page-heading"><div><span class="eyebrow">ADMINISTRATOR</span><h1>Reset driver day</h1><p>{{ person.first_name }} {{ person.last_name }} · {{ person.username }} · {{ person.working_state }}</p></div></header>
+<section class="panel form-panel">
+  <form method="get"><label>Driver date · {{ summary.zone }}<input type="date" name="date" value="{{ summary.work_date }}" min="2000-01-01" max="2100-12-31" required></label><button class="secondary">Review date</button></form>
+  <p class="hint">Current local date: {{ summary.today|display_date }}. Start day uses the driver’s current local date.</p>
+  {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
+  {% if summary.entry %}<h2>Saved timesheet</h2><p><strong>{{ summary.entry.units|hours }} hours</strong> · {{ summary.entry.start_time or 'No start' }}–{{ summary.entry.finish_time or 'No finish' }} · {{ summary.sheet.status if summary.sheet else 'Review required' }}</p>{% endif %}
+  {% if summary.workday %}<h2>Driver clock</h2><p>Started {{ summary.workday.started_at|bfclock }} · {{ summary.workday.timezone }}{% if summary.workday.finished_at %}<br>Finished {{ summary.workday.finished_at|bfclock }}{% endif %}</p>{% endif %}
+  {% if summary.blockers %}
+    <h2>Office review needed</h2><ul>{% for blocker in summary.blockers %}<li>{{ blocker }}</li>{% endfor %}</ul>
+  {% elif summary.ready %}
+    {% if summary.work_date == summary.today %}<h2>Ready to start</h2><p><strong>Driver start is unlocked.</strong> Existing saved hours are kept. The driver can select <strong>Start Bin Flow → Start day</strong> for the current local date.</p>
+    {% else %}<h2>Selected date is clear</h2><p>No driver day needs resetting on {{ summary.work_date|display_date }}. Existing saved hours are kept. <a href="{{ url_for('staff_binflow_day_reset', user_id=person.id, date=summary.today) }}">Review today’s driver start</a> before starting a new day.</p>{% endif %}
+  {% else %}
+    <h2>{{ 'Unlock driver start' if summary.action == 'unlock' else 'Reset an unused start' }}</h2>
+    {% if summary.action == 'unlock' %}<p>This keeps the saved hours and allows a separate driver clock for this date. A submitted timesheet returns to draft for review and resubmission.</p>
+    {% else %}<p>This clears only the unused driver clock{% if summary.remove_entry %} and its automatically created start-only timesheet entry{% endif %}. A recovery copy and the reason are kept. Existing hours, vehicle allocations and scheduled jobs stay on record. The driver will need to sign in again.</p>{% endif %}
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="work_date" value="{{ summary.work_date }}"><input type="hidden" name="version" value="{{ summary.version }}"><input type="hidden" name="action" value="{{ summary.action }}">
+      <label>Reason<textarea name="reason" rows="3" maxlength="1000" required>{{ request.form.get('reason','') }}</textarea></label>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required> I have reviewed this staff member and date.</label>
+      <button class="primary">{{ 'Unlock driver start' if summary.action == 'unlock' else 'Reset unused driver day' }}</button>
+    </form>
+  {% endif %}
+  <p><a href="{{ url_for('staff_timesheet', user_id=person.id) }}">Open staff timesheet</a>{% if summary.entry and summary.sheet %} · <a href="{{ url_for('edit_day', sheet_id=summary.sheet.id, work_date=summary.work_date) }}">Correct this date</a>{% endif %}</p>
+</section>
+{% if history %}<section class="panel form-panel"><h2>Admin change history</h2>{% for change in history %}<p><strong>{{ 'Driver start unlocked' if change.action == 'unlock' else 'Unused driver day reset' }}</strong> · {{ change.saved_at|display_datetime }} · {{ change.first_name }} {{ change.last_name }}<br>{{ change.reason }}</p>{% endfor %}</section>{% endif %}
+{% endblock %}

@@ -1871,6 +1871,8 @@ def create_app(test_config=None):
         return {'owner': str(g.user['id']), 'csrf': csrf_token()}, 200, {'Cache-Control': 'no-store'}
 
     register_binflow(app, db, require)
+    from binflow_day_reset import register as register_day_reset
+    register_day_reset(app, db, require)
     import fleet_assets
     with app.app_context(), db() as fleet_conn:
         fleet_assets.migrate(fleet_conn)

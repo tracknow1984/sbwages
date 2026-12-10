@@ -113,7 +113,8 @@ def board(conn, stamp, state=''):
                 unit = gps.get(shift['truck_id'])
                 if unit and unit['status'] in ('moving','stopped'):
                     motion = 'GPS moving' if unit['status']=='moving' else 'GPS stationary'
-        rows.append(dict(name=(user['first_name']+' '+user['last_name']).strip(),state=state or area,truck=truck,
+        rows.append(dict(user_id=uid,can_reset='driver' in workspaces(user),
+            name=(user['first_name']+' '+user['last_name']).strip(),state=state or area,truck=truck,
             activity=activity,place=place,motion=motion,live=live,session=session_label,
             seen=datetime.fromtimestamp(signal['active'] or signal['contact'],ZoneInfo('Australia/Brisbane')).strftime('%d %b %H:%M') if signal else '',
             done=sum(j['status'] in ('collected','received','complete') for j in assigned),

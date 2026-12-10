@@ -2,6 +2,9 @@
 {% set directory = url_for('admin_staff', archived=1 if editing and person.status=='terminated' else none) %}
 <a class="back" href="{{ directory }}">← Staff details</a><div class="page-heading"><div><span class="eyebrow">TEAM MANAGEMENT</span><h1>{{ 'Edit staff member' if editing else 'Add staff member' }}</h1></div></div>
 {% if editing and person.username == 'testdriver' and person.working_state == 'QLD' %}<p><a class="button secondary" href="{{ url_for('staff_binflow_retest', user_id=licence_user_id) }}">Review BinFlow retest</a></p>{% endif %}
+{% if editing and person.status == 'active' and person.working_state in working_states and ('driver' in assigned_roles(person) or 'contractor' in assigned_roles(person)) %}
+<p><a class="button secondary" href="{{ url_for('staff_binflow_day_reset', user_id=licence_user_id) }}">Reset driver day</a></p>
+{% endif %}
 {% if editing %}<p><a class="button secondary" href="{{ url_for('staff_credentials',user_id=licence_user_id) }}">Employee QR &amp; credentials</a></p><form method="post" class="form-panel panel" aria-label="Business role and working state"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save_assignment">{% include 'staff_assignment_fields.html' %}<div class="form-actions"><button class="primary" type="submit">Save roles &amp; state</button></div></form>{% endif %}
 <form method="post" class="form-panel panel"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
 {% if editing %}<input type="hidden" name="access_version" value="{{ person.auth_version }}">{% endif %}

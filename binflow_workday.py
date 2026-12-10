@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import binflow_rest_breaks as rests
 from binflow_permissions import selected_state, state_scope, require_state
 
-from flask import abort, g, redirect, request, url_for
+from flask import abort, g, redirect, request, session, url_for
 from lunch import deduct_lunch
 from entry_recording import stamp_entry
 from work_weeks import profile_end, profile_start, saved_period
@@ -50,6 +50,23 @@ def migrate_workdays(conn):
 
 def active_workday(conn,uid):
     return conn.execute('SELECT * FROM bf_workdays WHERE user_id=? AND finished_at IS NULL',(uid,)).fetchone()
+
+
+def ensure_current_session(conn):
+    """Recheck after the write lock: an admin may have reset a queued request's day."""
+    if getattr(g, 'bf_demo_token', None) or g.get('live_cycle') or session.get('uid') != g.user['id']:
+        return
+    person = conn.execute('SELECT status,auth_version FROM users WHERE id=?', (g.user['id'],)).fetchone()
+    if not person or person['status'] != 'active' or person['auth_version'] != session.get('version'):
+        abort(409, 'Your driver day was changed by admin. Sign in again before continuing.')
+
+
+def next_workday_id(conn):
+    """A reset day id must never address a later driver's clock through a stale form."""
+    latest = conn.execute('SELECT COALESCE(MAX(id),0) FROM bf_workdays').fetchone()[0]
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bf_staff_day_resets'").fetchone():
+        latest = max(latest, conn.execute('SELECT COALESCE(MAX(workday_id),0) FROM bf_staff_day_resets').fetchone()[0])
+    return latest + 1
 
 
 def run_workday(conn,uid,truck_id,run_date):
@@ -257,6 +274,7 @@ def finish_blockers(conn,day):
 def register_workdays(app,db,access,require,render,success,failure,now):
     app.jinja_env.filters['bfclock']=lambda value: datetime.fromisoformat(value).strftime('%d.%m.%Y · %H:%M:%S') if value else '—'
     def owned(wid):
+        ensure_current_session(db())
         row=db().execute('SELECT * FROM bf_workdays WHERE id=? AND user_id=?',(wid,g.user['id'])).fetchone()
         if not row: abort(404)
         if row['state']: require_state(g.user,row['state'])
@@ -338,13 +356,14 @@ def register_workdays(app,db,access,require,render,success,failure,now):
     def bf_start_workday():
         try:
             db().execute('BEGIN IMMEDIATE')
+            ensure_current_session(db())
             if active_workday(db(),g.user['id']): return success('Your day is already started.','bf_workday')
             received=now();stamp,phone,zone,source=clock_stamp(request.form,received)
             key=stamp.date().isoformat()
             if db().execute('SELECT 1 FROM bf_workdays WHERE user_id=? AND work_date=?',(g.user['id'],key)).fetchone():
                 return success('This driver day has already been finalised.','bf_workday')
-            wid=db().execute('''INSERT INTO bf_workdays(user_id,work_date,timezone,started_at,start_received_at,phone_started_at,state)
-                VALUES(?,?,?,?,?,?,?)''',(g.user['id'],key,zone,stamp.isoformat(),received,phone,state_scope(g.user) or getattr(g,'bf_demo_state',''))).lastrowid
+            wid=db().execute('''INSERT INTO bf_workdays(id,user_id,work_date,timezone,started_at,start_received_at,phone_started_at,state)
+                VALUES(?,?,?,?,?,?,?,?)''',(next_workday_id(db()),g.user['id'],key,zone,stamp.isoformat(),received,phone,state_scope(g.user) or getattr(g,'bf_demo_state',''))).lastrowid
             db().execute('UPDATE bf_workdays SET flow_version=? WHERE id=?',(2 if request.form.get('flow_version')=='2' else 0,wid))
             if getattr(g,'bf_demo_token',None):
                 db().execute('UPDATE bf_jobs SET scheduled_date=?',(key,))
