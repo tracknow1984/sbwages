@@ -10,7 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -145,7 +145,9 @@ class EmployeeOnboardingTests(TestCase):
     def test_invitation_is_copyable_hashed_expiring_and_sends_no_email(self):
         record, _ = self.enrol("new-hire", existing=False)
         url = f'/admin/onboarding/{record["id"]}/invite'
-        with patch("smtplib.SMTP") as smtp, patch("smtplib.SMTP_SSL") as smtp_ssl:
+        issued_at = int(time.time())
+        with patch("employee_onboarding.time.time", return_value=issued_at), \
+             patch("smtplib.SMTP") as smtp, patch("smtplib.SMTP_SSL") as smtp_ssl:
             response = self.post(url, {"revision": str(record["revision"])})
             smtp.assert_not_called()
             smtp_ssl.assert_not_called()
@@ -156,8 +158,13 @@ class EmployeeOnboardingTests(TestCase):
         rows = self.query("SELECT * FROM invitations WHERE user_id=?", (record["user_id"],))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["token_hash"], hashlib.sha256(token.encode()).hexdigest())
-        self.assertGreater(rows[0]["expires_at"], int(time.time()) + 47 * 3600)
-        self.assertLessEqual(rows[0]["expires_at"], int(time.time()) + 48 * 3600 + 5)
+        self.assertEqual(rows[0]["expires_at"], issued_at + 24 * 3600)
+        expires_iso = datetime.fromtimestamp(rows[0]["expires_at"], timezone.utc).isoformat()
+        self.assertIn(f'datetime="{expires_iso}"', response.text)
+        self.assertIn("It expires in 24 hours and can be used once", response.text)
+        self.assertIn("(Queensland time)", response.text)
+        event = self.query("SELECT detail FROM onboarding_audit WHERE onboarding_id=? AND action='Setup link prepared'", (record["id"],))[0]
+        self.assertIn(expires_iso, event["detail"])
         self.assertNotIn(token, json.dumps([dict(row) for row in rows]))
         again = self.post(url, {"revision": str(self.latest(record["id"])["revision"])})
         replacement = re.findall(r"/activate/([A-Za-z0-9_-]+)", again.text)[0]
@@ -170,14 +177,17 @@ class EmployeeOnboardingTests(TestCase):
         self.assertEqual(self.client.get("/activate/" + replacement).status_code, 400)
         self.assertEqual(self.login("new-hire", "synthetic-new-hire-password").request.path, "/employee/onboarding")
 
-    def test_expired_invitation_cannot_activate(self):
+    def test_invitation_expires_at_exact_24_hour_boundary(self):
         record, _ = self.enrol("expiry-check", existing=False)
         response = self.post(f'/admin/onboarding/{record["id"]}/invite', {"revision": str(record["revision"])})
         token = re.findall(r"/activate/([A-Za-z0-9_-]+)", response.text)[0]
-        with sqlite3.connect(self.path) as conn:
-            conn.execute("UPDATE invitations SET expires_at=0 WHERE user_id=?", (record["user_id"],))
+        expires_at = self.query("SELECT expires_at FROM invitations WHERE user_id=?", (record["user_id"],))[0][0]
         self.post("/logout")
-        response = self.post("/activate/" + token, {"password": "synthetic-new-hire-password", "confirm_password": "synthetic-new-hire-password"})
+        with patch("app.time.time", return_value=expires_at - 1):
+            self.assertEqual(self.client.get("/activate/" + token).status_code, 200)
+        with patch("app.time.time", return_value=expires_at):
+            self.assertEqual(self.client.get("/activate/" + token).status_code, 400)
+            response = self.post("/activate/" + token, {"password": "synthetic-new-hire-password", "confirm_password": "synthetic-new-hire-password"})
         self.assertEqual(response.status_code, 400)
         self.assertIsNone(self.query("SELECT password_hash FROM users WHERE id=?", (record["user_id"],))[0][0])
 

@@ -294,7 +294,7 @@ def register_onboarding(app, db, require):
                     submission=db().execute('SELECT * FROM onboarding_submissions WHERE onboarding_id=? ORDER BY id DESC LIMIT 1',
                                              (record['id'],)).fetchone())
 
-    def detail_response(record_id, invite_link=None):
+    def detail_response(record_id, invite_link=None, invite_expires_at=None):
         record, person = get_record(record_id)
         values = context(record, person)
         values.update(company_docs=[dict(row) for row in db().execute('''SELECT d.id,d.filename,d.mime_type,
@@ -302,7 +302,7 @@ def register_onboarding(app, db, require):
             ORDER BY f.name,d.filename,d.id DESC''')],
             events=[dict(row) for row in db().execute('''SELECT a.*,u.first_name,u.last_name FROM onboarding_audit a
                 JOIN users u ON u.id=a.actor_id WHERE onboarding_id=? ORDER BY a.id DESC LIMIT 60''', (record_id,))],
-            invite_link=invite_link, tab='staff')
+            invite_link=invite_link, invite_expires_at=invite_expires_at, tab='staff')
         return render_template('onboarding_detail.html', **values)
 
     @app.get('/admin/onboarding')
@@ -401,14 +401,17 @@ def register_onboarding(app, db, require):
                 abort(409,'This onboarding record is not available for a setup link.')
             token = secrets.token_urlsafe(32)
             digest = hashlib.sha256(token.encode()).hexdigest()
+            expires_at = int(time.time()) + 24 * 3600
+            expires_iso = datetime.fromtimestamp(expires_at, timezone.utc).isoformat()
             conn.execute('DELETE FROM invitations WHERE user_id=?',(person['id'],))
-            conn.execute('INSERT INTO invitations VALUES(?,?,?)',(digest,person['id'],int(time.time())+48*3600))
-            audit(conn,record['id'],'Setup link prepared','Single-use password setup link; expires in 48 hours. No email sent.')
+            conn.execute('INSERT INTO invitations VALUES(?,?,?)',(digest,person['id'],expires_at))
+            audit(conn,record['id'],'Setup link prepared',
+                  f'Single-use password setup link; valid for 24 hours, expires {expires_iso}. No email sent.')
         origin = app.config.get('APP_URL','').rstrip('/')
         if not origin.startswith('https://'):
             origin = request.url_root.rstrip('/')
         link = origin + url_for('activate',token=token)
-        return detail_response(onboarding_id,invite_link=link)
+        return detail_response(onboarding_id,invite_link=link,invite_expires_at=expires_iso)
 
     @app.route('/employee/onboarding',methods=['GET','POST'])
     @require('employee')
