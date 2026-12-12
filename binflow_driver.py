@@ -189,10 +189,6 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
             check_owner(db(),truck_id,j['scheduled_date'],g.user)
             if guided_date and guided_date != j['scheduled_date']:
                 raise ValueError('This stop is not on the selected run date.')
-            if guided_date and request.form.get('device_scan_id') and request.form.get('scan_step'):
-                current_run = run_data(db(),truck_id,guided_date,g.user['id'],driver_today(db(),g.user,now()))
-                if request.form['scan_step'] != current_run['step_key']:
-                    raise ValueError('The active stop or run step changed. Review this scan.')
             if j['truck_id'] != truck_id or not j['scan_mode']:
                 raise ValueError('This job is not assigned to this truck. Choose the correct job or truck.')
             if j['status'] == 'cancelled':
@@ -209,7 +205,22 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                 raise ValueError('Bin not found. Scan its QR label or enter the BF number.')
             b = stock[0]
             i = db().execute('SELECT * FROM bf_job_bins WHERE job_id=? AND bin_id=?', (j['id'],b['id'])).fetchone()
-            if action in ('load','deliver','unload') and rollout.planned(db(),j['id']):
+            device_step = request.form.get('scan_step') if guided_date and request.form.get('device_scan_id') else None
+            pinned_delivery = (action == 'deliver' and device_step == f'deliver:{j["id"]}'
+                               and request.form.get('stop_id', type=int) == j['id'])
+            recorded_delivery = (pinned_delivery and i is not None and i['direction'] == 'deliver'
+                                 and bool(i['delivered_at']))
+            if device_step and not recorded_delivery:
+                current_run = run_data(db(),truck_id,guided_date,g.user['id'],driver_today(db(),g.user,now()))
+                if device_step != current_run['step_key']:
+                    if pinned_delivery:
+                        raise ValueError(f'The run moved on. No delivery of {b["code"]} is recorded for this stop '
+                                         f'at {j["site_name"]}. Check the bin history with the office.')
+                    raise ValueError('The active stop or run step changed. Review this scan.')
+            if recorded_delivery:
+                duplicate = True
+                message = f'{b["code"]} — delivery already recorded at {j["site_name"]}.'
+            elif action in ('load','deliver','unload') and rollout.planned(db(),j['id']):
                 duplicate, detail = rollout.scan(db(),j,b,action,g.user,driver_today(db(),g.user,now()),now(),event)
                 message = f'{b["code"]} — {detail}'
             else:
