@@ -1,0 +1,23 @@
+{% from 'onboarding_macros.html' import row %}
+<!doctype html>
+<html lang="en-AU">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#0b1a2c"><title>Welcome, {{ payload.first_name }} · S&amp;B Empire</title><link rel="stylesheet" href="{{ url_for('static',filename='employee-onboarding.css') }}"></head>
+<body>
+<a class="ob-skip" href="#onboarding-main">Skip to content</a>
+<header class="ob-header"><a class="ob-brand" href="{{ url_for('login',audience='employee') }}" aria-label="S&amp;B Empire employee sign-in"><img src="{{ url_for('static',filename='sb-empire-black.webp') }}" alt="S&amp;B Empire" width="106" height="65"><span><small>PEOPLE &amp; OPERATIONS</small><strong>Employee onboarding</strong></span></a><div class="ob-header-actions"><span class="ob-badge ob-badge-blue">Employee setup</span><a class="ob-portal-link" href="{{ url_for('login',audience='employee') }}">Sign in</a></div></header>
+<div class="ob-shell ob-shell-admin"><main id="onboarding-main" class="ob-main" tabindex="-1">
+  <div class="ob-page-heading"><span class="ob-eyebrow">YOUR JOURNEY WITH S&amp;B EMPIRE</span><h1>Welcome aboard,<br>{{ payload.first_name }}.</h1><p>Set up your employee account to get ready for your first day.</p></div>
+  {% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<p class="ob-notice {{ 'ob-notice-error' if category=='error' else 'ob-notice-success' }}" role="status">{{ message }}</p>{% endfor %}{% endwith %}
+  {% if errors %}<div class="ob-notice ob-notice-error" role="alert"><strong>Please check the following</strong><ul>{% for message in errors %}<li>{{ message }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="ob-admin-grid"><div class="ob-admin-main">
+    <section class="ob-card"><div class="ob-card-heading"><div><h2>Create your account</h2><p>This invitation is for {{ full_name }}.</p></div></div>
+      <form method="post" class="ob-form"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><div class="ob-fields">
+        <label class="ob-field ob-wide">Your email address <span aria-label="required">*</span><input name="email" type="email" value="{{ email or '' }}" autocomplete="email" maxlength="200" required><small>Use your own email address for your employee record.</small></label>
+        <label class="ob-field">Choose a password <span aria-label="required">*</span><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required><small>Use at least 12 characters.</small></label>
+        <label class="ob-field">Confirm your password <span aria-label="required">*</span><input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
+      </div><div class="ob-notice ob-notice-blue ob-spaced"><strong>Your sign-in username</strong><p>{{ payload.username }}</p></div><p class="ob-hint ob-spaced">This private setup link can be used once and expires <time datetime="{{ invite_expires_at }}">{{ invite_expires_at|display_datetime }}</time> (Queensland time). After setting up your account, sign in with this username and your password to complete your onboarding.</p><div class="ob-form-actions"><button class="ob-button ob-primary" type="submit">Create my employee account</button></div></form>
+    </section>
+  </div><aside class="ob-admin-side"><section class="ob-card"><span class="ob-eyebrow">YOUR FIRST DAY</span><h2>{{ full_name }}</h2><dl class="ob-data-list ob-spaced">{{ row('Your role',payload.role_title) }}{{ row('Location',payload.location) }}{{ row('Start date',payload.start_date|display_date) }}</dl></section><section class="ob-card"><h2>Your next steps</h2><p class="ob-spaced-small">Once you sign in, you can save your details, upload your licences, read the current employee handbook and complete your induction sign-off.</p><p class="ob-hint ob-spaced">Management will review your onboarding and confirm the required checks before authorising operational access.</p></section></aside></div>
+  <footer class="ob-footer"><span>S&amp;B Empire Pty Ltd</span><span>Employee onboarding · Private staff records</span></footer>
+</main></div>
+</body></html>

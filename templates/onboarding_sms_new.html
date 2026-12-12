@@ -1,0 +1,27 @@
+{% extends 'onboarding_base.html' %}{% from 'onboarding_macros.html' import field %}
+{% block title %}Create SMS onboarding invitation{% endblock %}
+{% block content %}
+<a class="ob-breadcrumb" href="{{ url_for('admin_onboarding_sms') }}">SMS invitations</a>
+<div class="ob-page-heading"><span class="ob-eyebrow">WELCOME YOUR NEXT TEAM MEMBER</span><h1>Create an SMS invitation</h1><p>Add the employee’s name and role, then copy their private 24-hour setup link. They will enter their own email address when they open it.</p></div>
+<form method="post" class="ob-form"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <section class="ob-card"><div class="ob-card-heading"><div><h2>Employee account</h2><p>This invitation is for one named employee.</p></div></div><div class="ob-fields">
+    {{ field('first_name','First name',form.get('first_name',''),true,autocomplete='given-name') }}
+    {{ field('last_name','Last name',form.get('last_name',''),true,autocomplete='family-name') }}
+    {{ field('username','Portal username',form.get('username',''),true,hint='3–80 letters, numbers, or . _ @ + -',maxlength=80) }}
+    <label class="ob-field">Working state <span aria-label="required">*</span><select name="working_state" required><option value="">Select working state</option>{% for s in states %}<option value="{{ s }}"{% if request.form.get('working_state',form.get('working_state',''))==s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+    <label class="ob-field">Business role <span aria-label="required">*</span><select name="business_role" required>{% for key,label in [('driver','Driver'),('labour','Labour / warehouse'),('contractor','Contractor')] %}<option value="{{ key }}"{% if request.form.get('business_role',form.get('business_role','driver'))==key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  </div><p class="ob-hint ob-spaced">You will receive a link to send yourself. Creating this invitation does not send an SMS or email.</p></section>
+  <section class="ob-card"><div class="ob-card-heading"><div><h2>Role &amp; employment</h2><p>These details appear in the employee’s onboarding journey.</p></div></div><div class="ob-fields">
+    {{ field('role_title','Position title',form.get('role_title',''),true,wide=true) }}
+    <label class="ob-field">Employment type <span aria-label="required">*</span><select name="employment_type" required>{% for key,label in employment_types.items() %}<option value="{{ key }}"{% if request.form.get('employment_type',form.get('employment_type','permanent_full_time'))==key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    {{ field('location','Work location',form.get('location',''),true,placeholder='City, state') }}
+    {{ field('start_date','Commencement date',form.get('start_date',''),true,'date') }}
+    <label class="ob-field">Ordinary hourly rate ($ AUD) <span aria-label="required">*</span><input name="rate" type="number" min="0.01" max="1000" step="0.01" required value="{{ request.form.get('rate',form.get('rate','')) }}"><small>Gross rate, plus applicable superannuation and entitlements.</small></label>
+    <label class="ob-field">Ordinary hours per week <span aria-label="required">*</span><input name="ordinary_hours" type="number" min="0.01" max="80" step="0.01" required value="{{ request.form.get('ordinary_hours',form.get('ordinary_hours','38')) }}"></label>
+    {{ field('supervisor','Reporting manager',form.get('supervisor','')) }}
+  </div></section>
+  <section class="ob-card"><div class="ob-card-heading"><div><h2>First-day arrangements</h2><p>Add confirmed arrangements for the employee’s first day.</p></div></div><div class="ob-fields">{{ field('site_address','Site address',form.get('site_address',''),wide=true) }}{{ field('start_time','Start time',form.get('start_time',''),type='time') }}</div></section>
+  <div class="ob-notice ob-notice-blue"><strong>Ready for their first steps</strong><p>After account setup, the employee can complete their details and the current portal induction. Management must issue any final employment agreement and approve their onboarding before operational access opens.</p></div>
+  <div class="ob-form-actions"><a class="ob-button ob-secondary" href="{{ url_for('admin_onboarding_sms') }}">Cancel</a><button type="submit" class="ob-button ob-primary">Create 24-hour SMS link</button></div>
+</form>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends 'onboarding_base.html' %}{% from 'onboarding_macros.html' import status %}
+{% block title %}SMS onboarding invitations{% endblock %}
+{% block content %}
+<a class="ob-breadcrumb" href="{{ url_for('admin_onboarding') }}">Onboarding register</a>
+<div class="ob-page-heading ob-heading-split"><div><span class="ob-eyebrow">A PERSONAL WELCOME</span><h1>SMS onboarding invitations</h1><p>Prepare a private setup link. The employee provides their own email address and chooses their password.</p></div><a class="ob-button ob-primary" href="{{ url_for('admin_onboarding_sms_new') }}">Create SMS invitation</a></div>
+<section class="ob-card">
+  <div class="ob-card-heading"><div><span class="ob-eyebrow">YOUR TEAM</span><h2>Invitation register</h2></div><span class="ob-muted">{{ rows|length }} invitation{{ '' if rows|length==1 else 's' }}</span></div>
+  {% if rows %}<div class="ob-table-wrap"><table class="ob-table"><thead><tr><th>Employee</th><th>Role &amp; location</th><th>Start date</th><th>Status</th><th><span class="ob-sr-only">Action</span></th></tr></thead><tbody>
+    {% for item in rows %}<tr><td><strong>{{ item.full_name }}</strong><small>{{ item.payload.username }}</small></td><td>{{ item.payload.role_title }}<small>{{ item.payload.location }}</small></td><td>{{ item.payload.start_date|display_date }}</td><td>{{ status(item.display_status) }}</td><td><a class="ob-button ob-secondary ob-small" href="{{ url_for('admin_onboarding_sms_detail',invitation_id=item.id) }}">Open invitation</a></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="ob-empty"><span class="ob-empty-symbol">S&amp;B</span><h3>Welcome them with one link</h3><p>Create a 24-hour setup link to share directly with your new employee by SMS.</p><a class="ob-button ob-primary" href="{{ url_for('admin_onboarding_sms_new') }}">Create the first SMS invitation</a></div>{% endif %}
+</section>
+<div class="ob-callout"><div><strong>24 hours to set up their account.</strong><p>After activation, the employee signs in normally to complete their details, induction and document sign-off.</p></div><a class="ob-text-link" href="{{ url_for('admin_onboarding') }}">Open onboarding records</a></div>
+{% endblock %}

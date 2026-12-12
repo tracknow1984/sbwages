@@ -1889,6 +1889,8 @@ def create_app(test_config=None):
     register_lunch(app, db)
     register_induction(app, db, require)
     register_onboarding(app, db, require)
+    from onboarding_sms import register_onboarding_sms
+    register_onboarding_sms(app, db, require)
     from employee_credentials import register_credentials
     register_credentials(app, db, require, today)
     from traxpress import register_traxpress
