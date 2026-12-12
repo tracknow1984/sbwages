@@ -138,9 +138,13 @@ def scan(conn, job, b, action, user, today, stamp, event):
         if b['status']!='empty' or b['location_id']!=depot or b['truck_id']:
             raise ValueError('Scan an available empty at the scheduled warehouse.')
         loads = pool(conn,truck,day)
-        if not any(r['warehouse_id']==depot and r['size_id']==b['size_id'] and not r['loaded_at']
-                   for r in pending_rows(conn,truck,day,loads)):
-            raise ValueError('This run has no more empty bins of that size to load from this warehouse.')
+        remaining = [r for r in pending_rows(conn,truck,day,loads)
+                     if r['warehouse_id']==depot and not r['loaded_at']]
+        if not any(r['size_id']==b['size_id'] for r in remaining):
+            sizes = Counter(r['size_name'] for r in remaining)
+            needed = ', '.join(f'{count} × {size}' for size, count in sizes.items())
+            detail = f'Still to load here: {needed}.' if needed else 'Loading for this warehouse is complete.'
+            raise ValueError(f'{b["code"]} is registered as {b["size_name"]}. No more of this size are booked to load here. {detail}')
         conn.execute('INSERT INTO bf_rollout_loads(bin_id,truck_id,run_date,warehouse_id,loaded_at) VALUES(?,?,?,?,?)',
                      (b['id'],truck,day,depot,stamp))
         conn.execute("UPDATE bf_bins SET location_id=NULL,truck_id=?,truck_load='empty',status='transit' WHERE id=?", (truck,b['id']))
@@ -148,7 +152,8 @@ def scan(conn, job, b, action, user, today, stamp, event):
         message = 'Loaded onto truck. Scan at the site to assign the bin.'
     else:
         if not onboard or b['truck_id']!=truck or b['truck_load']!='empty' or load['warehouse_id']!=depot:
-            raise ValueError('Scan a matching empty loaded for this rollout from the scheduled warehouse.')
+            detail = 'If this is the bin on site, ask dispatch to check its load record.' if action=='deliver' else 'Check its load record with dispatch.'
+            raise ValueError(f'{b["code"]} ({b["size_name"]}) is outside this rollout’s available truck stock. {detail}')
         if action=='unload':
             receive(conn,load,stamp,event)
             message = 'Empty bin returned to warehouse stock.'

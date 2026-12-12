@@ -9,12 +9,13 @@
   let newScans = false;
   const offlineDay = document.documentElement.hasAttribute('data-offline-day');
   const guided = form?.dataset.guided;
+  const driverDay = /^\/binflow\/driver\/\d+\/day$/.test(location.pathname);
+  const runScanner = /^\/binflow\/driver\/\d+\/day\/scan-bin$/.test(form?.getAttribute('action'));
   const source = location.pathname + location.search;
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('binflow-scan-updates') : null;
   // Keep only this tab's active scanning context, never its session token or client address.
   if (!offlineDay) {
     try { sessionStorage.removeItem('binflow.activeScan'); } catch (_) {}
-    const driverDay = /^\/binflow\/driver\/\d+\/day$/.test(location.pathname);
     const dropoffPlan = Array.from(document.querySelectorAll('[data-dropoff-plan] tbody tr'),
       row => [row.cells[0].textContent, row.cells[1].textContent]);
     const remember = step => {
@@ -66,20 +67,27 @@
     const rows = await outbox.list(owner);
     if (version !== revision) return;
     pending = rows.filter(r => !r.error).length;
-    const errors = rows.filter(r => r.error);
+    const errors = [], earlier = [];
+    for (const row of rows.filter(r => r.error)) {
+      (driverDay && !sameScreen(row.path, row.fields) ? earlier : errors).push(row);
+    }
     if (!panel && !form && !rows.length) return;
     if (!panel) createPanel();
     panel.hidden = !form && !rows.length;
-    const label = pending ? pending + (pending === 1 ? ' scan' : ' scans') + ' waiting to upload' :
-      errors.length ? '' : navigator.onLine ? 'All scans uploaded' : 'Offline · Ready to scan';
+    let label = navigator.onLine ? 'All scans uploaded' : 'Offline · Ready to scan';
+    if (earlier.length && navigator.onLine) label = form ? 'Ready to scan this step' : '';
+    if (errors.length) label = '';
+    if (pending) label = pending + (pending === 1 ? ' scan' : ' scans') + ' waiting to upload';
     panel.firstChild.textContent = [label, errors.length ? errors.length + ' to review' : '',
       pending && !navigator.onLine ? 'Offline' : '', pending && notice ? notice : ''].filter(Boolean).join(' · ');
     const details = panel.lastChild;
+    const expanded = details.querySelector('details')?.open;
     details.replaceChildren();
-    errors.forEach(row => {
+    function showError(row, parent, canRetry) {
       const line = document.createElement('p');
-      line.textContent = row.label + ' · ' + (row.fields.action || 'QR scan') + ' · ' + row.error + ' ';
-      for (const action of ['Retry', 'Dismiss']) {
+      const movement = row.fields.action === 'load' && /\/day\/scan-bin$/.test(row.path) ? 'Warehouse load' : row.fields.action || 'QR scan';
+      line.textContent = [movement, row.fields.date, row.label, row.error].filter(Boolean).join(' · ') + ' ';
+      for (const action of canRetry ? ['Retry', 'Dismiss'] : ['Dismiss']) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'secondary';
@@ -91,8 +99,18 @@
         };
         line.append(button);
       }
-      details.append(line);
-    });
+      parent.append(line);
+    }
+    errors.forEach(row => showError(row, details, true));
+    if (earlier.length) {
+      const group = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Other scans to review (' + earlier.length + ')';
+      group.open = Boolean(expanded);
+      group.append(summary);
+      earlier.forEach(row => showError(row, group, false));
+      details.append(group);
+    }
   }
   function reportStorage() {
     if (!form) return;
@@ -117,16 +135,18 @@
       if (result.version != null) document.querySelectorAll('[data-transfer-version]').forEach(el => { el.value = result.version; });
     }
   }
-  function sameScreen(path, job, date) {
-    return form && path === form.getAttribute('action') &&
-      (!job || form.elements.namedItem('job_id')?.value === job) &&
-      (!date || form.elements.namedItem('date')?.value === date);
+  function sameScreen(path, fields) {
+    if (!form || path !== form.getAttribute('action')) return false;
+    // All stops on one truck post to the same URL. Match the captured movement
+    // before offering a retry or applying a background response to this page.
+    const keys = runScanner ? ['truck_id', 'date', 'action', 'stop_id', 'scan_step'] : ['job_id', 'date'];
+    return keys.every(key => (fields[key] || '') === (form.elements.namedItem(key)?.value || ''));
   }
   function receive(row, result) {
     const callback = awaiting.get(row.id);
     if (callback) callback(result);
-    else if (sameScreen(row.path, row.fields.job_id, row.fields.date) && result.ok) backgroundResult = result;
-    channel?.postMessage({owner, path: row.path, job: row.fields.job_id, date: row.fields.date, ok: result.ok});
+    else if (sameScreen(row.path, row.fields) && result.ok) backgroundResult = result;
+    channel?.postMessage(outbox.notification(row, result));
   }
   function wake(justCaptured = false) {
     if (!navigator.onLine) return;
@@ -187,8 +207,8 @@
   channel?.addEventListener('message', e => {
     if (e.data?.owner !== owner) return;
     render().then(() => {
-      const {path, job, date, ok} = e.data;
-      if (!pending && ok && sameScreen(path, job, date) && navigator.onLine &&
+      const {path, fields, ok} = e.data;
+      if (!pending && ok && fields && sameScreen(path, fields) && navigator.onLine &&
           !form.hasAttribute('aria-busy')) location.reload();
     }).catch(reportStorage);
   });
