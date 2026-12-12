@@ -1,0 +1,9 @@
+{% macro field(name,label,value='',required=false,type='text',autocomplete='',hint='',wide=false,maxlength=200,placeholder='') -%}
+<label class="ob-field {{ 'ob-wide' if wide }}">{{ label }}{% if required %} <span aria-label="required">*</span>{% endif %}<input name="{{ name }}" type="{{ type }}" value="{{ request.form.get(name,value or '') }}"{% if required %} required{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if maxlength %} maxlength="{{ maxlength }}"{% endif %}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}>{% if hint %}<small>{{ hint }}</small>{% endif %}</label>
+{%- endmacro %}
+{% macro state_field(name,label,value='',required=false) -%}
+<label class="ob-field">{{ label }}{% if required %} <span aria-label="required">*</span>{% endif %}<select name="{{ name }}"{% if required %} required{% endif %}><option value="">Select state</option>{% for s in ['ACT','NSW','NT','QLD','SA','TAS','VIC','WA'] %}<option value="{{ s }}"{% if request.form.get(name,value)==s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+{%- endmacro %}
+{% macro status(value) -%}<span class="ob-badge {{ 'ob-badge-green' if value in ['approved','complete','signed'] else 'ob-badge-gold' if value in ['submitted','changes_requested'] else 'ob-badge-blue' }}">{{ {'draft':'Not started','in_progress':'In progress','submitted':'Awaiting review','approved':'Approved','changes_requested':'Changes requested','signed':'Signed','complete':'Complete'}.get(value,value|replace('_',' ')|title) }}</span>{%- endmacro %}
+{% macro row(label,value) -%}<div><dt>{{ label }}</dt><dd>{{ value or 'Not provided' }}</dd></div>{%- endmacro %}
+{% macro check_status(value) -%}<span class="ob-check-status {{ 'is-complete' if value }}">{{ 'Complete' if value else 'To complete' }}</span>{%- endmacro %}

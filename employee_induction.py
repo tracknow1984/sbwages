@@ -8,7 +8,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
-from flask import abort, flash, g, redirect, render_template, request, send_file, session, url_for
+from flask import abort, current_app, flash, g, redirect, render_template, request, send_file, session, url_for
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
@@ -34,7 +34,7 @@ def needs_signature(conn, user_id):
 
 
 def enforce_employee_induction(db):
-    if not g.user or g.user['role'] != 'employee' or request.endpoint in {
+    if not g.user or g.user['role'] != 'employee' or request.endpoint in set(current_app.config.get('ONBOARDING_ENDPOINTS', ())) | {
         None, 'static', 'health', 'login', 'logout', 'activate', 'employee_induction',
         'employee_handbook', 'verify_employee', 'supplier_load_response', 'induction_record', 'bf_lunch_worker', 'install_induction_edition'
     }:
@@ -137,6 +137,8 @@ def register_induction(app, db, require):
                     db().commit()
                     flash('Induction signed. Your signed copy is in My induction.', 'success')
                     destination = session.pop('induction_return', None)
+                    if destination == url_for('employee_onboarding', step='documents'):
+                        return redirect(destination, code=303)
                     from binflow_resume import staff_landing
                     return redirect(staff_landing(db(), g.user, destination), code=303)
             else:

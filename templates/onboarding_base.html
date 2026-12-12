@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b1a2c">
+  <title>{% block title %}Employee onboarding{% endblock %} · S&amp;B Empire</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='employee-onboarding.css') }}">
+  <script src="{{ url_for('static',filename='employee-onboarding.js') }}" defer></script>
+</head>
+<body>
+  <a class="ob-skip" href="#onboarding-main">Skip to content</a>
+  <header class="ob-header">
+    <a class="ob-brand" href="{{ url_for('admin_onboarding') if current_user.role=='admin' else url_for('employee_onboarding') }}" aria-label="S&amp;B Empire onboarding"><img src="{{ url_for('static',filename='sb-empire-black.webp') }}" alt="S&amp;B Empire" width="106" height="65"><span><small>PEOPLE &amp; OPERATIONS</small><strong>Employee onboarding</strong></span></a>
+    <div class="ob-header-actions"><span class="ob-badge ob-badge-blue">{{ 'Administration' if current_user.role=='admin' else 'Your onboarding' }}</span><a class="ob-portal-link" href="{{ url_for('admin_staff') if current_user.role=='admin' else url_for('employee_dashboard') }}">Portal</a><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="ob-link" type="submit">Sign out</button></form></div>
+  </header>
+  <div class="ob-shell {% block shell_class %}ob-shell-admin{% endblock %}">
+    {% block sidebar %}{% endblock %}
+    <main id="onboarding-main" class="ob-main" tabindex="-1">
+      {% with messages=get_flashed_messages(with_categories=true) %}{% if messages %}<div class="ob-messages" role="status">{% for category,message in messages %}<p class="ob-notice {{ 'ob-notice-error' if category=='error' else 'ob-notice-success' }}">{{ message }}</p>{% endfor %}</div>{% endif %}{% endwith %}
+      {% if errors %}<div class="ob-notice ob-notice-error" role="alert"><strong>Please check the following</strong><ul>{% if errors is mapping %}{% for key,message in errors.items() %}<li>{{ message }}</li>{% endfor %}{% elif errors is string %}<li>{{ errors }}</li>{% else %}{% for message in errors %}<li>{{ message }}</li>{% endfor %}{% endif %}</ul></div>{% endif %}
+      {% block content %}{% endblock %}
+      <footer class="ob-footer"><span>S&amp;B Empire Pty Ltd</span><span>Employee onboarding · Private staff records</span></footer>
+    </main>
+  </div>
+  <div class="ob-toast" id="ob-toast" role="status" hidden></div>
+</body>
+</html>

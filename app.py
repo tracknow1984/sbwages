@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from lunch import deduct_lunch, migrate_lunch
 from owner_dashboard import owner_overview
 from employee_induction import EDITION, enforce_employee_induction, needs_signature, register_induction
+from employee_onboarding import enforce_onboarding, onboarding_pending, register_onboarding
 from entry_recording import migrate_recording, stamp_entry, recording_details, recording_datetime
 from work_weeks import WORK_WEEKS, profile_end, profile_start, saved_period
 from binflow_workday import active_entry, matching_day_unlock, pending_clock_reviews
@@ -283,6 +284,8 @@ def create_app(test_config=None):
             request.max_content_length = MAX_STAFF_FILES * app.config['DOCUMENT_MAX_BYTES'] + 128 * 1024
         elif request.endpoint == 'upload_licence_photos':
             request.max_content_length = 12 * 1024 * 1024
+        elif request.endpoint in ('employee_onboarding_upload', 'admin_onboarding_documents'):
+            request.max_content_length = app.config['DOCUMENT_MAX_BYTES'] + 128 * 1024
         elif request.endpoint not in ('employee_documents','bf_client_interstate_po','bf_interstate_po',
                                       'sbtx.po','sbtx_client.po'):
             request.max_content_length = 128 * 1024
@@ -326,6 +329,9 @@ def create_app(test_config=None):
                 return redirect(url_for('login',audience='employee'))
             guard(db(),g.live_cycle)
             return None
+        onboarding_response = enforce_onboarding(db)
+        if onboarding_response is not None:
+            return onboarding_response
         return enforce_employee_induction(db)
 
     @app.after_request
@@ -337,7 +343,7 @@ def create_app(test_config=None):
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
-        if request.endpoint == "employee_induction":
+        if request.endpoint in ("employee_induction", "employee_onboarding"):
             response.headers["Content-Security-Policy"] += "; frame-src https://www.youtube-nocookie.com"
         if request.endpoint in ('bf_dashboard','admin_dashboard'):
             # The fleet overview remains available when Google tile access is unavailable.
@@ -512,6 +518,8 @@ def create_app(test_config=None):
                 destination = staff_landing(db(), user, requested)
                 if audience == 'admin' and request.args.get('area') == 'sbtx':
                     destination = url_for('sbtx.calendar')
+                if user['role'] == 'employee' and onboarding_pending(db(), user['id']):
+                    return redirect(url_for('employee_onboarding'))
                 if user['role'] == 'employee' and needs_signature(db(), user['id']):
                     session['induction_return'] = destination
                     return redirect(url_for('employee_induction'))
@@ -1880,6 +1888,7 @@ def create_app(test_config=None):
     from binflow_lunch import register_lunch
     register_lunch(app, db)
     register_induction(app, db, require)
+    register_onboarding(app, db, require)
     from employee_credentials import register_credentials
     register_credentials(app, db, require, today)
     from traxpress import register_traxpress

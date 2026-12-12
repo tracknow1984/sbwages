@@ -3,6 +3,7 @@
 <div class="staff-directory">
 <header class="page-heading"><h1>Staff details</h1><a class="button primary" href="{{ url_for('add_staff') }}">+ Add staff member</a></header>
 <nav class="prestart-filters" aria-label="Staff lists">
+  <a class="button ghost" href="{{ url_for('admin_onboarding') }}">Employee onboarding</a>
   <a class="button {{ 'ghost' if archived else 'primary' }}" href="{{ url_for('admin_staff') }}"{% if not archived %} aria-current="page"{% endif %}>Active staff ({{ counts.get('active', 0) }})</a>
   <a class="button {{ 'primary' if archived else 'ghost' }}" href="{{ url_for('admin_staff', archived=1) }}"{% if archived %} aria-current="page"{% endif %}>Archived staff ({{ counts.get('terminated', 0) }})</a>
   <span>{{ counts.values()|sum }} total staff</span>
