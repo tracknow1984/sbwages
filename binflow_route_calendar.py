@@ -256,8 +256,8 @@ def week_plan(conn, monday, state='', geo=None, people=None):
                     fixed_demand[d] += p['large']+p['small']*.5
         # Protect a whole weekday; prefer a midweek baling day when fixed visits permit it.
         baling = min((2, 3, 1, 4, 0), key=lambda d: fixed_demand[d]) if code in PRIMARY and not manual else None
-        from binflow_calendar_limits import baling_day, ROLLOUT_WEDNESDAYS
-        if days[2]['date'] in ROLLOUT_WEDNESDAYS: baling=None
+        from binflow_calendar_limits import baling_day, ROLLOUT_WEDNESDAYS, MANUAL_BALING_FROM
+        if days[2]['date'] in ROLLOUT_WEDNESDAYS or days[2]['date'] >= MANUAL_BALING_FROM: baling=None
         if baling_day(days[2]['date']):baling=2
         if baling is not None:
             days[baling]['baling'] = True
@@ -305,7 +305,7 @@ def week_plan(conn, monday, state='', geo=None, people=None):
                     best = (score, d, trial)
             if best is None:
                 first_day = next(i for i in range(5) if days[i]['date'] >= p.get('available_from', ''))
-                days[first_day]['exceptions'].append(dict(profile=p, reason='No weekday has enough time with the baling day protected; additional capacity needed.', fixed=False))
+                days[first_day]['exceptions'].append(dict(profile=p, reason='No available weekday has enough time; additional capacity needed.', fixed=False))
             else:
                 _, d, trips = best
                 days[d]['stops'].extend(loads); days[d]['trips'] = trips
