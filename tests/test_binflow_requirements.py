@@ -145,5 +145,27 @@ class BinRequirementsTests(unittest.TestCase):
         self.assertEqual(self.client.get('/binflow/allocations').status_code,302)
         self.assertEqual(self.client.get('/binflow/locations/3/requirements').status_code,302)
 
+    def test_loading_list_matches_live_run_and_excludes_unpublished_fixed_bins(self):
+        from binflow_runs import run_jobs
+        self.job(deliver=(1,2), legacy=False)
+        self.job(deliver=(3,4), site=4, legacy=False)
+        self.post('/binflow/driver', {'name':'Loading truck', 'state':'QLD'})
+        for jid in (1,2):
+            self.post(f'/binflow/pickups/{jid}/truck', {'truck_id':1})
+        with self.connection() as conn:
+            # An approved docket may be held in an unpublished calendar draft.
+            conn.execute('UPDATE bf_jobs SET schedule_live=0 WHERE id=2')
+        tables = ('bf_jobs', 'bf_job_bins', 'bf_bins', 'bf_events')
+        before = {table:self.rows('SELECT * FROM '+table) for table in tables}
+        with self.connection() as conn:
+            live = run_jobs(conn, 1, '2026-10-19')
+            plan = load_plan(conn, 1, '2026-10-19')
+        self.assertEqual([row['id'] for row in live], [1])
+        self.assertEqual([stop['job']['id'] for stop in plan['stops']], [row['id'] for row in live])
+        self.assertEqual(plan['total_to_load'], 2)
+        self.assertEqual(sum(row['planned'] for row in plan['totals']), 2)
+        self.assertEqual(plan['totals'][0]['codes'], ['BF000001', 'BF000002'])
+        self.assertEqual({table:self.rows('SELECT * FROM '+table) for table in tables}, before)
+
 
 if __name__=='__main__':unittest.main()

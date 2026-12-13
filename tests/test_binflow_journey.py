@@ -49,6 +49,35 @@ class DriverJourneyTests(unittest.TestCase):
     def action(self, action, suffix='', **values):
         return self.post(f'/binflow/driver/{self.truck_id}/day/'+action+suffix,dict(date=RUN_DATE,**values))
 
+    def test_loading_shows_whole_run_and_refreshes_current_step_counts(self):
+        self.post('/logout')
+        self.login()
+        self.job(deliver=(5, 6), site=4, legacy=False)
+        self.post('/binflow/pickups/3/truck', dict(truck_id=1))
+        self.post('/logout')
+        self.login('employee', 'phonedriver')
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        page = self.client.get('/binflow/driver/1/day?date=' + RUN_DATE).text
+        self.assertIn('Scheduled deliveries for this run', page)
+        self.assertIn('4 empty bins · 2 client stops', page)
+        self.assertIn('<span>4 × 240 L</span>', page)
+        self.assertIn('View scheduled bins by client', page)
+        self.assertIn('Client Alpha · Alpha QLD', page)
+        self.assertIn('Client Beta · Beta QLD', page)
+        self.assertIn('load-list?date=' + RUN_DATE, page)
+        result = self.scan('load', 'BF000003').json
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['stage'], 'load')
+        self.assertIn('Remaining in this loading step', result['html'])
+        self.assertIn('<span>1 × 240 L</span>', result['html'])
+        self.assertNotIn('<span>2 × 240 L</span>', result['html'])
+        page = self.client.get('/binflow/driver/1/day?date=' + RUN_DATE).text
+        self.assertIn('4 empty bins · 2 client stops', page)
+        self.assertIn('1 bin to scan', page)
+
     def test_confirm_return_with_pending_pickup_on_same_truck(self):
         self.post('/logout')
         self.login()
