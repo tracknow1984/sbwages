@@ -285,6 +285,47 @@ class RolloutScanTests(unittest.TestCase):
         self.post('/logout')
         self.assertEqual(post().status_code, 401)
 
+    def test_queued_delivery_retry_after_departing_only_acknowledges_the_original_bin_and_stop(self):
+        from uuid import uuid4
+        self.prepare_run()
+        for code in ('BF000005', 'BF000006', 'BF000007'):
+            self.assertTrue(self.scan('load', code).json['ok'])
+        self.action('depart')
+        self.action('client-arrival', job_id=3)
+        self.scan('deliver', 'BF000006')
+        self.scan('deliver', 'BF000007')
+        self.assertEqual(self.stage(), 'navigate')
+        session = self.client.get('/binflow/driver/scan-session').json
+        payload = dict(action='deliver', code='BF000007', date=RUN_DATE, truck_id=1,
+                       stop_id=3, scan_step='deliver:3', device_owner=session['owner'],
+                       device_scan_id=str(uuid4()), device_captured_at=RUN_DATE+'T00:30:00Z', csrf=session['csrf'])
+
+        def post(**changes):
+            return self.client.post('/binflow/driver/1/day/scan-bin', data=dict(payload, **changes),
+                                    headers={'Accept': 'application/json'})
+
+        events = self.rows('SELECT * FROM bf_events ORDER BY id')
+        self.assertEqual(post(code='BF000005').status_code, 409)
+        self.assertEqual(post(stop_id=4, scan_step='deliver:4').status_code, 409)
+        self.assertEqual(post(scan_step='deliver:4').status_code, 409)
+        self.assertFalse(self.rows('SELECT * FROM bf_device_scans'))
+        result = post()
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertTrue(result.json['duplicate'])
+        self.assertTrue(post().json['replayed'])
+        self.assertEqual(self.rows('SELECT scan_id FROM bf_device_scans'), [dict(scan_id=payload['device_scan_id'])])
+        self.assertEqual(self.rows('SELECT * FROM bf_events ORDER BY id'), events)
+        self.assertEqual(self.rows('SELECT location_id,truck_id FROM bf_bins WHERE id=5'),
+                         [dict(location_id=None, truck_id=1)])
+        self.assertEqual(self.stage(), 'navigate')
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE bf_runs SET accepted_manifest='' WHERE truck_id=1 AND run_date=?", (RUN_DATE,))
+        self.assertEqual(self.stage(), 'acceptance')
+        self.assertTrue(post(device_scan_id=str(uuid4())).json['duplicate'])
+        self.assertEqual(post(device_scan_id=str(uuid4()), code='BF000005', stop_id=4,
+                              scan_step='deliver:4').status_code, 409)
+        self.assertEqual(self.rows('SELECT * FROM bf_events ORDER BY id'), events)
+
     def test_partial_delivery_then_cancel_leaves_unassigned_stock_for_next_site_or_depot(self):
         self.prepare_run()
         for code in ['BF000006','BF000007','BF000005']:
