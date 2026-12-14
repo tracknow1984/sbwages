@@ -158,7 +158,11 @@ class RolloutScanTests(unittest.TestCase):
 
     def test_any_matching_empty_assigned_only_at_site(self):
         self.prepare_run()
-        for code in ['BF000008','BF000009','BF000003','BF000001']:
+        wrong_size = self.scan('load','BF000008')
+        self.assertEqual(wrong_size.status_code,409)
+        self.assertIn('BF000008',wrong_size.json['message'])
+        self.assertIn('1 × 1100 L',wrong_size.json['message'])
+        for code in ['BF000009','BF000003','BF000001']:
             self.assertEqual(self.scan('load',code).status_code,409,code)
         token=self.rows('SELECT token FROM bf_bins WHERE id=7')[0]['token']
         qr='/binflow/qr/'+token+'/driver/load'

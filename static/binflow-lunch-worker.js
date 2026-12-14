@@ -59,8 +59,8 @@ self.addEventListener('sync', event => {
     const {owner} = await response.json();
     if (!owner) return;
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('binflow-scan-updates') : null;
-    try { await self.binflowOutbox.flush(owner, (row, result) => channel?.postMessage(
-      {owner, path: row.path, job: row.fields.job_id, date: row.fields.date, ok: result.ok})); }
+    try { await self.binflowOutbox.flush(owner, (row, result) =>
+      channel?.postMessage(self.binflowOutbox.notification(row, result))); }
     finally { channel?.close(); }
   })());
 });

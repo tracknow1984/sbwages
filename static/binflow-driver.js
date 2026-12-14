@@ -30,7 +30,7 @@
   const photoInput = form.querySelector('[data-qr-photo]');
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', {willReadFrequently: true});
-  let stream = null, timer = null, lastCode = '', lastAt = 0, opening = false, cameraGeneration = 0;
+  let stream = null, timer = null, lastCode = '', lastSeenAt = 0, opening = false, cameraGeneration = 0;
   function say(message, error = false) {
     feedback.textContent = message;
     feedback.classList.toggle('is-error', error);
@@ -41,6 +41,7 @@
     window.clearTimeout(timer);
     if (stream) stream.getTracks().forEach(track => track.stop());
     stream = null;
+    lastCode = '';
     video.srcObject = null;
     video.hidden = stop.hidden = true;
     start.hidden = false;
@@ -184,11 +185,13 @@
     if (!stream) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
       const code = readQR(video, video.videoWidth, video.videoHeight, 900);
-      if (code && (code.data !== lastCode || Date.now() - lastAt > 5000)) {
-        lastCode = code.data;
-        lastAt = Date.now();
-        scan(code.data);
-      }
+      if (code) {
+        lastSeenAt = Date.now();
+        if (code.data !== lastCode) {
+          lastCode = code.data;
+          scan(code.data);
+        }
+      } else if (Date.now() - lastSeenAt > 1200) lastCode = '';
     }
     timer = window.setTimeout(frame, 250);
   }
@@ -227,8 +230,11 @@
     } catch (error) {
       if (generation !== cameraGeneration) return;
       stopCamera();
-      const message = error.name === 'NotAllowedError' ? 'Live camera access is blocked.' : 'Could not open the live camera.';
-      say(message + (photoInput ? ' Use the phone camera button to scan one QR.' : ' Allow camera access or enter the bin ID below.'), true);
+      const manualEntry = input?.closest('details');
+      if (manualEntry) manualEntry.open = true;
+      const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
+      const message = denied ? 'To scan continuously, allow camera access in this site’s browser settings.' : 'Could not open the live camera.';
+      say(message + (photoInput ? ' Use the single-photo button or enter the printed bin ID below.' : ' Enter the printed bin ID below.'), true);
     } finally { opening = false; }
   });
   stop?.addEventListener('click', stopCamera);

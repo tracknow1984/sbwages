@@ -46,7 +46,16 @@
       const req = store.index('asset').openCursor(IDBKeyRange.only(asset), 'prev');
       req.onsuccess = () => {
         const existing = req.result?.value;
-        if (existing?.fingerprint === fingerprint) { done({row: existing, duplicate: true}); return; }
+        if (existing?.fingerprint === fingerprint) {
+          // A fresh physical scan on the same run step can retry a rejected
+          // movement after the driver or office has corrected the problem.
+          if (existing.error && /^\/binflow\/driver\/\d+\/day\/scan-bin$/.test(path)) {
+            existing.error = '';
+            store.put(existing);
+            done({row: existing, duplicate: false});
+          } else done({row: existing, duplicate: true});
+          return;
+        }
         const row = {owner, path, fields, asset, label: label || 'QR confirmation', fingerprint,
           id: crypto.randomUUID(), time: new Date().toISOString()};
         const added = store.add(row);
@@ -113,5 +122,9 @@
     const run = () => send(owner, onResult);
     return navigator.locks ? navigator.locks.request('binflow-scan-upload-' + owner, run) : run();
   }
-  self.binflowOutbox = {list, enqueue, change, flush};
+  function notification(row, result) {
+    const {truck_id, job_id, date, action, stop_id, scan_step} = row.fields;
+    return {owner: row.owner, path: row.path, fields: {truck_id, job_id, date, action, stop_id, scan_step}, ok: result.ok};
+  }
+  self.binflowOutbox = {list, enqueue, change, flush, notification};
 })();
