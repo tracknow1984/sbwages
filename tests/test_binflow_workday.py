@@ -311,6 +311,85 @@ class DriverWorkdayTests(unittest.TestCase):
         self.assertTrue(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
         self.assertIsNone(self.rows('SELECT sheet_id FROM bf_workday_entries')[0]['sheet_id'])
 
+    def test_mobile_office_finish_retains_late_records_and_requires_current_admin_review(self):
+        self.time = datetime(2026, 10, 19, 6, 22, 10, tzinfo=ZoneInfo('Australia/Sydney'))
+        self.start('Australia/Sydney')
+        day = self.rows('SELECT id FROM bf_workdays')[0]['id']
+        entry = self.rows('SELECT * FROM entries WHERE user_id=?', (self.uid,))[0]
+        edit = f'/admin/timesheets/{entry["sheet_id"]}/days/{RUN_DATE}'
+        path = f'/binflow/driver/my-day/{day}'
+        self.time += timedelta(hours=6)
+        self.post(path+'/break/start')
+        self.time += timedelta(days=2)
+        self.post(path+'/break/finish')
+        self.time += timedelta(days=1)
+        self.post(path+'/break/rest-start', dict(last_rest=0))
+        self.time += timedelta(seconds=5)
+        self.post(path+'/break/rest-finish', dict(last_rest=1))
+        original = self.rows('SELECT * FROM bf_rest_breaks')
+        lunch = self.rows('SELECT break_started_at, break_finished_at FROM bf_workdays')
+        self.post('/logout')
+        self.login()
+        page = self.client.get(edit).text
+        self.assertIn('Mon 19 Oct 2026', page)
+        self.assertIn('22 Oct 2026 12:22:10', page)
+        self.assertIn('Lunch timer stopped', page)
+        self.assertIn('value="17">5 pm', page)
+        self.assertNotIn('datetime-local', page)
+        version = re.search(r'name="confirm_late_breaks" value="([a-f0-9]+)"', page)[1]
+        form = dict(finish_date=RUN_DATE, finish_hour='17', finish_minute='00',
+                    finish_second='00', reason='Confirmed end of shift')
+        for extra in ({}, {'confirm_late_breaks':'stale'}, {'confirm_late_breaks':version, 'finish_minute':'60'},
+                      {'confirm_late_breaks':version, 'finish_date':'2026-10-22'}):
+            self.post(path+'/reconcile', {**form, **extra})
+            self.assertEqual(self.rows('SELECT * FROM entries WHERE user_id=?', (self.uid,)), [entry])
+            self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        form['confirm_late_breaks'] = version
+        self.post('/logout')
+        self.login('employee', 'phonedriver')
+        self.assertEqual(self.post(path+'/reconcile', form).status_code, 403)
+        self.post('/logout')
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE users SET business_role='manager' WHERE id=?", (self.uid,))
+        self.login('employee', 'phonedriver')
+        self.post(path+'/reconcile', form, follow=False)
+        self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        self.post('/logout')
+        self.login()
+        self.assertIn('Driver day finalised', self.post(path+'/reconcile', form).text)
+        self.post(path+'/reconcile', form)
+        self.assertEqual(self.rows('SELECT * FROM bf_rest_breaks'), original)
+        self.assertEqual(self.rows('SELECT break_started_at, break_finished_at FROM bf_workdays'), lunch)
+        self.assertEqual(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'], RUN_DATE+'T17:00:00+11:00')
+        saved = self.rows('SELECT * FROM entries WHERE user_id=?', (self.uid,))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual((saved[0]['finish_time'], saved[0]['units'], saved[0]['lunch_units']), ('17:00',1013,50))
+        self.assertTrue(saved[0]['committed_at'])
+        audit = self.rows("SELECT * FROM bf_workday_events WHERE action='Late break records retained by admin'")
+        self.assertEqual(len(audit), 1)
+        self.assertIn('22 Oct 2026 12:22:15', audit[0]['notes'])
+        self.assertIn(form['reason'], audit[0]['notes'])
+
+    def test_late_break_review_cannot_cover_a_real_shift_break(self):
+        self.start()
+        day = self.rows('SELECT id FROM bf_workdays')[0]['id']
+        sheet = self.rows('SELECT sheet_id FROM entries WHERE user_id=?', (self.uid,))[0]['sheet_id']
+        path = f'/binflow/driver/my-day/{day}'
+        self.time += timedelta(hours=8)
+        for i in range(2):
+            self.post(path+'/break/rest-start', dict(last_rest=i))
+            self.time += timedelta(minutes=10)
+            self.post(path+'/break/rest-finish', dict(last_rest=i+1))
+            self.time += timedelta(days=3)
+        self.post('/logout')
+        self.login()
+        page = self.client.get(f'/admin/timesheets/{sheet}/days/{RUN_DATE}').text
+        version = re.search(r'name="confirm_late_breaks" value="([a-f0-9]+)"', page)[1]
+        form = dict(finished_at=RUN_DATE+'T15:10', confirm_late_breaks=version, reason='Early finish')
+        self.assertIn('precedes a recorded break', self.post(path+'/reconcile', form).text)
+        self.assertIsNone(self.rows('SELECT finished_at FROM bf_workdays')[0]['finished_at'])
+        self.assertFalse(self.rows("SELECT 1 FROM bf_workday_events WHERE action='Late break records retained by admin'"))
+
     def test_overnight_overlap_rolls_back_all_timesheet_changes(self):
         self.time=datetime(2026,10,19,22,0,tzinfo=ZoneInfo('Australia/Brisbane'))
         self.start()

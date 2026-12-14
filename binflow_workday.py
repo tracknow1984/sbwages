@@ -1,4 +1,5 @@
 """Driver clock records, phone timestamps and daily timesheet commits."""
+import hashlib
 import json
 import sqlite3
 from datetime import date, datetime, time, timedelta, timezone
@@ -204,13 +205,65 @@ def start_entry(conn,user,day,stamp):
     return unlock_id
 
 
+def finish_limit(day):
+    # Payroll works in whole minutes. Compare elapsed time in UTC across DST.
+    start = datetime.fromisoformat(day['started_at']).astimezone(timezone.utc)
+    return start.replace(second=0, microsecond=0) + timedelta(hours=48)
+
+
+def office_finish_time(form, zone):
+    """Accept the separate mobile controls and previously opened correction forms."""
+    try:
+        if 'finish_date' in form:
+            end = datetime.combine(date.fromisoformat(form['finish_date']),
+                                   time(int(form['finish_hour']), int(form['finish_minute']),
+                                        int(form.get('finish_second', '0'))))
+        else:
+            end = datetime.fromisoformat(form.get('finished_at', ''))
+            if end.tzinfo is not None:
+                raise ValueError()
+        return end.replace(tzinfo=zone)
+    except (KeyError, ValueError, OverflowError):
+        raise ValueError('Choose the actual finish date and time in the recorded driver timezone.') from None
+
+
+def finish_review(conn, day):
+    """Keep the original clocks. Only completed, wholly out-of-window rests can be set aside."""
+    limit = finish_limit(day)
+    zone = ZoneInfo(day['timezone'])
+    start = date.fromisoformat(day['work_date'])
+    dates = [start + timedelta(days=i) for i in range((limit.astimezone(zone).date() - start).days + 1)]
+    late = []
+    minimum = None
+    if day['break_finished_at'] and datetime.fromisoformat(day['break_finished_at']) > limit:
+        late.append(('Lunch timer stopped', day['break_finished_at']))
+        if day['break_started_at']:
+            minimum = datetime.fromisoformat(day['break_started_at'])
+    for rest in conn.execute('SELECT * FROM bf_rest_breaks WHERE workday_id=? ORDER BY id', (day['id'],)):
+        began = datetime.fromisoformat(rest['started_at'])
+        ended = datetime.fromisoformat(rest['finished_at']) if rest['finished_at'] else None
+        if ended and ended >= began > limit:
+            late.append(('Rest break', rest['started_at'], rest['finished_at']))
+        else:
+            boundary = max(began, ended or began)
+            minimum = max(minimum, boundary) if minimum else boundary
+
+    def local(stamp):
+        return datetime.fromisoformat(stamp).astimezone(zone).strftime('%d %b %Y %H:%M:%S')
+
+    # Bind the acknowledgement to the specific records shown before the write lock.
+    version = hashlib.sha256(json.dumps([day['id'], day['started_at'], late]).encode()).hexdigest()
+    return dict(dates=dates, minimum=minimum, version=version,
+                late=[(row[0], ' – '.join(local(t) for t in row[1:])) for row in late])
+
+
 def finish_entries(conn,user,day,finish,summary,actor_id=None):
     zone=ZoneInfo(day['timezone'])
     start=datetime.fromisoformat(day['started_at']).astimezone(zone).replace(second=0,microsecond=0)
     end=finish.astimezone(zone).replace(second=0,microsecond=0)
     if finish.astimezone(timezone.utc)<datetime.fromisoformat(day['started_at']).astimezone(timezone.utc):
         raise ValueError('Finish time is before the recorded start. Check your phone clock and try again.')
-    if (finish.astimezone(timezone.utc)-start.astimezone(timezone.utc)).total_seconds()>48*3600:
+    if finish.astimezone(timezone.utc) > finish_limit(day):
         raise ValueError('This driver day has been open for over 48 hours. Ask the office to reconcile the clock record.')
     cursor=start
     while cursor.date()<=end.date():
@@ -272,6 +325,7 @@ def finish_blockers(conn,day):
 
 
 def register_workdays(app,db,access,require,render,success,failure,now):
+    app.jinja_env.globals['bf_finish_review'] = lambda day: finish_review(db(), day)
     app.jinja_env.filters['bfclock']=lambda value: datetime.fromisoformat(value).strftime('%d.%m.%Y · %H:%M:%S') if value else '—'
     def owned(wid):
         ensure_current_session(db())
@@ -295,15 +349,22 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             if blockers: raise ValueError(' '.join(blockers))
             reason=request.form.get('reason','').strip()
             if not reason or len(reason)>1000: raise ValueError('Record the reason for this clock correction (up to 1,000 characters).')
-            try:
-                finish=datetime.fromisoformat(request.form.get('finished_at',''))
-                if finish.tzinfo is not None: raise ValueError()
-                finish=finish.replace(tzinfo=ZoneInfo(day['timezone']))
-            except ValueError: raise ValueError('Choose the actual finish date and time in the recorded driver timezone.') from None
+            zone = ZoneInfo(day['timezone'])
+            finish = office_finish_time(request.form, zone)
             if finish>datetime.fromisoformat(now()): raise ValueError('A corrected finish time cannot be in the future.')
+            review = finish_review(db(), day)
+            if review['minimum'] and finish < review['minimum']:
+                boundary = review['minimum'].astimezone(zone).strftime('%d %b %Y %H:%M:%S')
+                raise ValueError(f'The corrected finish time precedes a recorded break. Check {boundary} in {day["timezone"]}.')
+            if review['late']:
+                if g.user['role'] != 'admin' or request.form.get('confirm_late_breaks') != review['version']:
+                    raise ValueError('An administrator must review the late break records and confirm the actual finish.')
+                if finish.astimezone(timezone.utc) > finish_limit(day):
+                    raise ValueError('Choose the actual finish within 48 hours of the recorded start.')
+                workday_event(db(), day_id, g.user['id'], 'Late break records retained by admin', now(),
+                              json.dumps(dict(finish=finish.isoformat(), timezone=day['timezone'],
+                                              records=review['late'], reason=reason), ensure_ascii=False))
             rest = rests.latest(db(), day_id)
-            if rest and finish < datetime.fromisoformat(rest['finished_at'] or rest['started_at']):
-                raise ValueError('The corrected finish time precedes a recorded break.')
             if rest and not rest['finished_at']:
                 db().execute('UPDATE bf_rest_breaks SET finished_at=? WHERE id=?',(finish.isoformat(),rest['id']))
                 workday_event(db(),day_id,g.user['id'],'Rest break ended by office',finish.isoformat(),reason)
