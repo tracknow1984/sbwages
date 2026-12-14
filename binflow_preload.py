@@ -91,12 +91,13 @@ def record(conn, ctx, form, stamp, event):
     if ctx['reason']:
         raise ValueError(ctx['reason'])
     if (b['state']!=day['state'] or b['archived'] or b['service_status']!='in_service'
-            or b['status']!='empty' or b['location_id']!=depot or b['truck_id']
-            or conn.execute('SELECT 1 FROM bf_job_bins WHERE bin_id=? AND active=1',(b['id'],)).fetchone()):
+            or b['status']!='empty' or b['location_id']!=depot or b['truck_id']):
         raise ValueError('Scan an available, in-service empty at this warehouse.')
     size = ctx['needed'].get(b['size_id'])
     if not size or size['loaded'] >= size['total']:
         raise ValueError('No more bins of this size are needed for tomorrow’s rollout.')
+    from binflow_empty_stock import substitute
+    substitute(conn,b,g.user,stamp,event)
     conn.execute("""INSERT INTO bf_rollout_loads(bin_id,truck_id,run_date,warehouse_id,loaded_at,retained_on,preloaded_for)
         VALUES(?,?,?,?,?,?,?)""",(b['id'],truck,day['work_date'],depot,stamp,day['work_date'],target))
     conn.execute("UPDATE bf_bins SET location_id=NULL,truck_id=?,truck_load='empty',status='transit' WHERE id=?",

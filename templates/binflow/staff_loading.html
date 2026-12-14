@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-mobile.css') }}">
+<div class="bf bf-day bf-journey bf-no-clock">
+{% if not day %}
+<section class="bf-panel bf-pad">
+<h1>Load truck</h1>
+<p>Choose the truck in front of you. The driver needs to accept the run and complete the prestart first.</p>
+{% for truck in trucks %}
+<a class="button primary bf-next" href="{{ url_for('bf_staff_loading',day_id=truck.id) }}">{{ truck.state }} · {{ truck.name }} · {{ truck.remaining }} to load</a>
+{% else %}<p>No trucks are waiting for empties.</p>{% endfor %}
+<a class="button secondary bf-next" href="{{ url_for('bf_staff_loading') }}">Refresh trucks</a>
+</section>
+{% else %}
+{% set target = url_for('bf_staff_loading',day_id=day.id) %}
+<section class="bf-panel bf-pad">
+<a href="{{ url_for('bf_staff_loading') }}">Choose another truck</a>
+<h1>Load {{ day.name }}</h1><p>{{ day.state }} · {{ day.work_date|display_date }}</p>
+<div data-driver-stock data-state-url="{{ target }}">{% include 'binflow/loading_totals.html' %}</div>
+{% if needed %}<p>Scan any in-service empty of a size listed here. BinFlow swaps reserved labels when a matching replacement is available.</p>{% endif %}
+</section>
+{% if needed %}
+<script src="{{ url_for('static',filename='vendor/jsQR.min.js') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-scan-feedback.js') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow-driver.js') }}" defer></script>
+<section class="bf-panel bf-pad bf-scanner-card" data-driver-scanner>
+<form method="post" action="{{ target }}" class="bf-form" data-scan-form data-guided="load">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="action" value="load">
+<input type="hidden" name="truck_id" value="{{ day.truck_id }}">
+<input type="hidden" name="date" value="{{ day.work_date }}">
+<p data-scan-context hidden></p>
+{% set action = 'load' %}
+{% include 'binflow/run_camera.html' %}
+<p class="bf-scan-feedback" data-scan-feedback role="status" aria-live="polite"></p>
+<details class="bf-manual-entry"><summary>Enter bin ID</summary>
+<div class="bf-scan-entry"><label>Bin ID<input name="code" data-scan-code maxlength="1000" autocomplete="off" placeholder="e.g. BF000001" required></label><button class="secondary" type="submit">Save scan</button></div>
+</details>
+</form>
+</section>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

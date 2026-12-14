@@ -9,7 +9,7 @@
   {% if error %}<p role="alert">{{ error }}</p>{% else %}
   <p><strong>{{ truck.name }} · {{ depot.name }}</strong></p>
   <div data-driver-stock>{% include 'binflow/preload_stock.html' %}</div>
-  <p>Load rollout empties only. Tomorrow, complete your prestart and confirm the truck balance. Scan any bins reserved by ID during normal loading.</p>
+  <p>Load rollout empties only. Tomorrow, complete your prestart and confirm the truck balance. BinFlow swaps reserved labels when a matching replacement is available.</p>
   {% endif %}
 </section>
 {% if not error and needed %}

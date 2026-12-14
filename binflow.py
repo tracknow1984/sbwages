@@ -1478,6 +1478,8 @@ def register_binflow(app, db, require):
     from binflow_pod_records import register as register_pod_records
     register_pod_records(app,db,access,require,render,job,items,success,failure,now,actor)
 
+    import binflow_staff_loading
+    binflow_staff_loading.register(app, db, bins, event, now, render)
     register_driver(app, db, access, require, bins, job, items, render, event, success, failure, text_field, integer, now, STATES)
 
     register_requirements(app, db, require, access, location, render, success, actor, now, source_profiles)

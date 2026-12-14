@@ -19,6 +19,7 @@
 {% elif binflow_driver %}
   {% include 'binflow/driver_menu.html' %}
 {% else %}
+{% if can_load_truck() %}<p><a class="button primary" href="{{ url_for('bf_staff_loading') }}">Load truck</a></p>{% endif %}
 <div class="staff-stats"><a href="{{ url_for('employee_hit_me') }}"><span class="stat-symbol" aria-hidden="true">EW</span><div><strong>{{ summary.unread }}</strong><span>Unread notices</span></div></a><a href="{{ url_for('employee_leave') }}"><span class="stat-symbol" aria-hidden="true">AL</span><div><strong>{{ leave_pending }}</strong><span>Leave pending</span></div></a><a href="{{ url_for('employee_documents') }}"><span class="stat-symbol" aria-hidden="true">↑</span><div><strong class="stat-word">Upload</strong><span>Staff documents</span></div></a></div>
 <div class="notice-live hidden" data-notice-status="{{ url_for('hit_me_status') }}" data-notice-latest="{{ summary.latest }}" role="status"><strong>New EMPIRE WIRE notice received</strong><a class="button primary compact" href="{{ url_for('employee_dashboard') }}">View updates</a></div>
 <div class="dashboard-layout"><div class="dashboard-primary"><div class="section-heading"><div><span class="eyebrow">JOBS & UPDATES</span><h2>EMPIRE WIRE notice board</h2></div><a href="{{ url_for('employee_hit_me') }}">View all →</a></div>{% include 'notice_cards.html' %}</div><aside class="dashboard-aside"><div class="section-heading"><h2>Today’s reminders</h2></div>

@@ -557,6 +557,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             row=db().execute('''SELECT i.job_id FROM bf_bins b JOIN bf_job_bins i ON i.bin_id=b.id
                 JOIN bf_jobs j ON j.id=i.job_id WHERE (b.code=? COLLATE NOCASE OR b.token=?)
                 AND j.truck_id=? AND j.scheduled_date=? AND j.status!='cancelled'
+                AND j.schedule_live=1 AND j.approval_status='approved'
                 AND i.direction=? ORDER BY i.active DESC,j.id DESC LIMIT 1''',
                 (value,value,truck_id,run_date,'deliver' if requested_action in ('load','deliver') else 'collect')).fetchone()
             if data['stage']=='acceptance':
@@ -571,7 +572,9 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                 if requested_action=='deliver' and data['current'] and rollout.planned(db(),data['current']['id']):
                     row=dict(job_id=data['current']['id'])
                 elif requested_action=='load':
-                    bin_row=db().execute('SELECT id,size_id,location_id FROM bf_bins WHERE code=? COLLATE NOCASE OR token=?',(value,value)).fetchone()
+                    bin_row=db().execute('''SELECT id,size_id,location_id,
+                        (SELECT job_id FROM bf_job_bins WHERE bin_id=b.id AND active=1) AS reserved_job
+                        FROM bf_bins b WHERE code=? COLLATE NOCASE OR token=?''',(value,value)).fetchone()
                     matching=rollout.loading_match(data,bin_row)
                     if matching:
                         row=matching
@@ -597,7 +600,12 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             from binflow_driver_board import presence
             presence(db(),g.user)
             db().commit()
-            return jsonify(stage=data['stage'],step_key=data['step_key'],remaining=data['remaining'],current=data['current']['id'] if data['current'] else None,
+            extra = {}
+            count = request.args.get('load_count',type=int)
+            if data['stage']=='load' and count is not None and count!=data['remaining']:
+                from flask import render_template
+                extra['loading_html'] = render_template('binflow/run_bins.html',**data)
+            return jsonify(**extra,stage=data['stage'],step_key=data['step_key'],remaining=data['remaining'],current=data['current']['id'] if data['current'] else None,
                            pending_version=(data['pending_stops'] or {}).get('version',''),
                            version=manifest(db(),truck_id,request.args.get('date',today()))[2])
         except ValueError as error:

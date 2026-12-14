@@ -13,7 +13,7 @@
     ('MY TIMESHEET', 'employee_timesheet', 'clock'),
     ('MY CALENDAR', 'bf_driver_calendar', 'calendar'),
     ('START BIN FLOW', 'bf_resume', 'truck')
-  ] + ([('RECEIVE WAREHOUSE STOCK', 'bf_receipts', 'warehouse')] if can_receive_stock else []) + [
+  ] + ([('LOAD TRUCK', 'bf_staff_loading', 'truck')] if can_load_truck() else []) + ([('RECEIVE WAREHOUSE STOCK', 'bf_receipts', 'warehouse')] if can_receive_stock else []) + [
     ('PRESTART (YARD ONLY)', 'employee_prestart', 'prestart'),
     ('MY DETAILS', 'employee_details_menu', 'clients')
   ] %}

@@ -114,7 +114,7 @@ def pending_rows(conn, truck, day, loads):
     return rows
 
 
-def scan(conn, job, b, action, user, today, stamp, event):
+def scan(conn, job, b, action, user, today, stamp, event, loader=None):
     from binflow_runs import guard_movement
     from binflow_journey import complete_scanned_client
     from binflow_reports import begin_current, finish_scan
@@ -131,7 +131,7 @@ def scan(conn, job, b, action, user, today, stamp, event):
             WHERE s.job_id=? AND i.bin_id=? AND i.delivered_at IS NOT NULL""", (job['id'],b['id'])).fetchone():
         return True, 'Delivery already recorded for this site.'
     guard_movement(conn,job,action,user,today)
-    if b['state']!=job['state'] or b['archived'] or (action!='unload' and b['service_status']!='in_service') or b['reserved_job']:
+    if b['state']!=job['state'] or b['archived'] or (action!='unload' and b['service_status']!='in_service') or (action!='load' and b['reserved_job']):
         raise ValueError('Scan an available in-service bin from this state.')
     begin_current(conn,user,truck,day,stamp,basis='partial')
     if action=='load':
@@ -141,6 +141,8 @@ def scan(conn, job, b, action, user, today, stamp, event):
         if not any(r['warehouse_id']==depot and r['size_id']==b['size_id'] and not r['loaded_at']
                    for r in pending_rows(conn,truck,day,loads)):
             raise ValueError('This run has no more empty bins of that size to load from this warehouse.')
+        from binflow_empty_stock import substitute
+        substitute(conn,b,loader or user,stamp,event)
         conn.execute('INSERT INTO bf_rollout_loads(bin_id,truck_id,run_date,warehouse_id,loaded_at) VALUES(?,?,?,?,?)',
                      (b['id'],truck,day,depot,stamp))
         conn.execute("UPDATE bf_bins SET location_id=NULL,truck_id=?,truck_load='empty',status='transit' WHERE id=?", (truck,b['id']))
@@ -182,12 +184,13 @@ def receive(conn, load, stamp, event):
 
 
 def loading_match(data, b, selected=None):
-    """Use a free quantity slot before releasing an unscanned reservation."""
+    """Keep exact matches. Swap booked serials directly when possible, otherwise use a quantity slot."""
     if not b or data['stage']!='load':
         return None
     candidates = (r for r in data['scan_rows'] if r['warehouse_id']==b['location_id']
                   and r['size_id']==b['size_id'] and (not selected or r['job_id']==selected))
-    return min(candidates, key=lambda r: 'slot_id' not in r.keys(), default=None)
+    reserved = 'reserved_job' in b.keys() and bool(b['reserved_job'])
+    return min(candidates, key=lambda r: (r['bin_id']!=b['id'], ('slot_id' in r.keys())==reserved), default=None)
 
 
 def qr_step(conn, b, action, user, today, selected):
@@ -207,10 +210,10 @@ def qr_step(conn, b, action, user, today, selected):
             job = next((j for j in data['jobs'] if j['warehouse_id']==load['warehouse_id'] and planned(conn,j['id'])
                         and (not selected or j['id']==selected)),None)
         else:
-            # A reserved label must always follow its own job.
-            if conn.execute('SELECT 1 FROM bf_job_bins WHERE bin_id=? AND active=1',(b['id'],)).fetchone():
-                return None
-            slot = loading_match(data,b,selected)
+            reservation = conn.execute('SELECT job_id FROM bf_job_bins WHERE bin_id=? AND active=1',(b['id'],)).fetchone()
+            if reservation and any(j['id']==reservation['job_id'] for j in data['jobs']):
+                return None  # The exact item carries the original scan timestamp for retries.
+            slot = loading_match(data,dict(b,reserved_job=bool(reservation)),selected)
             job = next((j for j in data['jobs'] if slot and slot['job_id']==j['id']),None)
     else:
         job = current if load and not load['delivered_at'] and data['stage']=='deliver' and current and planned(conn,current['id']) else None

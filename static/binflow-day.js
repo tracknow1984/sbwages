@@ -69,12 +69,20 @@
         }
       }
       if (day && (day.dataset.runStep || ['acceptance','assigned','hold','weighing','done','planned','empty'].includes(day.dataset.runStage))) {
-        const response=await getState(day.dataset.runState);
+        const count=day.querySelector('[data-driver-stock] [data-load-count]');
+        const stateURL=new URL(day.dataset.runState, location.href);
+        if(count)stateURL.searchParams.set('load_count',count.dataset.loadCount);
+        const response=await getState(stateURL);
         if(response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const data=await response.json();
           const changed = data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion)
             || (day.dataset.pendingVersion !== undefined && (data.pending_version || '') !== day.dataset.pendingVersion);
-          if (changed && !window.binflowDevice?.pending && !document.querySelector('[data-scan-form][aria-busy="true"]')) location.reload();
+          const idle=!window.binflowDevice?.pending && !document.querySelector('[data-scan-form][aria-busy="true"]');
+          if (changed && idle) location.reload();
+          // Another loader can advance the same run. Never overwrite a newer local scan.
+          else if (idle && data.loading_html && count?.isConnected) {
+            count.closest('[data-driver-stock]').innerHTML=data.loading_html;
+          }
         }
       }
       if (gps) {

@@ -177,10 +177,20 @@ class DriverJourneyTests(unittest.TestCase):
         self.choose()
         self.simple_prestart()
         before = self.rows('SELECT * FROM bf_job_bins ORDER BY id')
-        for bid in (1,5,6,7,8):
+        for bid in (1,6,7,8):
             self.assertEqual(self.scan('load',f'BF{bid:06d}').status_code,409,bid)
         self.assertEqual(self.rows('SELECT * FROM bf_job_bins ORDER BY id'),before)
         self.assertFalse(self.rows('SELECT id FROM bf_bins WHERE truck_id=1'))
+
+        # A healthy warehouse empty on another booking can now be swapped directly.
+        result = self.scan('load','BF000005')
+        self.assertTrue(result.json['ok'],result.json)
+        self.assertTrue(self.scan('load','BF000005').json['duplicate'])
+        self.assertEqual(self.rows("SELECT job_id,bin_id FROM bf_job_bins WHERE direction='deliver' AND active=1 ORDER BY bin_id"),
+                         [dict(job_id=3,bin_id=3),dict(job_id=2,bin_id=4),dict(job_id=2,bin_id=5)])
+        self.assertEqual(self.stage(),'load')
+        self.assertTrue(self.scan('load','BF000004').json['ok'])
+        self.assertEqual(self.stage(),'ready')
 
     def test_confirm_return_with_pending_pickup_on_same_truck(self):
         self.post('/logout')

@@ -1,0 +1,8 @@
+{% if needed %}
+<h2>{{ needed.values()|sum }} still to load</h2>
+{% for (depot, size), count in needed.items() %}
+<p><strong>{{ count }} × {{ size }}</strong> · {{ depot }}</p>
+{% endfor %}
+{% else %}
+<h2>All scheduled empties loaded</h2><p>The driver can continue from their own screen.</p>
+{% endif %}

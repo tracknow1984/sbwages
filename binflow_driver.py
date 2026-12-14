@@ -6,7 +6,7 @@ import sqlite3
 import binflow_rollout_stock as rollout
 from binflow_qr import pickup_requests
 from binflow_approvals import ensure_approved
-from binflow_acceptance import schedule_cards, ensure_run_unstarted, schedule_changed, manifest
+from binflow_acceptance import schedule_cards, ensure_run_unstarted, schedule_changed
 from binflow_workday import driver_today
 from binflow_pod_records import confirm_pickup_material
 from binflow_permissions import run_operating_state, is_driver, is_office
@@ -44,33 +44,39 @@ def migrate_driver(conn):
             BEGIN SELECT RAISE(ABORT, 'Invalid truck custody'); END''')
 
 
-def substitute_empty(conn, job, b, user, today, stamp, event):
-    """Exchange one unscanned reservation inside the truck scan transaction."""
-    guard_movement(conn,job,'load',user,today)
-    if b['reserved_job'] or b['archived'] or b['service_status']!='in_service' or b['state']!=job['state']:
-        raise ValueError('Scan an available in-service bin from this state. Bins reserved elsewhere cannot be loaded.')
-    if b['status']!='empty' or b['truck_id'] or b['location_id']!=job['warehouse_id']:
-        raise ValueError('Scan an available empty at the scheduled warehouse.')
-    old = conn.execute("""SELECT i.id,i.bin_id,i.bin_code FROM bf_job_bins i JOIN bf_bins b ON b.id=i.bin_id
-        WHERE i.job_id=? AND i.direction='deliver' AND i.active=1 AND i.loaded_at IS NULL AND i.delivered_at IS NULL
-        AND b.size_id=? AND b.location_id=? AND b.status='empty' AND b.truck_id IS NULL
-        ORDER BY i.id LIMIT 1""",(job['id'],b['size_id'],job['warehouse_id'])).fetchone()
-    if not old:
-        raise ValueError('No empty bins of that size remain to load for this stop.')
-    conn.execute('UPDATE bf_job_bins SET bin_id=?,bin_code=?,size_name=?,tare_g=? WHERE id=?',
-                 (b['id'],b['code'],b['size_name'],b['tare_g'],old['id']))
-    note = f"{job['code']} · {b['code']} replaces {old['bin_code']} · {b['size_name']}"
-    event(old['bin_id'],'Empty bin reservation released',job['id'],notes=note)
-    # The original acceptance was checked under the write lock. Keep its timestamp,
-    # signer and snapshot and audit the serial change separately.
+def load_empty(conn, job, b, driver, actor, stamp, event):
+    """The driver owns the open run. The signed-in loader owns the scan and audit record."""
+    from binflow_empty_stock import substitute
+    from binflow_reports import begin_current, finish_scan
+
+    today = driver_today(conn,driver,stamp)
+    if rollout.planned(conn,job['id']):
+        duplicate, detail = rollout.scan(conn,job,b,'load',driver,today,stamp,event,loader=actor)
+        return duplicate, f'{b["code"]} — {detail}'
+    item = conn.execute('SELECT * FROM bf_job_bins WHERE job_id=? AND bin_id=?',
+                        (job['id'],b['id'])).fetchone()
+    if item and item['direction']!='deliver':
+        raise ValueError('This bin is allocated for a different movement. Check the scan action.')
+    if item and item['loaded_at']:
+        return True, f'{b["code"]} — already scanned for this step. Stock unchanged.'
+    guard_movement(conn,job,'load',driver,today)
+    if job['status']!='scheduled' or not job['scan_mode']:
+        raise ValueError('This job is closed for loading.')
+    if b['archived'] or b['service_status']!='in_service' or b['state']!=job['state']:
+        raise ValueError('Scan an in-service empty bin from this state.')
+    if b['status']!='empty' or b['location_id']!=job['warehouse_id'] or b['truck_id']:
+        raise ValueError('This empty bin is not at the selected warehouse.')
+    if item and (not item['active'] or item['delivered_at'] or b['reserved_job']!=job['id']):
+        raise ValueError('The bin allocation changed. Refresh the job before scanning.')
+    note = '' if item else substitute(conn,b,actor,stamp,event,job)
     truck, day = job['truck_id'], job['scheduled_date']
-    _, snapshot, version = manifest(conn,truck,day)
-    conn.execute('UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=? AND accepted_at IS NOT NULL',
-                 (version,truck,day))
-    conn.execute("""INSERT INTO bf_run_acceptance_history(truck_id,run_date,action,user_id,actor,manifest,notes,created_at)
-        VALUES(?,?,'Empty bin substituted',?,?,?,?,?)""",
-        (truck,day,user['id'],(user['first_name']+' '+user['last_name']).strip(),snapshot,note,stamp))
-    return note
+    begin_current(conn,driver,truck,day,stamp,basis='partial')
+    conn.execute("UPDATE bf_bins SET location_id=NULL,truck_id=?,truck_load='empty',status='transit' WHERE id=?",
+                 (truck,b['id']))
+    conn.execute('UPDATE bf_job_bins SET loaded_at=? WHERE job_id=? AND bin_id=?',(stamp,job['id'],b['id']))
+    event(b['id'],'Empty bin scanned onto truck',job['id'],origin=job['warehouse_id'],to_truck=truck,notes=note)
+    finish_scan(conn,driver,job,'load',stamp)
+    return False, f"{b['code']} — empty bin scanned onto truck. {job['client_name']} · {job['site_name']}"
 
 
 def register_driver(app, db, access, require, bins, job, items, render, event,
@@ -242,16 +248,13 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
             if not stock:
                 raise ValueError('Bin not found. Scan its QR label or enter the BF number.')
             b = stock[0]
-            i = db().execute('SELECT * FROM bf_job_bins WHERE job_id=? AND bin_id=?', (j['id'],b['id'])).fetchone()
-            if action in ('load','deliver','unload') and rollout.planned(db(),j['id']):
+            if action=='load':
+                duplicate, message = load_empty(db(),j,b,g.user,g.user,now(),event)
+            elif action in ('deliver','unload') and rollout.planned(db(),j['id']):
                 duplicate, detail = rollout.scan(db(),j,b,action,g.user,driver_today(db(),g.user,now()),now(),event)
                 message = f'{b["code"]} — {detail}'
             else:
-                substitution = ''
-                if action=='load' and not i:
-                    substitution = substitute_empty(db(),j,b,g.user,driver_today(db(),g.user,now()),now(),event)
-                    b = bins('b.id=?',(b['id'],))[0]
-                    i = db().execute('SELECT * FROM bf_job_bins WHERE job_id=? AND bin_id=?',(j['id'],b['id'])).fetchone()
+                i = db().execute('SELECT * FROM bf_job_bins WHERE job_id=? AND bin_id=?', (j['id'],b['id'])).fetchone()
                 if not i:
                     raise ValueError(f'{b["code"]} is not allocated to this client stop. Check the selected job.')
                 if (i['direction']=='deliver') != (action in ('load', 'deliver', 'unload')):
@@ -269,15 +272,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                     if action in ('load','deliver','collect','unload') and j['status'] != 'scheduled':
                         raise ValueError('The client handover is already complete. This movement is closed.')
                     origin, target, from_truck, to_truck = None, None, None, None
-                    if action == 'load':
-                        if b['archived'] or b['service_status']!='in_service':
-                            raise ValueError('Scan an in-service empty bin.')
-                        if b['status'] != 'empty' or b['location_id'] != j['warehouse_id'] or b['truck_id']:
-                            raise ValueError('This empty bin is not at the selected warehouse.')
-                        status, load, target_truck = 'transit', 'empty', truck_id
-                        origin, to_truck = j['warehouse_id'], truck_id
-                        label = 'Empty bin scanned onto truck'
-                    elif action == 'deliver':
+                    if action == 'deliver':
                         if not i['loaded_at'] or b['truck_id'] != truck_id or b['truck_load'] != 'empty':
                             raise ValueError('Scan this empty bin onto this truck at the warehouse first.')
                         status, load, target_truck = 'at_client', None, None
@@ -311,7 +306,7 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                                  (target,target_truck,load,status,b['id']))
                     column = columns.get(action, 'loaded_at')
                     db().execute(f'UPDATE bf_job_bins SET {column}=? WHERE id=?', (None if action=='unload' else now(),i['id']))
-                    event(b['id'], label, j['id'], origin, target, notes='Material confirmed at client pickup · '+material if action=='collect' else substitution,
+                    event(b['id'], label, j['id'], origin, target, notes='Material confirmed at client pickup · '+material if action=='collect' else '',
                           from_truck=from_truck, to_truck=to_truck)
                     if action == 'return' and not db().execute("SELECT 1 FROM bf_job_bins WHERE job_id=? AND direction='collect' AND returned_at IS NULL", (j['id'],)).fetchone():
                         db().execute("UPDATE bf_jobs SET status='received',received_at=? WHERE id=?", (now(),j['id']))
@@ -325,8 +320,6 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                         mark_returned(db(),truck_id,j['scheduled_date'],now())
                     finish_scan(db(),g.user,j,action,timing_stamp)
                     message = f'{b["code"]} — {label.lower()}.'
-                    if action=='load':
-                        message += f" {j['client_name']} · {j['site_name']}"
             device_scans.record(db(), now())
             db().commit()
             if qr_token:
@@ -343,8 +336,10 @@ def register_driver(app, db, access, require, bins, job, items, render, event,
                 return jsonify(ok=True, message=message, duplicate=duplicate,
                     html=render_template('binflow/driver_stock.html', **snapshot(truck_id, j['id'])))
             return success(message, 'bf_truck', truck_id=truck_id, job=j['id'])
-        except ValueError as error:
+        except (ValueError, sqlite3.IntegrityError) as error:
             db().rollback()
+            if isinstance(error,sqlite3.IntegrityError):
+                error = ValueError('Stock changed. Refresh the list and check this bin.')
             if qr_token and request.headers.get('Accept') != 'application/json':
                 return failure(error,'bf_qr_driver',token=qr_token,movement={'load':'load','collect':'pickup','deliver':'delivery'}.get(guided_action,'delivery'),job=jid)
             if wants_json:
