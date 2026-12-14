@@ -164,6 +164,33 @@ def register(app, db, require):
             workday_id INTEGER, admin_id INTEGER NOT NULL REFERENCES users(id), action TEXT NOT NULL,
             reason TEXT NOT NULL, saved_at TEXT NOT NULL, records TEXT NOT NULL)''')
 
+    @app.get('/admin/binflow/driver-control')
+    @require('admin')
+    def bf_driver_control():
+        people = [p for p in db().execute("SELECT * FROM users WHERE role='employee' AND status='active' ORDER BY working_state,username") if 'driver' in workspaces(p)]
+        return render_template('staff_driver_control.html', tab='staff', people=people)
+
+    @app.post('/admin/staff/<int:user_id>/binflow-force-logout')
+    @require('admin')
+    def bf_driver_force_logout(user_id):
+        conn = db()
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            person = conn.execute("SELECT * FROM users WHERE id=? AND role='employee' AND status='active'", (user_id,)).fetchone()
+            if not person or 'driver' not in workspaces(person):
+                abort(404)
+            reason = request.form.get('reason', '').strip()
+            if not reason or len(reason)>1000 or request.form.get('confirm')!='yes':
+                abort(400, 'Record a reason and confirm the logout.')
+            if request.form.get('auth_version', type=int)!=person['auth_version']:
+                abort(409, 'The account changed. Review the driver again.')
+            stamp = now()
+            conn.execute("""INSERT INTO bf_staff_day_resets(user_id,work_date,workday_id,admin_id,action,reason,saved_at,records)
+                VALUES(?,?,NULL,?,'logout',?,?,?)""", (user_id, local_date(person,stamp).isoformat(), g.user['id'], reason, stamp.isoformat(), json.dumps({'auth_version':person['auth_version']})))
+            conn.execute('UPDATE users SET auth_version=auth_version+1 WHERE id=?', (user_id,))
+        flash('Driver sessions revoked. All devices using this account must sign in again. Work and payroll records were not changed.', 'success')
+        return redirect(url_for('bf_driver_control'),303)
+
     @app.route('/admin/staff/<int:user_id>/binflow-day-reset', methods=['GET', 'POST'])
     @require('admin')
     def staff_binflow_day_reset(user_id):
