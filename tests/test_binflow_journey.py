@@ -68,15 +68,119 @@ class DriverJourneyTests(unittest.TestCase):
         self.assertIn('Client Alpha · Alpha QLD', page)
         self.assertIn('Client Beta · Beta QLD', page)
         self.assertIn('load-list?date=' + RUN_DATE, page)
-        result = self.scan('load', 'BF000003').json
+        result = self.scan('load', 'BF000006').json
         self.assertTrue(result['ok'])
+        self.assertIn('Beta QLD', result['message'])
         self.assertEqual(result['stage'], 'load')
-        self.assertIn('Remaining in this loading step', result['html'])
-        self.assertIn('<span>1 × 240 L</span>', result['html'])
+        self.assertIn('Remaining to load', result['html'])
+        self.assertIn('<span>3 × 240 L</span>', result['html'])
         self.assertNotIn('<span>2 × 240 L</span>', result['html'])
         page = self.client.get('/binflow/driver/1/day?date=' + RUN_DATE).text
         self.assertIn('4 empty bins · 2 client stops', page)
-        self.assertIn('1 bin to scan', page)
+        self.assertIn('3 bins to scan', page)
+
+    def test_mixed_load_in_any_order_with_three_scans_already_saved(self):
+        import secrets
+        self.post('/logout')
+        self.login()
+        self.job(deliver=(5,6), site=4, legacy=False)
+        self.post('/binflow/pickups/3/truck',dict(truck_id=1))
+        self.post('/binflow/setup',dict(action='site',name='Third stop',state='QLD',client_id=2,address='4 Client Road'))
+        self.post('/binflow/locations/6/requirements',dict(version=0,quantity_1=3,quantity_2=0,quantity_3=4))
+        self.post('/binflow/bins',dict(warehouse_id=1,size_id=1,quantity=4,tare='7'))
+        self.post('/binflow/bins',dict(warehouse_id=1,size_id=3,quantity=4))
+        self.post('/binflow/pickups/new',dict(purpose='empty_delivery',site_id=6,warehouse_id=1,
+            scheduled_date=RUN_DATE,request_key=secrets.token_urlsafe(24),rollout_qty_1=3,rollout_qty_3=4))
+        self.post('/binflow/pickups/4/review',dict(decision='approve'))
+        self.post('/binflow/pickups/4/truck',dict(truck_id=1))
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        for bid in (3,4,5):
+            self.assertTrue(self.scan('load',f'BF{bid:06d}').json['ok'])
+        prior = self.rows('SELECT id,bin_id,loaded_at FROM bf_job_bins WHERE loaded_at IS NOT NULL ORDER BY id')
+        signer = self.rows('SELECT accepted_at,accepted_by FROM bf_runs WHERE truck_id=1')
+        for left,bid in enumerate((11,7,12,8,9,13,10,14)):
+            result = self.scan('load',f'BF{bid:06d}').json
+            self.assertTrue(result['ok'],result)
+            self.assertEqual(result['remaining'],7-left)
+            if bid!=14:
+                self.assertEqual(result['step_key'],'load:run')
+                self.assertEqual(result['version'],self.client.get('/binflow/driver/1/day/state?date='+RUN_DATE).json['version'])
+        self.assertEqual(result['stage'],'ready')
+        self.assertEqual(self.rows('SELECT accepted_at,accepted_by FROM bf_runs WHERE truck_id=1'),signer)
+        self.assertEqual(self.rows('SELECT id,bin_id,loaded_at FROM bf_job_bins WHERE bin_id IN (3,4,5) ORDER BY id'),prior)
+        self.assertEqual(len(self.rows('SELECT id FROM bf_bins WHERE truck_id=1')),11)
+        self.assertEqual(self.rows('SELECT bin_code,tare_g FROM bf_job_bins WHERE job_id=3 AND bin_id=10'),
+                         [dict(bin_code='BF000010',tare_g=7000)])
+        self.assertFalse(self.rows('SELECT 1 FROM bf_job_bins WHERE bin_id=6 AND active=1'))
+        self.assertTrue(self.scan('load','BF000010').json['duplicate'])
+        self.assertEqual(self.scan('load','BF000006').status_code,409)
+        self.assertEqual(len(self.rows("SELECT id FROM bf_run_acceptance_history WHERE action='Empty bin substituted'")),1)
+
+    def test_exchange_uses_scanned_label_and_preserves_pickups(self):
+        self.start()
+        self.accept_overview()
+        self.choose()
+        token = self.rows('SELECT token FROM bf_bins WHERE id=5')[0]['token']
+        route = '/binflow/qr/'+token+'/driver/load'
+        self.assertEqual(self.scan('load','BF000005').status_code,409)
+        self.simple_prestart()
+        self.assertTrue(self.scan('load','BF000003').json['ok'])
+        self.assertIn('Alpha QLD',self.client.get(route).text)
+        self.assertIn('Truck loading recorded',self.post(route,dict(job_id=2)).text)
+        self.assertEqual(self.stage(),'ready')
+        self.action('depart')
+        self.action('client-arrival',job_id=2)
+        self.assertEqual(self.scan('deliver','BF000004').status_code,409)
+        for code in ('BF000005','BF000003'):
+            self.assertTrue(self.scan('deliver',code).json['ok'])
+        self.assertEqual(self.stage(),'collect')
+        self.assertEqual(self.rows("SELECT bin_id FROM bf_job_bins WHERE job_id=2 AND direction='collect' ORDER BY bin_id"),
+                         [dict(bin_id=1),dict(bin_id=2)])
+
+    def test_queued_loading_scan_from_old_screen_respects_run_and_acceptance(self):
+        from uuid import uuid4
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        session = self.client.get('/binflow/driver/scan-session').json
+        route = '/binflow/driver/1/day/scan-bin'
+        payload = dict(date=RUN_DATE,truck_id=1,action='load',code='BF000005',device_owner=session['owner'],
+                       device_scan_id=str(uuid4()),device_captured_at=RUN_DATE+'T00:30:00Z')
+        self.assertEqual(self.post(route,dict(payload,scan_step='load:999')).status_code,409)
+        payload['scan_step'] = 'load:2'
+        self.assertTrue(self.post(route,payload).json['ok'])
+        self.assertTrue(self.post(route,payload).json['replayed'])
+        before = self.rows('SELECT * FROM bf_job_bins ORDER BY id')
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE bf_jobs SET notes='New instructions' WHERE id=2")
+        self.assertEqual(self.scan('load','BF000006').status_code,409)
+        self.assertEqual(self.rows('SELECT * FROM bf_job_bins ORDER BY id'),before)
+        self.assertEqual(self.stage(),'acceptance')
+
+    def test_unavailable_empty_cannot_replace_an_exchange_reservation(self):
+        self.post('/logout')
+        self.login()
+        self.job(deliver=(5,),site=4,legacy=False)
+        self.post('/binflow/bins/6/condition',dict(service_version=1,service_status='damaged'))
+        self.post('/binflow/bins',dict(warehouse_id=1,size_id=3,quantity=1))
+        self.post('/binflow/bins',dict(warehouse_id=2,size_id=1,quantity=1))
+        self.post('/logout')
+        self.login('employee','phonedriver')
+        self.start()
+        self.accept_overview()
+        self.choose()
+        self.simple_prestart()
+        before = self.rows('SELECT * FROM bf_job_bins ORDER BY id')
+        for bid in (1,5,6,7,8):
+            self.assertEqual(self.scan('load',f'BF{bid:06d}').status_code,409,bid)
+        self.assertEqual(self.rows('SELECT * FROM bf_job_bins ORDER BY id'),before)
+        self.assertFalse(self.rows('SELECT id FROM bf_bins WHERE truck_id=1'))
 
     def test_confirm_return_with_pending_pickup_on_same_truck(self):
         self.post('/logout')
@@ -472,11 +576,11 @@ class DriverJourneyTests(unittest.TestCase):
         loading = self.client.get(f'/binflow/driver/{self.truck_id}/load-list'+suffix+'&date='+RUN_DATE)
         self.assertIn('Wetherill Park',loading.text)
         self.simple_prestart(suffix)
-        self.assertEqual(self.scan('load','DEMO-660-E03',suffix).status_code,409)
+        self.assertTrue(self.scan('load','DEMO-660-E03',suffix).json['ok'])
         self.scan('load','DEMO-1100-E01',suffix)
         next_job=self.scan('load','DEMO-240-E02',suffix).json
-        self.assertEqual(next_job['step_key'],'load:2')
-        self.scan('load','DEMO-660-E03',suffix)
+        self.assertEqual(next_job['stage'],'ready')
+        self.assertTrue(self.scan('load','DEMO-660-E03',suffix).json['duplicate'])
         self.action('depart',suffix)
         self.action('client-arrival',suffix,job_id=1)
         self.scan('deliver','DEMO-1100-E01',suffix);self.scan('deliver','DEMO-240-E02',suffix)

@@ -181,6 +181,15 @@ def receive(conn, load, stamp, event):
     event(load['bin_id'],'Unused empty returned to warehouse',target=load['warehouse_id'],from_truck=load['truck_id'])
 
 
+def loading_match(data, b, selected=None):
+    """Use a free quantity slot before releasing an unscanned reservation."""
+    if not b or data['stage']!='load':
+        return None
+    candidates = (r for r in data['scan_rows'] if r['warehouse_id']==b['location_id']
+                  and r['size_id']==b['size_id'] and (not selected or r['job_id']==selected))
+    return min(candidates, key=lambda r: 'slot_id' not in r.keys(), default=None)
+
+
 def qr_step(conn, b, action, user, today, selected):
     """Resolve a physical label against the signed-in driver's run, including unassigned empties."""
     from binflow_runs import run_data
@@ -198,16 +207,19 @@ def qr_step(conn, b, action, user, today, selected):
             job = next((j for j in data['jobs'] if j['warehouse_id']==load['warehouse_id'] and planned(conn,j['id'])
                         and (not selected or j['id']==selected)),None)
         else:
-            slot = next((r for r in data['scan_rows'] if data['stage']=='load' and 'slot_id' in r.keys() and
-                         r['warehouse_id']==b['location_id'] and r['size_id']==b['size_id'] and (not selected or r['job_id']==selected)),None)
+            # A reserved label must always follow its own job.
+            if conn.execute('SELECT 1 FROM bf_job_bins WHERE bin_id=? AND active=1',(b['id'],)).fetchone():
+                return None
+            slot = loading_match(data,b,selected)
             job = next((j for j in data['jobs'] if slot and slot['job_id']==j['id']),None)
     else:
         job = current if load and not load['delivered_at'] and data['stage']=='deliver' and current and planned(conn,current['id']) else None
     if not job or selected and job['id']!=selected:
         return None
+    pooled = action=='load' and planned(conn,job['id'])
     return dict(job_id=job['id'],truck_id=truck,scheduled_date=date,code=job['code'],active=True,
-                client_name=job['warehouse_name'] if action=='load' else job['client_name'],
-                site_name='Assign at delivery' if action=='load' else job['site_name'],
+                client_name=job['warehouse_name'] if pooled else job['client_name'],
+                site_name='Assign at delivery' if pooled else job['site_name'],
                 loaded_at=load['loaded_at'] if load else None,delivered_at=None,material_name=None)
 
 

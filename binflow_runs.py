@@ -74,8 +74,8 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     person=conn.execute('SELECT role FROM users WHERE id=?',(driver_id,)).fetchone()
     clock_required=bool(person and person['role']=='employee' and run.get('clock_required',1))
     clock_ready=bool((workday and not workday['finished_at']) or (not clock_required and not workday))
-    rows = conn.execute(f'''SELECT i.*,j.client_name,j.site_name,j.warehouse_name,j.warehouse_id,j.site_id
-        FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id
+    rows = conn.execute(f'''SELECT i.*,b.size_id,j.client_name,j.site_name,j.warehouse_name,j.warehouse_id,j.site_id
+        FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id JOIN bf_bins b ON b.id=i.bin_id
         WHERE {RUN_JOB_SCOPE}
         ORDER BY j.run_order,j.id,i.direction,i.bin_code''', (truck_id, run_date)).fetchall()
     loads = rollout.pool(conn,truck_id,run_date)
@@ -158,11 +158,6 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     elif not run['departed_at']:
         stage = 'load' if waiting else 'ready'
         action, scan_rows = ('load',waiting) if waiting else (None,[])
-        if simple_flow and waiting:
-            if 'slot_id' in waiting[0].keys():
-                scan_rows = [r for r in waiting if 'slot_id' in r.keys() and r['warehouse_id']==loading_job['warehouse_id']]
-            else:
-                scan_rows = [r for r in waiting if r['job_id']==loading_job['id']]
     elif current:
         deliver = [r for r in current_rows if r['direction']=='deliver' and not r['delivered_at']]
         collect = [r for r in current_rows if r['direction']=='collect' and not r['picked_up_at']]
@@ -185,10 +180,9 @@ def run_data(conn, truck_id, run_date, driver_id, today):
     onboard = conn.execute('''SELECT b.code,b.truck_load,s.name AS size_name,j.client_name,j.site_name FROM bf_bins b
         JOIN bf_sizes s ON s.id=b.size_id LEFT JOIN bf_job_bins i ON i.bin_id=b.id AND i.active=1
         LEFT JOIN bf_jobs j ON j.id=i.job_id WHERE b.truck_id=? ORDER BY b.code''',(truck_id,)).fetchall()
-    step_key = stage+':'+str(loading_job['id'] if stage=='load' and loading_job else depot_id if stage in ('return','return_empty') else current['id'] if current else '')
-    rollout_loading = bool(stage=='load' and scan_rows and 'slot_id' in scan_rows[0].keys())
-    if rollout_loading and simple_flow:
-        step_key = 'load:warehouse-'+str(loading_job['warehouse_id'])
+    step_key = stage+':'+str(depot_id if stage in ('return','return_empty') else current['id'] if current else '')
+    if stage=='load':
+        step_key = 'load:run'
     if stage == 'truck_balance':
         step_key = 'truck_balance:'+balance['version']
     if stage == 'weighing':
@@ -197,7 +191,7 @@ def run_data(conn, truck_id, run_date, driver_id, today):
                 weights=weights,simple_flow=simple_flow,loading_job=loading_job,
                 depot=depot,onboard=onboard,step_key=step_key,balance=balance,
                 hold=hold,passed=passed,stage=stage,action=action,scan_rows=scan_rows,
-                remaining=len(scan_rows),rollout_loading=rollout_loading,stop_number=next((n for n,j in enumerate(jobs,1) if current and j['id']==current['id']),0),
+                remaining=len(scan_rows),stop_number=next((n for n,j in enumerate(jobs,1) if current and j['id']==current['id']),0),
                 completed_stops=sum(bool(j['collected_at']) for j in jobs),acceptance_ok=accepted,
                 workday=workday,clock_ready=clock_ready)
 
@@ -236,10 +230,8 @@ def guard_movement(conn, j, action, user, today):
         raise ValueError(labels.get(data['stage'],'This movement is closed for this run.'))
     if action in ('deliver','collect','exchange') and (not data['current'] or data['current']['id']!=j['id']):
         raise ValueError('This is not your current client. Follow the next stop on your driver screen.')
-    if data['simple_flow'] and action=='load' and (not data['loading_job'] or data['loading_job']['id']!=j['id']):
-        if data['rollout_loading'] and any(r['job_id']==j['id'] for r in data['scan_rows']):
-            return
-        raise ValueError('Load the bins for the client shown on screen first.')
+    if action=='load' and not any(r['job_id']==j['id'] for r in data['scan_rows']):
+        raise ValueError('This stop has no empty bins left to load.')
     if data['simple_flow'] and action=='return' and (not data['depot'] or data['depot']['id']!=j['warehouse_id']):
         raise ValueError('This bin belongs to a different receiving warehouse. Follow the next depot shown on screen.')
 
@@ -573,15 +565,16 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
                     row=dict(job_id=data['current']['id'])
                 elif requested_action=='load':
                     bin_row=db().execute('SELECT id,size_id,location_id FROM bf_bins WHERE code=? COLLATE NOCASE OR token=?',(value,value)).fetchone()
-                    matching=next((r for r in data['scan_rows'] if 'slot_id' in r.keys() and bin_row and
-                                   r['warehouse_id']==bin_row['location_id'] and r['size_id']==bin_row['size_id']),None)
-                    if matching or data['rollout_loading']:
-                        row=matching or data['scan_rows'][0]
+                    matching=rollout.loading_match(data,bin_row)
+                    if matching:
+                        row=matching
                     elif bin_row:
                         row=db().execute("""SELECT j.id AS job_id FROM bf_rollout_loads l JOIN bf_jobs j
                             ON j.truck_id=l.truck_id AND j.scheduled_date=l.run_date AND j.warehouse_id=l.warehouse_id
                             WHERE l.truck_id=? AND l.run_date=? AND l.bin_id=? AND l.returned_at IS NULL AND j.status!='cancelled'
                               AND EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id) LIMIT 1""",(truck_id,run_date,bin_row['id'])).fetchone()
+            if not row and requested_action=='load' and data['stage']=='load':
+                raise ValueError('Scan an available empty of a remaining size at the scheduled warehouse.')
             if not row:
                 raise ValueError('This bin is not expected for the current step. Check the bin ID and the list below.')
             # Use the same transactional scan implementation as the detailed manifest.

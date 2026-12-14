@@ -114,6 +114,8 @@
       if (feedback) feedback.textContent = result.message;
       const stock = document.querySelector('[data-driver-stock]');
       if (stock) stock.innerHTML = result.html;
+      const day = form?.closest('[data-run-version]');
+      if (day && result.version) day.dataset.runVersion = result.version;
       if (result.version != null) document.querySelectorAll('[data-transfer-version]').forEach(el => { el.value = result.version; });
     }
   }

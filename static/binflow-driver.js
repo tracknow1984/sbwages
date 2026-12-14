@@ -94,6 +94,8 @@
       }
       if (form.dataset.lookup && result.redirect) { stopCamera(); location.assign(result.redirect); return; }
       if (result.html && stock) stock.innerHTML = result.html;
+      const day = form.closest('[data-run-version]');
+      if (day && result.version) day.dataset.runVersion = result.version;
       const sound = result.duplicate ? null : feedbackSound?.saved();
       const stepChanged = form.dataset.guided && (form.dataset.guided.includes(':') ? result.step_key : result.stage) !== form.dataset.guided;
       if (confirmQR || stepChanged) {
