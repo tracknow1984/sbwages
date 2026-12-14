@@ -5,8 +5,8 @@ from datetime import datetime
 
 from flask import abort, g, jsonify, request
 
-from binflow_acceptance import manifest, ensure_run_unstarted
-from binflow_permissions import selected_state
+from binflow_acceptance import manifest, ensure_run_unstarted, add_manifest_bins, schedule_changed
+from binflow_permissions import selected_state, is_driver
 import binflow_rest_breaks as rests
 
 
@@ -29,6 +29,76 @@ def migrate_journey(conn):
         driver_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(truck_id,run_date,warehouse_id))''')
 
 
+def awaiting_vehicle(conn, user, day, state):
+    """Only live work explicitly dispatched to this driver. Never claim a state-wide queue."""
+    if not state or not is_driver(conn, user) or g.get('bf_demo_token') or g.get('live_cycle'):
+        return None
+    jobs = [dict(r) for r in conn.execute("""SELECT j.id,j.code,j.client_name,j.site_name,
+        j.site_address AS address,j.warehouse_id,j.warehouse_name,j.scheduled_time,j.notes,j.run_order,
+        j.scan_mode,j.vehicle,
+        EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND
+            (i.active=0 OR i.loaded_at IS NOT NULL OR i.delivered_at IS NOT NULL OR
+             i.picked_up_at IS NOT NULL OR i.returned_at IS NOT NULL)) AS moved
+        FROM bf_jobs j WHERE j.scheduled_date=? AND j.state=? AND j.driver_id=?
+        AND j.truck_id IS NULL AND j.status='scheduled' AND j.schedule_live=1 AND j.approval_status='approved'
+        AND NOT EXISTS(SELECT 1 FROM bf_calendar_holds h WHERE h.job_id=j.id)
+        AND NOT EXISTS(SELECT 1 FROM bf_live_cycle x WHERE x.client_id=j.pod_client_id)
+        ORDER BY j.run_order,j.id""", (day,state,user['id']))]
+    if not jobs:
+        return None
+    add_manifest_bins(conn, jobs)
+    ready = all(j['scan_mode'] and not j['vehicle'] and not j['moved'] and j['bins'] for j in jobs)
+    snapshot = json.dumps([user['id'],state,day,jobs],sort_keys=True,separators=(',',':'))
+    return dict(jobs=jobs, ready=ready, version=hashlib.sha256(snapshot.encode()).hexdigest())
+
+
+def attach_stops(conn, user, day, truck, pending, stamp):
+    """Called only on a reviewed POST under the workday write lock. No bin changes."""
+    from binflow_approvals import allocation_history
+    from binflow_driver import booking_truck
+    from binflow_workday import workday_event
+    uid, date, tid = user['id'], day['work_date'], truck['id']
+    if not pending or not pending['ready'] or day['route_closed_at'] or day['finished_at']:
+        raise ValueError('Ask the office to check these stops before loading.')
+    booking_truck(conn, tid, day['state'], date, uid)
+    if conn.execute("""SELECT 1 FROM bf_runs WHERE truck_id=? AND run_date=?
+            AND accepted_by IS NOT NULL AND accepted_by!=?""", (tid,date,uid)).fetchone():
+        raise ValueError('This run has already been accepted by another driver.')
+    actor = (user['first_name']+' '+user['last_name']).strip()
+    schedule_changed(conn,tid,date,uid,actor,stamp,'Approved stops added to selected vehicle.')
+    for job in pending['jobs']:
+        result = conn.execute("""UPDATE bf_jobs SET truck_id=?,vehicle=? WHERE id=? AND truck_id IS NULL
+            AND driver_id=? AND state=? AND scheduled_date=? AND schedule_live=1
+            AND approval_status='approved' AND status='scheduled' AND scan_mode=1""",
+            (tid,truck['name'],job['id'],uid,day['state'],date))
+        if result.rowcount != 1:
+            raise ValueError('The schedule changed. Review the stops again.')
+        allocation_history(conn,job['id'],'Truck assigned',actor,uid,stamp,truck['name'])
+    workday_event(conn,day['id'],uid,'Approved stops assigned to selected vehicle',stamp,
+                  truck['name']+' · '+', '.join(j['code'] for j in pending['jobs']))
+
+
+def additional_stops(conn, user, data):
+    """An office publication after vehicle selection needs a fresh driver review."""
+    day, truck = data['workday'], data['truck']
+    if (not data['simple_flow'] or day['finished_at'] or day['route_closed_at']
+            or data['stage'] not in ('empty','acceptance','truck_balance','load','ready')):
+        return None
+    pending = awaiting_vehicle(conn,user,day['work_date'],day['state'])
+    if not pending:
+        return None
+    other = conn.execute("""SELECT 1 FROM bf_jobs WHERE driver_id=? AND scheduled_date=?
+        AND truck_id!=? AND schedule_live=1 AND approval_status='approved' AND status='scheduled'""",
+        (user['id'],day['work_date'],truck['id'])).fetchone()
+    try:
+        ensure_run_unstarted(conn,truck['id'],day['work_date'])
+    except ValueError:
+        pending['ready'] = False
+    if other or truck['archived_at'] or any(j['driver_id'] != user['id'] for j in data['jobs']):
+        pending['ready'] = False
+    return pending
+
+
 def overview(conn, user, day, state):
     from binflow_runs import driver_plan_data
     plan = driver_plan_data(conn, user, day, state)
@@ -40,8 +110,15 @@ def overview(conn, user, day, state):
         for job in jobs:
             job['address'] = conn.execute('SELECT site_address FROM bf_jobs WHERE id=?',(job['id'],)).fetchone()[0]
         runs.append(dict(truck_id=group['truck_id'], truck_name=group['name'], jobs=jobs, version=version))
+    pending = awaiting_vehicle(conn, user, day, state)
+    if pending:
+        # Multiple scheduled runs require an office decision about which one to extend.
+        pending['ready'] = pending['ready'] and len(runs) <= 1 and all(
+            j['driver_id'] == user['id'] for run in runs for j in run['jobs'])
     payload = dict(date=day, state=state, runs=runs, plans=plan['plans'],
                    unassigned=[dict(j) for group in plan['groups'] if not group['truck_id'] for j in group['jobs']])
+    if pending:
+        payload['pending'] = pending
     encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'))
     return dict(**payload, version=hashlib.sha256(encoded.encode()).hexdigest())
 

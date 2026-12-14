@@ -313,7 +313,11 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
     def data_for(truck_id, run_date):
         valid_date(run_date)
         check_owner(db(),truck_id,run_date,g.user)
-        return run_data(db(),truck_id,run_date,g.user['id'],today())
+        data = run_data(db(),truck_id,run_date,g.user['id'],today())
+        if request.method in ('GET','HEAD'):
+            from binflow_journey import additional_stops
+            data['pending_stops'] = additional_stops(db(),g.user,data)
+        return data
 
     @app.get('/binflow/driver/<int:truck_id>/day')
     @access
@@ -335,6 +339,9 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
         assigned={j['driver_id'] for j in data['jobs'] if j['driver_id']}
         if data['run']['driver_id']: assigned.add(data['run']['driver_id'])
         can_accept=not assigned or assigned=={g.user['id']}
+        if not can_accept and is_office(g.user) and len(assigned)==1:
+            data['assigned_driver'] = db().execute("SELECT TRIM(first_name||' '||last_name) FROM users WHERE id=?",
+                                                   (next(iter(assigned)),)).fetchone()[0]
         last_inspection = db().execute('SELECT MAX(id) FROM bf_run_inspections WHERE truck_id=?',(truck_id,)).fetchone()[0] if session_key else None
         latest=db().execute("""SELECT j.id,j.site_name FROM bf_job_bins i JOIN bf_jobs j ON j.id=i.job_id
             WHERE j.truck_id=? AND j.scheduled_date=? AND j.schedule_live=1 AND j.approval_status='approved'
@@ -591,6 +598,7 @@ def register_runs(app, db, access, require, render, success, failure, now, actor
             presence(db(),g.user)
             db().commit()
             return jsonify(stage=data['stage'],step_key=data['step_key'],remaining=data['remaining'],current=data['current']['id'] if data['current'] else None,
+                           pending_version=(data['pending_stops'] or {}).get('version',''),
                            version=manifest(db(),truck_id,request.args.get('date',today()))[2])
         except ValueError as error:
             return jsonify(error=str(error)),400

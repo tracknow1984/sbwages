@@ -454,6 +454,18 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             from binflow_day_close import closure
             if not getattr(g,'bf_demo_token',None) and not g.get('live_cycle') and closure(db(),state,day['work_date']):
                 raise ValueError('This state day has been closed by admin.')
+            if 'attach_version' in request.form:
+                from binflow_journey import additional_stops, attach_stops
+                from binflow_runs import check_owner, run_data
+                if not tid or tid != day['truck_id'] or state != day['state']:
+                    raise ValueError('Your vehicle changed. Review the current run.')
+                check_owner(db(),tid,day['work_date'],g.user)
+                data=run_data(db(),tid,day['work_date'],g.user['id'],driver_today(db(),g.user,now()))
+                pending=additional_stops(db(),g.user,data)
+                if not pending or pending['version'] != request.form['attach_version']:
+                    raise ValueError('Your stops changed. Review the current run.')
+                attach_stops(db(),g.user,day,data['truck'],pending,now())
+                return success('Stops added. Review and accept the updated day.', 'bf_run', truck_id=tid, date=day['work_date'])
             if tid and tid == day['truck_id'] and state == day['state']:
                 return success('Vehicle already selected.', 'bf_run', truck_id=tid, date=day['work_date'])
             candidates = {t['id']: t for t in available_trucks(db(), day, state)}
@@ -478,7 +490,9 @@ def register_workdays(app,db,access,require,render,success,failure,now):
             db().execute('INSERT OR IGNORE INTO bf_runs(truck_id,run_date,driver_id) VALUES(?,?,?)',(tid,day['work_date'],g.user['id']))
             db().execute('UPDATE bf_runs SET driver_id=? WHERE truck_id=? AND run_date=?',(g.user['id'],tid,day['work_date']))
             if day['flow_version']==2 and not day['truck_id']:
-                from binflow_journey import accept_vehicle_run
+                from binflow_journey import accept_vehicle_run, attach_stops
+                if plan.get('pending') and plan['pending']['ready']:
+                    attach_stops(db(),g.user,day,truck,plan['pending'],now())
                 accept_vehicle_run(db(),g.user,day,truck,now())
             if tid!=day['truck_id']: workday_event(db(),day_id,g.user['id'],'Vehicle selected',now(),truck['name']+' · '+state)
             from binflow_reports import begin_current

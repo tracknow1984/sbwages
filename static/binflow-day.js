@@ -72,7 +72,8 @@
         const response=await getState(day.dataset.runState);
         if(response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const data=await response.json();
-          const changed = data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion);
+          const changed = data.stage!==day.dataset.runStage || (day.dataset.runStep && data.step_key!==day.dataset.runStep) || (day.dataset.runVersion && data.version!==day.dataset.runVersion)
+            || (day.dataset.pendingVersion !== undefined && (data.pending_version || '') !== day.dataset.pendingVersion);
           if (changed && !window.binflowDevice?.pending && !document.querySelector('[data-scan-form][aria-busy="true"]')) location.reload();
         }
       }

@@ -113,6 +113,12 @@ def board(conn, stamp, state=''):
                 unit = gps.get(shift['truck_id'])
                 if unit and unit['status'] in ('moving','stopped'):
                     motion = 'GPS moving' if unit['status']=='moving' else 'GPS stationary'
+        waiting = sum(j['status']=='scheduled' and j['truck_id'] is None for j in assigned)
+        if waiting and (not shift or shift['work_date']==day):
+            if activity == STAGES['empty']:
+                activity = 'Awaiting truck allocation'
+            detail = f"{waiting} approved stop{'s' if waiting != 1 else ''} without a truck"
+            place = ' · '.join(filter(None,(place,detail)))
         rows.append(dict(user_id=uid,can_reset='driver' in workspaces(user),
             name=(user['first_name']+' '+user['last_name']).strip(),state=state or area,truck=truck,
             activity=activity,place=place,motion=motion,live=live,session=session_label,

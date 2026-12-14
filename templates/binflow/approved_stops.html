@@ -1,0 +1,31 @@
+<details class="bf-stop-details" open>
+  <summary>{{ pending.jobs|length }} approved stop{{ 's' if pending.jobs|length != 1 }} awaiting a truck</summary>
+  <ol class="bf-overview-stops">
+  {% for job in pending.jobs %}
+    <li>
+      <h3>{{ job.client_name }}</h3>
+      <p>{{ job.site_name }}{{ ' · '+job.scheduled_time if job.scheduled_time }} · {{ job.code }}</p>
+      <p>{{ job.address }}</p>
+      <p>{{ job.warehouse_name }}</p>
+      {% for direction, label in [('deliver','Drop off'),('collect','Collect')] %}
+        {% set bins=job.bins|selectattr('direction','equalto',direction)|list %}
+        {% if bins %}<p><strong>{{ label }}</strong> {% for size, group in bins|groupby('size_name') %}{{ group|length }} × {{ size }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% endfor %}
+      {% if job.notes %}<p class="bf-note">{{ job.notes }}</p>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+</details>
+{% if not pending.ready %}
+<p class="bf-note">Ask dispatch to confirm the truck and bin allocations for these stops. Your current load stays unchanged.</p>
+{% elif not workday.truck_id %}
+<p>These stops will go on the truck you choose next.</p>
+{% else %}
+<form method="post" action="{{ url_for('bf_workday_vehicle',day_id=workday.id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="state" value="{{ workday.state }}">
+  <input type="hidden" name="truck_id" value="{{ workday.truck_id }}">
+  <input type="hidden" name="attach_version" value="{{ pending.version }}">
+  <button class="primary bf-next">Add approved stops to {{ truck.name }}</button>
+</form>
+{% endif %}

@@ -31,6 +31,13 @@ def manifest(conn,truck_id,run_date):
     jobs=[dict(r) for r in conn.execute('''SELECT id,code,site_id,warehouse_id,state,client_name,site_name,
         warehouse_name,scheduled_date,scheduled_time,run_order,driver_id,notes FROM bf_jobs
         WHERE truck_id=? AND scheduled_date=? AND schedule_live=1 AND approval_status='approved' AND status!='cancelled' ORDER BY run_order,id''',(truck_id,run_date))]
+    add_manifest_bins(conn,jobs)
+    snapshot=json.dumps(jobs,sort_keys=True,separators=(',',':'))
+    return jobs,snapshot,hashlib.sha256(snapshot.encode()).hexdigest()
+
+
+def add_manifest_bins(conn,jobs):
+    """Use the same reservations and rollout quantities before and after truck selection."""
     for j in jobs:
         j['bins']=[dict(r) for r in conn.execute('''SELECT bin_id,bin_code,direction,size_name
             FROM bf_job_bins i WHERE job_id=? AND NOT EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.item_id=i.id)
@@ -38,8 +45,6 @@ def manifest(conn,truck_id,run_date):
         j['bins'].extend(dict(r) for r in conn.execute("""SELECT NULL AS bin_id,'Any matching empty' AS bin_code,
             'deliver' AS direction,z.name AS size_name FROM bf_rollout_slots s JOIN bf_sizes z ON z.id=s.size_id
             WHERE s.job_id=? ORDER BY s.size_id,s.id""", (j['id'],)))
-    snapshot=json.dumps(jobs,sort_keys=True,separators=(',',':'))
-    return jobs,snapshot,hashlib.sha256(snapshot.encode()).hexdigest()
 
 
 def acceptance_ok(conn,run,truck_id,run_date):
