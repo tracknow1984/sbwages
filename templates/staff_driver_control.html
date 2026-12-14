@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">ADMINISTRATOR</span><h1>BinFlow Driver Control Centre</h1><p>Review driver days, reset unused starts and revoke account sessions without erasing operational history.</p></div></header>
+{% for person in people %}
+<section class="panel form-panel">
+<h2>{{ person.username }} · {{ person.working_state }}</h2>
+<p>{{ person.first_name }} {{ person.last_name }}</p>
+<p><a href="{{ url_for('staff_binflow_day_reset', user_id=person.id) }}">Review, unlock or reset driver day</a> · <a href="{{ url_for('staff_timesheet', user_id=person.id) }}">Review payroll</a></p>
+<details><summary>Force logout all sessions</summary>
+<p>All devices using this account must sign in again. This does not reset the day, erase a prestart or change any job or timesheet.</p>
+<form method="post" action="{{ url_for('bf_driver_force_logout', user_id=person.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="auth_version" value="{{ person.auth_version }}">
+<label>Reason<textarea name="reason" maxlength="1000" required></textarea></label>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Revoke every session for this account.</label>
+<button class="secondary">Force logout {{ person.username }}</button>
+</form></details>
+</section>
+{% else %}<p>No active drivers found.</p>{% endfor %}
+{% endblock %}

@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
 <a class="back" href="{{ url_for('edit_staff', user_id=person.id) }}">← {{ person.first_name }} {{ person.last_name }}</a>
+<p><a href="{{ url_for('bf_driver_control') }}">Driver Control Centre</a></p>
 <header class="page-heading"><div><span class="eyebrow">ADMINISTRATOR</span><h1>Reset driver day</h1><p>{{ person.first_name }} {{ person.last_name }} · {{ person.username }} · {{ person.working_state }}</p></div></header>
 <section class="panel form-panel">
   <form method="get"><label>Driver date · {{ summary.zone }}<input type="date" name="date" value="{{ summary.work_date }}" min="2000-01-01" max="2100-12-31" required></label><button class="secondary">Review date</button></form>
@@ -26,5 +27,5 @@
   {% endif %}
   <p><a href="{{ url_for('staff_timesheet', user_id=person.id) }}">Open staff timesheet</a>{% if summary.entry and summary.sheet %} · <a href="{{ url_for('edit_day', sheet_id=summary.sheet.id, work_date=summary.work_date) }}">Correct this date</a>{% endif %}</p>
 </section>
-{% if history %}<section class="panel form-panel"><h2>Admin change history</h2>{% for change in history %}<p><strong>{{ 'Driver start unlocked' if change.action == 'unlock' else 'Unused driver day reset' }}</strong> · {{ change.saved_at|display_datetime }} · {{ change.first_name }} {{ change.last_name }}<br>{{ change.reason }}</p>{% endfor %}</section>{% endif %}
+{% if history %}<section class="panel form-panel"><h2>Admin change history</h2>{% for change in history %}<p><strong>{{ 'All sessions revoked' if change.action == 'logout' else ('Driver start unlocked' if change.action == 'unlock' else 'Unused driver day reset') }}</strong> · {{ change.saved_at|display_datetime }} · {{ change.first_name }} {{ change.last_name }}<br>{{ change.reason }}</p>{% endfor %}</section>{% endif %}
 {% endblock %}
