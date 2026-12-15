@@ -842,7 +842,7 @@ def register_binflow(app, db, require):
                         if direction == 'deliver' and (b['location_id'] != warehouse['id'] or b['status'] != 'empty'):
                             raise ValueError(f'{b["code"]} is not an available empty bin at this warehouse.')
                         selected.append((direction,b))
-                if (not empty_delivery and not selected) or len({b['id'] for _,b in selected}) != len(selected):
+                if len({b['id'] for _,b in selected}) != len(selected):
                     raise ValueError('Choose at least one bin. A bin cannot be collected and delivered on the same job.')
                 jid = db().execute('SELECT COALESCE(MAX(id),0)+1 FROM bf_jobs').fetchone()[0]
                 db().execute('''INSERT INTO bf_jobs(id,code,request_key,site_id,warehouse_id,driver_id,scheduled_date,status,client_name,site_name,site_address,warehouse_name,state,vehicle,notes,created_at,created_by)
@@ -854,6 +854,29 @@ def register_binflow(app, db, require):
                     counts[b['size_id']] = counts.get(b['size_id'],0)+1
                 profile, loading = site_plan(db(),site['id'],warehouse['id'],selected_collections,scheduled.isoformat(),
                                             initial_delivery=empty_delivery)
+                if not empty_delivery:
+                    # Collection serials identify actual client custody. Empty deliveries are
+                    # quantity slots, not preassigned physical stock.
+                    submitted_sizes = [k for k in request.form if k.startswith('delivery_qty_')]
+                    if submitted_sizes and selected_deliveries:
+                        raise ValueError('Choose empty delivery quantities only once.')
+                    for k in submitted_sizes:
+                        sid = k.removeprefix('delivery_qty_')
+                        values = request.form.getlist(k)
+                        if (not sid.isascii() or not sid.isdigit() or len(sid)>10 or len(values)!=1
+                                or not values[0].isascii() or not values[0].isdigit() or len(values[0])>5):
+                            raise ValueError('Enter a whole quantity for each delivery size.')
+                        if int(values[0]):
+                            selected_deliveries[int(sid)] = int(values[0])
+                    if not selected_collections and not selected_deliveries:
+                        raise ValueError('Choose at least one bin to collect or deliver.')
+                    for sid, quantity in selected_deliveries.items():
+                        available = db().execute("""SELECT COUNT(*) FROM bf_bins
+                            WHERE size_id=? AND location_id=? AND state=? AND status='empty'
+                            AND truck_id IS NULL AND archived=0 AND service_status='in_service'""",
+                            (sid,warehouse['id'],warehouse['state'])).fetchone()[0]
+                        if quantity > available:
+                            raise ValueError('The delivery quantity exceeds current empty stock of this size at the warehouse.')
                 if empty_delivery:
                     # The write lock covers both this balance check and the new slot reservations.
                     token = request.form.get('rollout_balance')
@@ -900,7 +923,11 @@ def register_binflow(app, db, require):
                         return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval. {outcome}",
                                        'bf_collection_rollout', **rollout_register)
                     return success(f'Empty-bin delivery scheduled, awaiting approval. {outcome} The driver assigns the bins at the client site.', 'bf_job', job_id=jid)
+                from binflow_rollout_stock import schedule_slots
+                schedule_slots(db(),jid,selected_deliveries)
                 for direction,b in selected:
+                    if direction=='deliver':
+                        continue
                     db().execute('INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g) VALUES(?,?,?,?,?,?)', (jid,b['id'],direction,b['code'],b['size_name'],b['tare_g']))
                     event(b['id'], 'Reserved for collection' if direction == 'collect' else 'Reserved for delivery', jid, b['location_id'], notes=f'Due {scheduled.isoformat()}')
                 rid=request.form.get('collection_request',type=int)
@@ -909,7 +936,7 @@ def register_binflow(app, db, require):
                 if approve_schedule:
                     app.extensions['bf_review_allocation'](jid,'approve')
                     return success('Collection schedule approved. Choose a truck to add it to a driver run.','bf_job',job_id=jid)
-                return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
+                return success('Job saved as an allocation awaiting approval. Collection bins are reserved; empty deliveries are booked by size until scanned at the client.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
                                truck_id=request.form.get('truck_id') if empty_delivery else None,driver_id=request.form.get('driver_id') if empty_delivery else None,
@@ -959,7 +986,7 @@ def register_binflow(app, db, require):
             allocation_estimate=day_estimate(db(),allocation_state,plan_date,sites,warehouse,site,allocation_geo,depot_key)
 
         collect = bins("b.location_id=? AND b.status IN ('at_client','full') AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)", (site['id'],)) if site and not empty_delivery else []
-        deliver = bins("b.location_id=? AND b.status='empty' AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)", (warehouse['id'],)) if not empty_delivery and warehouse and site and warehouse['state'] == site['state'] else []
+        deliver = bins("b.location_id=? AND b.status='empty' AND b.truck_id IS NULL AND b.service_status='in_service'", (warehouse['id'],)) if not empty_delivery and warehouse and site and warehouse['state'] == site['state'] else []
         drivers = available_drivers(db(), site['state'] if site else '')
         profile, loading = site_plan(db(),site['id'],warehouse['id'],run_date=plan_date,initial_delivery=empty_delivery) if site and warehouse and site['state']==warehouse['state'] else (None,[])
         defaults = {'collect':set(), 'deliver':set()}
@@ -985,15 +1012,17 @@ def register_binflow(app, db, require):
             if planned(db(),job_id):
                 return success('This delivery is already scheduled by size.', 'bf_job',job_id=job_id)
             if not convertible(db(),j):
-                raise ValueError('Only an unstarted, delivery-only allocation can switch to rollout by size.')
+                raise ValueError('Only an unstarted allocation with unscanned empty deliveries can switch to delivery by size.')
             ensure_run_unstarted(db(),j['truck_id'],j['scheduled_date'])
             rows = db().execute("""SELECT i.id,i.bin_id,b.size_id FROM bf_job_bins i
-                JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=?""",(job_id,)).fetchall()
+                JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=? AND i.direction='deliver'""",(job_id,)).fetchall()
             from collections import Counter
             from binflow_qld_rollout import rollout_counts
-            counts = rollout_counts(db(), j['state'], Counter(r['size_id'] for r in rows))
+            counts = Counter(r['size_id'] for r in rows)
+            if not db().execute("SELECT 1 FROM bf_job_bins WHERE job_id=? AND direction='collect'",(job_id,)).fetchone():
+                counts = rollout_counts(db(), j['state'], counts)
             schedule_slots(db(),job_id,counts)
-            db().execute('DELETE FROM bf_job_bins WHERE job_id=?',(job_id,))
+            db().execute("DELETE FROM bf_job_bins WHERE job_id=? AND direction='deliver'",(job_id,))
             for r in rows:
                 event(r['bin_id'],'Preselected empty released for size-based rollout',job_id)
             allocation_history(db(),job_id,'Delivery changed to rollout by size',actor(),g.user['id'],now())

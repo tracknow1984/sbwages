@@ -345,14 +345,19 @@ def rebook(conn, source, new_date, uid, who, stamp):
     flexible = {r['size_id']:r['n'] for r in conn.execute("""SELECT size_id,COUNT(*) AS n FROM bf_rollout_slots
         WHERE job_id=? AND item_id IS NULL GROUP BY size_id""", (source['id'],))}
     if flexible:
-        from binflow_qld_rollout import rollout_counts
-        flexible = rollout_counts(conn, source['state'], flexible)
-        _, remaining = site_plan(conn,source['site_id'],source['warehouse_id'],initial_delivery=True)
-        gaps = {r['size_id']:r['recommended'] for r in remaining}
-        if any(count>gaps.get(sid,0) for sid,count in flexible.items()):
-            raise ValueError('Other deliveries already cover this site. Review the remaining rollout quantities.')
-        schedule_slots(conn,jid,flexible)
-        quantity['deliver'].update(flexible)
+        # A collection swap keeps its original replacement sizes and quantities.
+        if any(item['direction']=='collect' for item in planned):
+            schedule_slots(conn,jid,flexible)
+            quantity['deliver'].update(flexible)
+        else:
+            from binflow_qld_rollout import rollout_counts
+            flexible = rollout_counts(conn, source['state'], flexible)
+            _, remaining = site_plan(conn,source['site_id'],source['warehouse_id'],initial_delivery=True)
+            gaps = {r['size_id']:r['recommended'] for r in remaining}
+            if any(count>gaps.get(sid,0) for sid,count in flexible.items()):
+                raise ValueError('Other deliveries already cover this site. Review the remaining rollout quantities.')
+            schedule_slots(conn,jid,flexible)
+            quantity['deliver'].update(flexible)
     for item in planned:
         reserve_now=True
         if item['direction']=='collect':
