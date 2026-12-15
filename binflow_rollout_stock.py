@@ -230,8 +230,30 @@ def convertible(conn, job):
     if (not job['scan_mode'] or job['status']!='scheduled' or job['approval_status']=='rejected'
             or planned(conn,job['id'])):
         return False
+    from binflow_day_close import closure
+    if job['pod_signed_at'] or job['pod_deleted_at'] or closure(conn,job['state'],job['scheduled_date']):
+        return False
     return bool(conn.execute("""SELECT 1 FROM bf_job_bins WHERE job_id=? GROUP BY job_id
-        HAVING MIN(direction='deliver' AND active=1 AND loaded_at IS NULL AND delivered_at IS NULL)=1
+        HAVING SUM(direction='deliver')>0
+        AND MIN(active=1 AND loaded_at IS NULL AND delivered_at IS NULL
+            AND picked_up_at IS NULL AND returned_at IS NULL AND weighed_at IS NULL)=1
         AND NOT EXISTS(SELECT 1 FROM bf_live_cycle WHERE client_id=?)
         AND NOT EXISTS(SELECT 1 FROM bf_runs WHERE truck_id=? AND run_date=? AND departed_at IS NOT NULL)""",
         (job['id'],job['pod_client_id'],job['truck_id'],job['scheduled_date'])).fetchone())
+
+
+def release_preselected(conn, job, event, *, counts=None):
+    """Replace untouched delivery lines with quantity slots; leave collections and events intact.
+
+    Caller owns the write transaction and handles the run acceptance audit.
+    """
+    if not convertible(conn,job):
+        raise ValueError('Only an unstarted allocation without movements can release preselected empties.')
+    rows = conn.execute("""SELECT i.id,i.bin_id,b.size_id FROM bf_job_bins i
+        JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=? AND i.direction='deliver'""",
+        (job['id'],)).fetchall()
+    schedule_slots(conn,job['id'],counts if counts is not None else Counter(r['size_id'] for r in rows))
+    conn.executemany("DELETE FROM bf_job_bins WHERE id=?",[(r['id'],) for r in rows])
+    for r in rows:
+        event(r['bin_id'],'Preselected empty released for size-based delivery',job['id'])
+    return len(rows)

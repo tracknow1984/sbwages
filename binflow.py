@@ -978,24 +978,23 @@ def register_binflow(app, db, require):
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')
     @require('binflow_office')
     def bf_rollout_by_size(job_id):
-        from binflow_rollout_stock import planned, convertible, schedule_slots
+        from binflow_rollout_stock import planned, convertible, release_preselected
         try:
             db().execute('BEGIN IMMEDIATE')
             j = job(job_id)
             if planned(db(),job_id):
                 return success('This delivery is already scheduled by size.', 'bf_job',job_id=job_id)
             if not convertible(db(),j):
-                raise ValueError('Only an unstarted, delivery-only allocation can switch to rollout by size.')
+                raise ValueError('Only an unstarted allocation with unscanned empties can switch to delivery by size.')
             ensure_run_unstarted(db(),j['truck_id'],j['scheduled_date'])
             rows = db().execute("""SELECT i.id,i.bin_id,b.size_id FROM bf_job_bins i
-                JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=?""",(job_id,)).fetchall()
+                JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=? AND i.direction='deliver'""",(job_id,)).fetchall()
             from collections import Counter
             from binflow_qld_rollout import rollout_counts
-            counts = rollout_counts(db(), j['state'], Counter(r['size_id'] for r in rows))
-            schedule_slots(db(),job_id,counts)
-            db().execute('DELETE FROM bf_job_bins WHERE job_id=?',(job_id,))
-            for r in rows:
-                event(r['bin_id'],'Preselected empty released for size-based rollout',job_id)
+            counts = Counter(r['size_id'] for r in rows)
+            if not db().execute("SELECT 1 FROM bf_job_bins WHERE job_id=? AND direction='collect'",(job_id,)).fetchone():
+                counts = rollout_counts(db(), j['state'], counts)
+            release_preselected(db(),j,event,counts=counts)
             allocation_history(db(),job_id,'Delivery changed to rollout by size',actor(),g.user['id'],now())
             schedule_changed(db(),j['truck_id'],j['scheduled_date'],g.user['id'],actor(),now(),'Empty delivery changed to sizes: '+j['code'])
             return success('Rollout now uses the scheduled sizes. The driver assigns each bin at delivery.', 'bf_job',job_id=job_id)

@@ -58,6 +58,10 @@ def substitute(conn, b, actor, stamp, event, job=None):
     else:
         old = None
 
+    # Untouched future bookings need quantities, not exclusive empty serials.
+    # Never convert a stop after actual movement; retain its existing swap safeguards.
+    from binflow_rollout_stock import convertible, release_preselected
+    release_other = False
     spare = old
     if other and (not spare or spare['archived'] or spare['service_status']!='in_service' or
                   conn.execute('SELECT 1 FROM bf_job_bins WHERE job_id=? AND bin_id=?',
@@ -68,13 +72,18 @@ def substitute(conn, b, actor, stamp, event, job=None):
               AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=s.id AND (i.active=1 OR i.job_id=?))
             ORDER BY s.id LIMIT 1""", (b['location_id'],b['state'],b['size_id'],other['id'])).fetchone()
         if not spare:
-            raise ValueError('No spare empty of this size remains here to cover the other booking. Contact dispatch.')
+            release_other = bool(convertible(conn,other))
+            if not release_other:
+                raise ValueError('No spare empty of this size remains here to cover the other booking. Contact dispatch.')
 
     runs = _affected_runs(conn,(job,other))
     if old:
         # Release only for the duration of this transaction. Never delete a booked line.
         conn.execute('UPDATE bf_job_bins SET active=0 WHERE id=?',(old['item_id'],))
-    if other:
+    if release_other:
+        count = release_preselected(conn,other,event)
+        moved = f"{other['code']} · {count} untouched empty delivery reservations released; booked sizes retained."
+    elif other:
         _assign(conn,other['item_id'],spare)
         moved = f"{other['code']} · {spare['code']} replaces {b['code']} · {spare['size_name']}"
         event(b['id'],'Empty bin reservation released',other['id'],notes=moved)
