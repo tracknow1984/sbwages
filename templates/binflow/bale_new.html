@@ -21,7 +21,7 @@
 <div class="bf-toolbar"><h3 id="ready-bin-heading">Available stock by material</h3><button type="button" class="secondary compact" data-refresh-stock>Refresh stock</button></div>
 <div data-ready-stock>{% include 'binflow/bale_available.html' %}</div>
 </section>
-<section data-bale-finish hidden><h2>2. Create bale</h2><label class="bf-check" data-draft-override hidden><input type="checkbox" name="approve_draft_g">Approve this saved draft above 300 kg</label><button type="submit" class="primary">Create bale &amp; open label</button></section>
+<section data-bale-finish hidden><h2>2. Create bale</h2><label class="bf-check" data-draft-override hidden><input type="checkbox" name="approve_draft_g">Approve this saved draft above {{ bale_limit_g|bfkg }} kg</label><button type="submit" class="primary">Create bale &amp; open label</button></section>
 <noscript><p>Enable JavaScript to scan or select stock before creating a bale.</p></noscript></form>
 {% else %}<p class="bf-note">Add a warehouse and material classification in Setup first.</p>{% endif %}</section>
 <script src="{{ url_for('static',filename='vendor/jsQR.min.js') }}" defer></script><script src="{{ url_for('static',filename='binflow-bale-create.js',v='receipt-portions-1') }}" defer></script>{% endblock %}

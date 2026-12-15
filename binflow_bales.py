@@ -45,13 +45,13 @@ def receipt_remaining_g(conn, rid):
     return row[0] if row else None
 
 
-BALE_LIMIT_G = 300_000
-BALE_OVERRIDE_LIMIT_G = 330_000
+BALE_LIMIT_G = 500_000
+BALE_OVERRIDE_LIMIT_G = 550_000
 
 
 def check_bale_limit(grams):
     if grams > BALE_OVERRIDE_LIMIT_G:
-        raise ValueError(f'{grams / 1000:g} kg exceeds the 330 kg maximum.')
+        raise ValueError(f'{grams / 1000:g} kg exceeds the {BALE_OVERRIDE_LIMIT_G / 1000:g} kg maximum.')
 
 
 VEHICLE_TYPES = ('SINGLE', 'B DOUBLE', 'RIGID')
@@ -425,7 +425,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
                 if projected > BALE_OVERRIDE_LIMIT_G:
                     db().rollback()
                     return jsonify(ok=False,sources=[dict(row) for row in rows],
-                        message=f'{projected/1000:g} kg exceeds the 330 kg maximum. Keep the bin full and choose a lighter bin or start another bale.'),409
+                        message=f'{projected/1000:g} kg exceeds the {BALE_OVERRIDE_LIMIT_G / 1000:g} kg maximum. Keep the bin full and choose a lighter bin or start another bale.'),409
                 override = projected > BALE_LIMIT_G
                 note = i['material_name']
                 if override:
@@ -603,7 +603,7 @@ def register(app,db,access,require,render,success,failure,now,actor):
                 if grams != b['net_g']:
                     check_bale_limit(grams)
                     if grams > BALE_LIMIT_G and request.form.get('approve_correction') != 'yes':
-                        raise ValueError('Confirm the capacity override for a corrected weight above 300 kg.')
+                        raise ValueError(f'Confirm the capacity override for a corrected weight above {BALE_LIMIT_G / 1000:g} kg.')
                     if grams > BALE_LIMIT_G:
                         event(f'Capacity override · {grams/1000:g} kg',bid,wid=b['warehouse_id'],details=reason)
                 if m['id']!=b['material_id'] and db().execute("""SELECT 1 FROM bf_bale_sources WHERE bale_id=?

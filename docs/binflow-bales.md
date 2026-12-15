@@ -15,7 +15,7 @@ Scan weighed source bins and create bale → print label → stored → scan ont
 
 On-site stock includes stored, loading and received bales. Dispatch removes stock from the sending site; each receipt scan adds it to the receiving depot. Signed storage handover removes it from SB Empire warehouse stock and records it once in the BlockTexx storage handover ledger. The ledger records entry into storage, not subsequent BlockTexx withdrawals or a live balance of their storage facility.
 
-Daily PODs records each returned bin’s gross, tare and net weight. After POD sign-off, scan each emptied source bin into a bale of the same classification. The first scan can set the material. The running total uses the recorded net weights. At 300 kg the standard bale is full. Staff must confirm each scan above 300 kg, up to 330 kg, before emptying the bin. Bale weight and classification snapshots are preserved on the manifest and signed delivery note.
+Daily PODs records each returned bin’s gross, tare and net weight. After POD sign-off, scan each emptied source bin into a bale of the same classification. The first scan can set the material. The running total uses the recorded net weights. At 500 kg the standard bale is full. Staff must confirm each scan above 500 kg, up to 550 kg, before emptying the bin. Bale weight and classification snapshots are preserved on the manifest and signed delivery note.
 
 ## Pickup readiness
 

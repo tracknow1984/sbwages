@@ -254,27 +254,27 @@ class BaleTests(unittest.TestCase):
     def test_capacity_overrides_and_warehouse_register(self):
         self.prepare()
         key=secrets.token_urlsafe(24)
-        sources=[self.source(net_g=299999),self.source(net_g=1),self.source(net_g=30000),self.source(net_g=1)]
+        sources=[self.source(net_g=499999),self.source(net_g=1),self.source(net_g=50000),self.source(net_g=1)]
         for code,item in sources[:2]:
             self.assertTrue(self.scan_source(key,code,mid='').json['ok'])
         code,item=sources[2]
         rejected=self.scan_source(key,code)
-        self.assertEqual((rejected.status_code,rejected.json['projected_g']),(409,330000))
+        self.assertEqual((rejected.status_code,rejected.json['projected_g']),(409,350000))
         self.assertEqual(self.rows('SELECT status FROM bf_bins WHERE code=?',(code,))[0]['status'],'weighed')
-        self.assertTrue(self.scan_source(key,code,override_total_g=329999,override_item_id=item).json['override_required'])
-        approved=self.scan_source(key,code,override_total_g=330000,override_item_id=item)
+        self.assertTrue(self.scan_source(key,code,override_total_g=549999,override_item_id=item).json['override_required'])
+        approved=self.scan_source(key,code,override_total_g=350000,override_item_id=item)
         self.assertEqual(approved.status_code,200)
-        self.assertEqual(self.scan_source(key,sources[3][0],override_total_g=330001,override_item_id=sources[3][1]).status_code,409)
+        self.assertEqual(self.scan_source(key,sources[3][0],override_total_g=550001,override_item_id=sources[3][1]).status_code,409)
         self.post('/binflow/bales/new',dict(warehouse_id=2,material_id=1,request_key=key,
             source_code=[c for c,i in sources[:3]],source_item=[i for c,i in sources[:3]]))
-        self.assertEqual(self.rows('SELECT net_g FROM bf_bales')[0]['net_g'],330000)
+        self.assertEqual(self.rows('SELECT net_g FROM bf_bales')[0]['net_g'],350000)
         self.assertIn('Capacity override',self.client.get('/binflow/bales/1').text)
         self.assertIn('BA0000001',self.client.get('/binflow/bales?warehouse=2').text)
         self.assertNotIn('BA0000001',self.client.get('/binflow/bales?warehouse=1').text)
-        for grams,approved in ((331,'yes'),(320,'')):
+        for grams,approved in ((551,'yes'),(520,'')):
             self.post('/binflow/bales/1/correct',dict(version=1,material_id=1,weight=grams,action='correct',
                 reason='Test correction',approve_correction=approved))
-        self.assertEqual(self.rows('SELECT net_g FROM bf_bales')[0]['net_g'],330000)
+        self.assertEqual(self.rows('SELECT net_g FROM bf_bales')[0]['net_g'],350000)
 
     def test_creation_validation_retry_and_label_privacy(self):
         self.prepare()

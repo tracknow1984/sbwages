@@ -69,7 +69,7 @@
    meter.querySelector('progress').value=netGrams;
    form.querySelector('[data-remaining]').textContent=tooHeavy?'Over the maximum. Remove a source before creating this bale.':
      over?kg(netGrams-limit)+' over target · '+kg(max-netGrams)+' to the maximum':
-     kg(limit-netGrams)+' to the 300 kg limit · override available up to '+kg(max);
+     kg(limit-netGrams)+ ' to the '+kg(limit)+' limit · override available up to '+kg(max);
    const priorApproval=Math.max(0,...sources.map(source=>source.override_total_g||0));
    legacyOverride.hidden=!over || tooHeavy || priorApproval>=netGrams;
    const draftConfirmation=legacyOverride.querySelector('input');
