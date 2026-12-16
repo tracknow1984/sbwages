@@ -6,7 +6,7 @@
 <script src="{{ url_for('static',filename='binflow.js') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-clock.js') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-day.js') }}" defer></script>
-<div class="bf bf-day bf-journey" data-run-stage="{{ stage }}" data-run-current="{{ current.id if current else '' }}" data-run-step="{{ step_key }}" data-run-version="{{ manifest_version }}" data-pending-version="{{ pending_stops.version if pending_stops else '' }}" data-run-state="{{ url_for('bf_run_state',truck_id=truck.id,date=run_date) }}">
+<div class="bf bf-day bf-journey" data-run-stage="{{ stage }}" data-run-date="{{ run_date }}" data-run-truck="{{ truck.id }}" data-run-current="{{ current.id if current else '' }}" data-run-step="{{ step_key }}" data-run-version="{{ manifest_version }}" data-pending-version="{{ pending_stops.version if pending_stops else '' }}" data-run-state="{{ url_for('bf_run_state',truck_id=truck.id,date=run_date) }}">
 {% include 'binflow/demo_banner.html' %}
 {% include 'binflow/driver_clock.html' %}
 <div class="bf-run-context">{{ operating_state }} · {{ truck.name }}<span>{{ run_date|display_date }}</span></div>

@@ -81,6 +81,8 @@ def load_empty(conn, job, b, driver, actor, stamp, event):
 
 def register_driver(app, db, access, require, bins, job, items, render, event,
                     success, failure, text_field, integer, now, states):
+    device_scans.register_review(app, db, now)
+
     def truck(truck_id):
         row = db().execute('SELECT * FROM bf_trucks WHERE id=?', (truck_id,)).fetchone()
         if not row:

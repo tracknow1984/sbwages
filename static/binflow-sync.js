@@ -61,39 +61,107 @@
     if (form) form.after(panel);
     else (document.querySelector('main') || document.body).prepend(panel);
   }
+  // Only the current form may offer Retry. A stored retry resends the original
+  // date, stop and truck, so an earlier run must never inherit that button.
+  const run = document.querySelector('[data-run-stage]');
+  const field = name => form?.elements.namedItem(name)?.value;
+  const activeDate = field('date') || field('target') || run?.dataset.runDate;
+  const activeTruck = field('truck_id') || run?.dataset.runTruck;
+  const onDriverPage = /^\/binflow\/(driver|load-truck)(\/|$)/.test(location.pathname);
+  let checking, checkedAt = 0, previousErrors = '', refreshNeeded = false, serverDay;
+  function checkRejected(errors) {
+    if (!errors.length || !navigator.onLine || document.hidden || (!form && !onDriverPage)) return;
+    const key = JSON.stringify(errors.map(row => [row.seq, row.error]));
+    if (!refreshNeeded && key === previousErrors && Date.now() - checkedAt < 60000) return;
+    if (checking) { refreshNeeded = true; return; }
+    previousErrors = key;
+    checkedAt = Date.now();
+    refreshNeeded = false;
+    // The read-only lookup must not hold the upload lock or block the scanner.
+    checking = outbox.review(owner, errors).then(today => {
+      if (today) serverDay = today;
+    }).catch(() => {
+      // Keep unresolved entries locally when offline or signed out.
+    }).finally(() => {
+      checking = null;
+      render().catch(reportStorage);
+    });
+  }
+  function sameStep(row, item) {
+    if (!form || !activeDate || !activeTruck || (serverDay && activeDate < serverDay) ||
+        item.date !== activeDate || item.truck_id !== activeTruck ||
+        row.path !== form.getAttribute('action')) return false;
+    return ['job_id', 'stop_id', 'action', 'scan_step', 'day_id'].every(name =>
+      (row.fields[name] || '') === (field(name) || ''));
+  }
+  function rejectedLine(row, current) {
+    const item = outbox.describe(row);
+    const line = document.createElement('p');
+    const code = row.binCode || (/^(BF|BA)\d+$/i.test(item.code) ? item.code.toUpperCase() : 'QR scan');
+    const date = /^\d{4}-\d\d-\d\d$/.test(item.date) ? item.date.split('-').reverse().join('/') : 'Date unavailable';
+    const label = {load:'Load', deliver:'Drop off', collect:'Collect', return:'Return',
+      return_empty:'Return empty', unload:'Unload'}[item.action] || 'Scan';
+    const title = document.createElement('strong');
+    title.textContent = [code, label, date].join(' · ');
+    line.append(title, document.createElement('br'), row.error + ' ');
+    for (const action of current ? ['Retry', 'Dismiss'] : ['Dismiss']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = action;
+      button.onclick = async () => {
+        if (action === 'Dismiss' && !confirm('Remove this rejected scan from this device?')) return;
+        if (action === 'Retry' && !sameStep(row, item)) return;
+        await outbox.change(row.seq, owner, action.toLowerCase(), undefined, row.id);
+        render().catch(reportStorage);
+        if (action === 'Retry') wake(true);
+      };
+      line.append(button);
+    }
+    return line;
+  }
   async function render() {
     const version = ++revision;
     const rows = await outbox.list(owner);
     if (version !== revision) return;
     pending = rows.filter(r => !r.error).length;
     const errors = rows.filter(r => r.error);
-    if (!panel && !form && !rows.length) return;
+    const current = [], other = [], history = [];
+    if (form || onDriverPage) {
+      for (const row of errors) {
+        const item = outbox.describe(row);
+        if (sameStep(row, item)) current.push(row);
+        else if (activeDate && !(serverDay && activeDate < serverDay) &&
+                 item.date === activeDate && item.truck_id === activeTruck) other.push(row);
+        else history.push(row);
+      }
+    }
+    const visible = form || pending || current.length || other.length || history.length;
+    if (!visible) { if (panel) panel.hidden = true; return; }
     if (!panel) createPanel();
-    panel.hidden = !form && !rows.length;
+    panel.hidden = false;
     const label = pending ? pending + (pending === 1 ? ' scan' : ' scans') + ' waiting to upload' :
-      errors.length ? '' : navigator.onLine ? 'All scans uploaded' : 'Offline · Ready to scan';
-    panel.firstChild.textContent = [label, errors.length ? errors.length + ' to review' : '',
+      current.length || !form ? '' : navigator.onLine ? 'All current scans uploaded' : 'Offline · Ready to scan';
+    panel.firstChild.textContent = [label, current.length ? current.length + ' to review' : '',
       pending && !navigator.onLine ? 'Offline' : '', pending && notice ? notice : ''].filter(Boolean).join(' · ');
     const details = panel.lastChild;
+    const open = new Set(Array.from(details.querySelectorAll('details[open]'), d => d.dataset.group));
     details.replaceChildren();
-    errors.forEach(row => {
-      const line = document.createElement('p');
-      line.textContent = row.label + ' · ' + (row.fields.action || 'QR scan') + ' · ' + row.error + ' ';
-      for (const action of ['Retry', 'Dismiss']) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'secondary';
-        button.textContent = action;
-        button.onclick = async () => {
-          if (action === 'Dismiss' && !confirm('Remove this rejected scan from this device?')) return;
-          await outbox.change(row.seq, owner, action.toLowerCase());
-          render(); wake();
-        };
-        line.append(button);
-      }
-      details.append(line);
-    });
+    for (const row of current) details.append(rejectedLine(row, true));
+    for (const [title, group] of [['Other steps on this run', other], ['Other runs', history]]) {
+      if (!group.length) continue;
+      const section = document.createElement('details');
+      section.dataset.group = title;
+      section.open = open.has(title);
+      const summary = document.createElement('summary');
+      summary.textContent = title + ' · ' + group.length + ' rejected ' + (group.length === 1 ? 'scan' : 'scans');
+      section.append(summary);
+      for (const row of group) section.append(rejectedLine(row, false));
+      details.append(section);
+    }
+    if (!pending) checkRejected(errors);
   }
+  form?.addEventListener('change', () => render().catch(reportStorage));
   function reportStorage() {
     if (!form) return;
     if (!panel) createPanel();
@@ -125,6 +193,7 @@
       (!date || form.elements.namedItem('date')?.value === date);
   }
   function receive(row, result) {
+    refreshNeeded = true;
     const callback = awaiting.get(row.id);
     if (callback) callback(result);
     else if (sameScreen(row.path, row.fields.job_id, row.fields.date) && result.ok) backgroundResult = result;
@@ -156,7 +225,6 @@
     catch (_) { throw new Error('Scan was not saved. Check available device storage and scan this label again.'); }
     const {row, duplicate} = saved;
     if (duplicate) {
-      if (row.error) throw new Error(row.error);
       return {ok: true, local: true, duplicate: true, message: 'Already saved on this device · waiting to upload.'};
     }
     pending++;
@@ -181,13 +249,14 @@
     render().catch(reportStorage);
     wake();
   }
-  window.addEventListener('online', resume);
+  window.addEventListener('online', () => { refreshNeeded = true; resume(); });
   window.addEventListener('offline', () => render().catch(reportStorage));
   window.addEventListener('pageshow', resume);
   window.addEventListener('focus', resume);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
   channel?.addEventListener('message', e => {
     if (e.data?.owner !== owner) return;
+    refreshNeeded = true;
     render().then(() => {
       const {path, job, date, ok} = e.data;
       if (!pending && ok && sameScreen(path, job, date) && navigator.onLine &&

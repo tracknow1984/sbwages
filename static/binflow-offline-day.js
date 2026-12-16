@@ -48,7 +48,7 @@
     // Give queued uploads priority. An empty scanner can return straight to the live day.
     setTimeout(() => {
       window.binflowOutbox.list(step.owner).then(rows => {
-        if (!rows.length && navigator.onLine) location.reload();
+        if (!rows.some(row => !row.error) && navigator.onLine) location.reload();
       }).catch(() => {});
     }, 500);
   });

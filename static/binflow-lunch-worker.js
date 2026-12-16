@@ -11,7 +11,7 @@ self.addEventListener('notificationclick', event => {
 });
 
 importScripts('/static/binflow-outbox.js');
-const scanCache = 'binflow-offline-scanner-v4';
+const scanCache = 'binflow-offline-scanner-v5';
 const scannerAssets = [
   '/static/binflow-offline-day.html', '/static/binflow-offline-day.js', '/static/vendor/jsQR.min.js',
   '/static/binflow-driver.js', '/static/binflow-sync.js', '/static/binflow-outbox.js',
@@ -19,7 +19,8 @@ const scannerAssets = [
   '/static/binflow-scan-feedback.js', '/static/style.css', '/static/binflow.css'
 ];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(scanCache).then(cache => cache.addAll(scannerAssets)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(scanCache).then(cache => cache.addAll(
+    scannerAssets.map(path => new Request(path, {cache: 'reload'})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {

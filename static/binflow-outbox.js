@@ -1,6 +1,6 @@
 'use strict';
 // Shared by the scanner page and the service worker. A row leaves the outbox only
-// after an acknowledgement or after the driver explicitly dismisses a rejected scan.
+// after acknowledgement, a confirmed matching movement or explicit dismissal.
 (() => {
   let database;
   function open() {
@@ -46,7 +46,15 @@
       const req = store.index('asset').openCursor(IDBKeyRange.only(asset), 'prev');
       req.onsuccess = () => {
         const existing = req.result?.value;
-        if (existing?.fingerprint === fingerprint) { done({row: existing, duplicate: true}); return; }
+        if (existing?.fingerprint === fingerprint) {
+          if (!existing.error) { done({row: existing, duplicate: true}); return; }
+          // A deliberate rescan must revalidate a rejection. Keep its original
+          // receipt ID and capture time so a replay can never move stock twice.
+          existing.error = '';
+          store.put(existing);
+          done({row: existing, duplicate: false});
+          return;
+        }
         const row = {owner, path, fields, asset, label: label || 'QR confirmation', fingerprint,
           id: crypto.randomUUID(), time: new Date().toISOString()};
         const added = store.add(row);
@@ -54,12 +62,12 @@
       };
     });
   }
-  function change(seq, owner, action, reason) {
+  function change(seq, owner, action, reason, expectedId) {
     return transaction('readwrite', (store, done) => {
       const req = store.get(seq);
       req.onsuccess = () => {
         const row = req.result;
-        if (!row || row.owner !== owner) return;
+        if (!row || row.owner !== owner || (expectedId && row.id !== expectedId)) return;
         if (action === 'accepted' || (action === 'dismiss' && row.error)) store.delete(seq);
         else if (action === 'reject' || action === 'retry') {
           row.error = reason || '';
@@ -68,6 +76,46 @@
         done(true);
       };
     });
+  }
+  function describe(row) {
+    const f = row.fields;
+    const qr = row.path.match(/^\/binflow\/qr\/([\w-]+)\/driver\/(pickup|delivery|load)$/);
+    const action = qr ? {pickup:'collect', delivery:'deliver', load:'load'}[qr[2]] : f.action;
+    return {seq:row.seq, path:row.path, code:qr ? qr[1] : row.label,
+      action, date:f.date || f.target, truck_id:f.truck_id, job_id:f.job_id, stop_id:f.stop_id};
+  }
+  async function review(owner, errors) {
+    if (!errors.length) return;
+    const session = await request('/binflow/driver/scan-session');
+    if (session.json?.owner !== owner || !session.json.csrf) return;
+    let today;
+    for (let start = 0; start < errors.length; start += 40) {
+      const batch = errors.slice(start, start + 40);
+      const body = new URLSearchParams({device_owner:owner, csrf:session.json.csrf,
+        rows:JSON.stringify(batch.map(describe))});
+      const {response, json} = await request('/binflow/driver/scan-review', {method:'POST', body});
+      if (!response.ok || json?.owner !== owner || !Array.isArray(json.results)) return;
+      today = json.today;
+      const results = new Map(json.results.map(result => [result.seq, result]));
+      await transaction('readwrite', store => {
+        for (const original of batch) {
+          const result = results.get(original.seq);
+          if (!/^BF\d+$/i.test(result?.code)) continue;
+          const req = store.get(original.seq);
+          req.onsuccess = () => {
+            const row = req.result;
+            // A retry, upload or account change may have won the race.
+            if (!row?.error || row.owner !== owner || row.id !== original.id || row.error !== original.error) return;
+            if (result.confirmed === true) store.delete(row.seq);
+            else if (row.binCode !== result.code) {
+              row.binCode = result.code;
+              store.put(row);
+            }
+          };
+        }
+      });
+    }
+    return today;
   }
   async function request(path, options = {}) {
     const controller = new AbortController();
@@ -113,5 +161,5 @@
     const run = () => send(owner, onResult);
     return navigator.locks ? navigator.locks.request('binflow-scan-upload-' + owner, run) : run();
   }
-  self.binflowOutbox = {list, enqueue, change, flush};
+  self.binflowOutbox = {list, enqueue, change, flush, describe, review};
 })();
