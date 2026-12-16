@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow.css') }}">
-<script src="{{ url_for('static',filename='binflow.js') }}" defer></script>
+<script src="{{ url_for('static',filename='binflow.js',v='quantity-deliveries') }}" defer></script>
 {% set office_menu = binflow_office and not driver_demo %}
 {% if office_menu %}<script src="{{ url_for('static',filename='binflow-sidebar.js') }}" defer></script>{% endif %}
 <div class="bf{{ ' bf-phone-focused' if phone_flow or bale_mode }}{{ ' bf-office-shell' if office_menu }}{{ ' bf-profile-page' if section in ('profiles','suppliers') }}">

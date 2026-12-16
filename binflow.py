@@ -833,16 +833,16 @@ def register_binflow(app, db, require):
                         raise ValueError('A selected bin no longer exists.')
                     for bid in ids:
                         b = stock[bid]
-                        if b['reserved_job']:
+                        if direction=='collect' and b['reserved_job']:
                             raise ValueError(f'{b["code"]} is already allocated to another job.')
                         if b['state'] != site['state']:
                             raise ValueError('All bins must belong to the same state pool as this site.')
                         if direction == 'collect' and (b['location_id'] != site['id'] or b['status'] not in ('at_client','full')):
                             raise ValueError(f'{b["code"]} is not available at this client site.')
-                        if direction == 'deliver' and (b['location_id'] != warehouse['id'] or b['status'] != 'empty'):
+                        if direction == 'deliver' and (b['location_id'] != warehouse['id'] or b['status'] != 'empty' or b['truck_id'] or b['service_status']!='in_service'):
                             raise ValueError(f'{b["code"]} is not an available empty bin at this warehouse.')
                         selected.append((direction,b))
-                if (not empty_delivery and not selected) or len({b['id'] for _,b in selected}) != len(selected):
+                if len({b['id'] for _,b in selected}) != len(selected):
                     raise ValueError('Choose at least one bin. A bin cannot be collected and delivered on the same job.')
                 jid = db().execute('SELECT COALESCE(MAX(id),0)+1 FROM bf_jobs').fetchone()[0]
                 db().execute('''INSERT INTO bf_jobs(id,code,request_key,site_id,warehouse_id,driver_id,scheduled_date,status,client_name,site_name,site_address,warehouse_name,state,vehicle,notes,created_at,created_by)
@@ -854,6 +854,14 @@ def register_binflow(app, db, require):
                     counts[b['size_id']] = counts.get(b['size_id'],0)+1
                 profile, loading = site_plan(db(),site['id'],warehouse['id'],selected_collections,scheduled.isoformat(),
                                             initial_delivery=empty_delivery)
+                if not empty_delivery:
+                    from binflow_rollout_stock import parse_delivery_quantities, warehouse_empty_counts
+                    selected_deliveries = parse_delivery_quantities(request.form, selected_deliveries)
+                    if not selected_collections and not selected_deliveries:
+                        raise ValueError('Choose at least one bin to collect or deliver.')
+                    available = warehouse_empty_counts(db(), warehouse['id'], warehouse['state'])
+                    if any(count > available.get(sid,0) for sid,count in selected_deliveries.items()):
+                        raise ValueError('The selected delivery quantity exceeds the current in-service empty stock of that size at this warehouse.')
                 if empty_delivery:
                     # The write lock covers both this balance check and the new slot reservations.
                     token = request.form.get('rollout_balance')
@@ -900,16 +908,20 @@ def register_binflow(app, db, require):
                         return success(f"{site['name']} booked for {scheduled:%d %b %Y}, awaiting approval. {outcome}",
                                        'bf_collection_rollout', **rollout_register)
                     return success(f'Empty-bin delivery scheduled, awaiting approval. {outcome} The driver assigns the bins at the client site.', 'bf_job', job_id=jid)
+                from binflow_rollout_stock import schedule_slots
+                schedule_slots(db(),jid,selected_deliveries)
                 for direction,b in selected:
+                    if direction=='deliver':
+                        continue  # Warehouse empties are assigned only upon the physical delivery scan.
                     db().execute('INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g) VALUES(?,?,?,?,?,?)', (jid,b['id'],direction,b['code'],b['size_name'],b['tare_g']))
-                    event(b['id'], 'Reserved for collection' if direction == 'collect' else 'Reserved for delivery', jid, b['location_id'], notes=f'Due {scheduled.isoformat()}')
+                    event(b['id'], 'Reserved for collection', jid, b['location_id'], notes=f'Due {scheduled.isoformat()}')
                 rid=request.form.get('collection_request',type=int)
                 if rid:
                     link_request(db(),rid,jid,site['id'],{b['id'] for d,b in selected if d=='collect'},actor(),now())
                 if approve_schedule:
                     app.extensions['bf_review_allocation'](jid,'approve')
                     return success('Collection schedule approved. Choose a truck to add it to a driver run.','bf_job',job_id=jid)
-                return success('Job saved as an allocation awaiting approval. Bins are reserved until a manager or administrator reviews it.', 'bf_job', job_id=jid)
+                return success('Job saved as an allocation awaiting approval. Collection serials and empty delivery quantities are recorded for review; warehouse empties remain free to scan.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
                 return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
                                truck_id=request.form.get('truck_id') if empty_delivery else None,driver_id=request.form.get('driver_id') if empty_delivery else None,
@@ -959,20 +971,24 @@ def register_binflow(app, db, require):
             allocation_estimate=day_estimate(db(),allocation_state,plan_date,sites,warehouse,site,allocation_geo,depot_key)
 
         collect = bins("b.location_id=? AND b.status IN ('at_client','full') AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)", (site['id'],)) if site and not empty_delivery else []
-        deliver = bins("b.location_id=? AND b.status='empty' AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)", (warehouse['id'],)) if not empty_delivery and warehouse and site and warehouse['state'] == site['state'] else []
+        from binflow_rollout_stock import warehouse_empty_counts
+        empty_counts = warehouse_empty_counts(db(),warehouse['id'],warehouse['state']) if not empty_delivery and warehouse and site and warehouse['state']==site['state'] else {}
+        delivery_sizes = [dict(size_id=r['id'],name=r['name'],available=empty_counts[r['id']])
+            for r in db().execute('SELECT id,name FROM bf_sizes ORDER BY litres,id') if empty_counts.get(r['id'])]
         drivers = available_drivers(db(), site['state'] if site else '')
         profile, loading = site_plan(db(),site['id'],warehouse['id'],run_date=plan_date,initial_delivery=empty_delivery) if site and warehouse and site['state']==warehouse['state'] else (None,[])
-        defaults = {'collect':set(), 'deliver':set()}
-        for direction, available in (('collect',collect),('deliver',deliver)):
-            for plan in loading:
-                matching = sorted((b for b in available if b['size_id']==plan['size_id']),key=lambda b:(b['status']!='full',b['id']))
-                quantity = plan['collect'] if direction=='collect' else plan['selected']
-                defaults[direction].update(b['id'] for b in matching[:quantity])
+        defaults = {'collect':set()}
+        suggested = {row['size_id']:row['selected'] for row in loading}
+        for plan in loading:
+            matching = sorted((b for b in collect if b['size_id']==plan['size_id']),key=lambda b:(b['status']!='full',b['id']))
+            defaults['collect'].update(b['id'] for b in matching[:plan['collect']])
+        for size in delivery_sizes:
+            size['selected'] = min(size['available'],suggested.get(size['size_id'],0))
         if collection_request and any(b['id']==collection_request['bin_id'] for b in collect):
             defaults['collect'].add(collection_request['bin_id'])
         from binflow_calendar_limits import preview
         capacity_preview=preview(db(),allocation_state or (site['state'] if site else ''),plan_date)
-        return render('new_job', rollout_balance=binflow_rollout.balance_token(loading) if empty_delivery else None, booking_trucks=booking_trucks(db(),site['state'],plan_date) if empty_delivery and site else [],section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, deliver=deliver, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
+        return render('new_job', rollout_balance=binflow_rollout.balance_token(loading) if empty_delivery else None, booking_trucks=booking_trucks(db(),site['state'],plan_date) if empty_delivery and site else [],section='pickups',rollout_register=rollout_register,capacity_preview=capacity_preview,calendar_allocation=calendar_allocation,allocation_state=allocation_state,allocation_estimate=allocation_estimate,road_status=allocation_geo.get('road_status',''),road_enabled=allocation_geo.get('road_enabled',False),purpose=purpose,empty_delivery=empty_delivery,collection_request=collection_request, sites=sites, warehouses=warehouses, site=site, warehouse=warehouse, collect=collect, delivery_sizes=delivery_sizes, drivers=drivers, request_key=secrets.token_urlsafe(24), profile=profile, loading=loading, defaults=defaults, plan_date=plan_date,
                       source_profiles=source_profiles(db(), site['id']) if site else [])
 
     @app.post('/binflow/pickups/<int:job_id>/rollout-by-size')
@@ -1070,7 +1086,8 @@ def register_binflow(app, db, require):
                 if j['scan_mode']:
                     if j['truck_id']:
                         guard_movement(db(),j,'exchange',g.user,driver_today(db(),g.user,now()))
-                    if not j['truck_id'] or not all(i['delivered_at'] if i['direction']=='deliver' else i['picked_up_at'] for i in rows):
+                    from binflow_rollout_stock import outstanding
+                    if not j['truck_id'] or outstanding(db(),job_id) or not all(i['delivered_at'] if i['direction']=='deliver' else i['picked_up_at'] for i in rows):
                         raise ValueError('Scan every delivery and pickup at the client before finishing this handover.')
                 elif set(request.form.getlist('confirmed')) != {str(i['bin_id']) for i in rows}:
                     raise ValueError('Check or scan every physical bin to confirm the complete exchange.')

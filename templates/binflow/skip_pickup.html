@@ -17,7 +17,7 @@
     </select></label>
     {% if empties %}<label>Unused replacement<select name="replacement" required>
       <option value="">Choose the unused empty</option>
-      {% for b in empties if not b.delivered_at %}<option value="{{ b.id }}">Keep on truck · {{ b.bin_code }} · {{ b.size_name }}</option>{% endfor %}
+      {% for b in empties if not b.delivered_at %}<option value="{{ 'slot-' ~ b.slot_id if b.slot_id is defined else b.id }}">Keep on truck · {{ 'Any matching empty' if b.slot_id is defined else b.bin_code }} · {{ b.size_name }}</option>{% endfor %}
       {% for b in empties if b.delivered_at %}<option value="reload-{{ b.id }}">I put {{ b.bin_code }} back on the truck · {{ b.size_name }}</option>{% endfor %}
       <option value="0">None · leave the deliveries as recorded</option>
     </select></label>{% else %}<input type="hidden" name="replacement" value="0">{% endif %}

@@ -33,6 +33,33 @@ def migrate(conn):
                 AND NOT EXISTS (SELECT 1 FROM bf_job_bins b WHERE b.job_id=bf_jobs.id AND b.direction='collect')""")
 
 
+def warehouse_empty_counts(conn, warehouse_id, state):
+    """Physical in-service empty stock, independent of future client serial reservations."""
+    return {r['size_id']:r['n'] for r in conn.execute("""SELECT size_id,COUNT(*) AS n FROM bf_bins
+        WHERE location_id=? AND state=? AND status='empty' AND truck_id IS NULL
+        AND archived=0 AND service_status='in_service' GROUP BY size_id""",(warehouse_id,state))}
+
+
+def parse_delivery_quantities(form, legacy_counts):
+    """New forms submit sizes only; old open forms retain counts, never serial reservations."""
+    keys = [k for k in form if k.startswith('delivery_qty_')]
+    if keys and legacy_counts:
+        raise ValueError('Choose delivery quantities only once.')
+    counts = dict(legacy_counts)
+    for key in keys:
+        sid = key.removeprefix('delivery_qty_')
+        values = form.getlist(key)
+        if (not sid.isascii() or not sid.isdigit() or len(sid)>10 or len(values)!=1
+                or not values[0].isascii() or not values[0].isdigit() or len(values[0])>5
+                or int(values[0])>10000 or int(sid)<=0):
+            raise ValueError('Enter a whole delivery quantity from 0 to 10,000 for each size.')
+        if int(sid) in counts:
+            raise ValueError('Choose delivery quantities only once.')
+        if int(values[0]):
+            counts[int(sid)] = int(values[0])
+    return counts
+
+
 def schedule_slots(conn, jid, counts):
     conn.executemany('INSERT INTO bf_rollout_slots(job_id,size_id) VALUES(?,?)',
                      ((jid, sid) for sid, quantity in counts.items() for _ in range(quantity)))

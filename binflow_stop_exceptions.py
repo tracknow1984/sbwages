@@ -45,6 +45,10 @@ def copy_stop(conn, source, day, actor_id, stamp, cancelled=False):
     return jid
 
 
+def movement_key(row):
+    return ('slot',row['slot_id']) if 'slot_id' in row.keys() else row['id']
+
+
 def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
     from binflow_acceptance import manifest
     from binflow_journey import complete_scanned_client
@@ -62,8 +66,8 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
     if not missed:
         raise ValueError('All movements are recorded. Finish the client handover.')
     if selected is not None:
-        missed = [i for i in missed if i['id'] in selected]
-        if {i['id'] for i in missed} != selected:
+        missed = [i for i in missed if movement_key(i) in selected]
+        if {movement_key(i) for i in missed} != selected:
             raise ValueError('This bin was already handled. Review the current stop.')
     partial = len(missed)!=len(rows)
     exc_id = copy_stop(conn,job,job['scheduled_date'],user['id'],stamp,True) if partial else job_id
@@ -76,6 +80,7 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
             continue
         onboard = item['direction']=='deliver' and item['loaded_at']
         conn.execute('UPDATE bf_job_bins SET job_id=?,active=? WHERE id=?',(exc_id,int(bool(onboard)),item['id']))
+        conn.execute('UPDATE bf_rollout_slots SET job_id=? WHERE item_id=?',(exc_id,item['id']))
         if onboard:
             conn.execute('INSERT INTO bf_unused_returns(item_id) VALUES(?)',(item['id'],))
         if partial and item['direction']=='collect':
@@ -85,7 +90,8 @@ def report_stop(conn, data, job_id, reason, user, who, stamp, *, selected=None):
         complete_scanned_client(conn,job,user,stamp)
         outstanding = conn.execute("""SELECT 1 FROM bf_job_bins WHERE job_id=? AND
             ((direction='collect' AND picked_up_at IS NULL) OR (direction='deliver' AND delivered_at IS NULL))""",(job_id,)).fetchone()
-        if not outstanding and conn.execute('SELECT status FROM bf_jobs WHERE id=?',(job_id,)).fetchone()[0]=='scheduled':
+        from binflow_rollout_stock import outstanding as outstanding_slots
+        if not outstanding and not outstanding_slots(conn,job_id) and conn.execute('SELECT status FROM bf_jobs WHERE id=?',(job_id,)).fetchone()[0]=='scheduled':
             # Older driver flows still record only the movements actually scanned.
             full = any(i['picked_up_at'] for i in rows)
             conn.execute("""UPDATE bf_jobs SET collected_at=?,collected_by=?,status=?,completed_at=?,
@@ -196,7 +202,7 @@ def skip_pickup(conn, data, form, user, who, stamp, event):
     job = data['current']
     if data['stage'] not in ('deliver', 'collect') or not job or form.get('job_id', type=int) != job['id']:
         raise ValueError('Confirm arrival at the current stop before skipping a bin.')
-    rows = {row['id']: row for row in data['current_rows']}
+    rows = {movement_key(row): row for row in data['current_rows']}
     pickup = rows.get(form.get('pickup', type=int))
     if not pickup or pickup['direction'] != 'collect' or pickup['picked_up_at']:
         raise ValueError('Choose a bin still waiting for collection at this stop.')
@@ -207,7 +213,7 @@ def skip_pickup(conn, data, form, user, who, stamp, event):
     choice = form.get('replacement', '')
     reload_empty = choice.startswith('reload-')
     try:
-        replacement = int(choice.removeprefix('reload-'))
+        replacement = ('slot',int(choice.removeprefix('slot-'))) if choice.startswith('slot-') else int(choice.removeprefix('reload-'))
     except ValueError:
         raise ValueError('Select the unused replacement or choose none.') from None
     note = f"{pickup['bin_code']} · {reason}"
@@ -227,7 +233,7 @@ def skip_pickup(conn, data, form, user, who, stamp, event):
             conn.execute('UPDATE bf_job_bins SET delivered_at=NULL WHERE id=?', (empty['id'],))
             event(empty['bin_id'], 'Unused replacement taken back onto truck', job['id'], origin=job['site_id'],
                   to_truck=job['truck_id'], notes=note)
-            data = dict(data, current_rows=conn.execute('SELECT * FROM bf_job_bins WHERE job_id=?', (job['id'],)).fetchall())
+            data = dict(data, current_rows=[dict(r,delivered_at=None) if movement_key(r)==replacement else r for r in data['current_rows']])
         selected.add(replacement)
         note += f" · Unused replacement {empty['bin_code']}"
     stock = conn.execute('SELECT * FROM bf_bins WHERE id=?', (pickup['bin_id'],)).fetchone()
@@ -344,17 +350,21 @@ def rebook(conn, source, new_date, uid, who, stamp):
     from binflow_rollout_stock import schedule_slots
     flexible = {r['size_id']:r['n'] for r in conn.execute("""SELECT size_id,COUNT(*) AS n FROM bf_rollout_slots
         WHERE job_id=? AND item_id IS NULL GROUP BY size_id""", (source['id'],))}
-    if flexible:
+    if flexible and not planned:
         from binflow_qld_rollout import rollout_counts
         flexible = rollout_counts(conn, source['state'], flexible)
         _, remaining = site_plan(conn,source['site_id'],source['warehouse_id'],initial_delivery=True)
         gaps = {r['size_id']:r['recommended'] for r in remaining}
         if any(count>gaps.get(sid,0) for sid,count in flexible.items()):
             raise ValueError('Other deliveries already cover this site. Review the remaining rollout quantities.')
-        schedule_slots(conn,jid,flexible)
+    if flexible:
         quantity['deliver'].update(flexible)
     for item in planned:
         reserve_now=True
+        if item['direction']=='deliver' and not test:
+            # Rebooking changes a quantity, not custody. Retained/unused stock stays on its actual truck until returned.
+            quantity['deliver'][item['size_id']] = quantity['deliver'].get(item['size_id'],0)+1
+            continue
         if item['direction']=='collect':
             b=conn.execute("""SELECT * FROM bf_bins b WHERE id=? AND location_id=? AND status IN ('at_client','full')
                 AND archived=0 AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)""",
@@ -380,6 +390,10 @@ def rebook(conn, source, new_date, uid, who, stamp):
         counts[b['size_id']]=counts.get(b['size_id'],0)+1
         conn.execute("""INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g,active)
             VALUES(?,?,?,?,?,?,?)""",(jid,b['id'],item['direction'],b['code'],item['size_name'],b['tare_g'],int(reserve_now)))
+    if not test:
+        schedule_slots(conn,jid,quantity['deliver'])
+    elif flexible:
+        schedule_slots(conn,jid,flexible)
     if flexible and not planned:
         loading = remaining
     else:

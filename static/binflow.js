@@ -36,9 +36,12 @@
   const size = root.querySelector('[data-size-select]');
   if (size) size.addEventListener('change', () => { root.querySelector('[data-default-tare]').value = size.selectedOptions[0].dataset.tare; });
   function initAllocation(root) {
+  const deliveryInputs = [...root.querySelectorAll('[data-delivery-size]')];
+  const deliveryCount = sid => deliveryInputs.filter(input => !sid || input.dataset.deliverySize===sid)
+    .reduce((total,input)=>total+Math.max(0,Math.min(Number(input.max),Math.floor(Number(input.value)||0))),0);
   function updateCounts() {
     ['collect', 'deliver'].forEach(name => {
-      const count = root.querySelectorAll('input[name="' + name + '"]:checked').length;
+      const count = name==='deliver' && deliveryInputs.length ? deliveryCount() : root.querySelectorAll('input[name="' + name + '"]:checked').length;
       const target = root.querySelector('[data-selected-count="' + name + '"]');
       if (target) target.textContent = count + ' selected';
     });
@@ -49,7 +52,7 @@
     root.querySelectorAll('[data-plan-size]').forEach(row => {
       const sid = row.dataset.planSize;
       const count = direction => root.querySelectorAll('input[name="'+direction+'"][data-size-id="'+sid+'"]:checked').length;
-      const collect = count('collect'), selected = count('deliver');
+      const collect = count('collect'), selected = deliveryInputs.length ? deliveryCount(sid) : count('deliver');
       const needed = Math.max(0, Number(row.dataset.target) - Number(row.dataset.projected) + collect);
       row.dataset.needed = needed;
       row.querySelector('[data-plan-collect]').textContent = collect;
@@ -73,8 +76,11 @@
     });
     boxes.forEach(box => box.addEventListener('change', () => { quantity.value = boxes.filter(b => b.checked).length; updateCounts(); }));
   });
+  deliveryInputs.forEach(input=>input.addEventListener('input',updateCounts));
   root.querySelector('[data-use-load]')?.addEventListener('click', () => {
     root.querySelectorAll('[data-plan-size]').forEach(row => {
+      const input = deliveryInputs.find(input=>input.dataset.deliverySize===row.dataset.planSize);
+      if (input) { input.value=Math.min(Number(input.max),Number(row.dataset.needed)); return; }
       const group = root.querySelector('[data-group][data-direction="deliver"][data-size-id="'+row.dataset.planSize+'"]');
       if (!group) return;
       const boxes = [...group.querySelectorAll('input[name="deliver"]')];

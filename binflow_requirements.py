@@ -171,9 +171,9 @@ def site_plan(conn, site_id, warehouse_id, collections=None, run_date=None, *, i
         WHERE j.site_id=? AND j.status='scheduled' AND j.approval_status!='rejected' AND s.item_id IS NULL
         AND (? IS NULL OR j.scheduled_date<=?) GROUP BY s.size_id""", (site_id,run_date,run_date)):
         incoming[r['size_id']] += r['n']
-    available = Counter({r['size_id']:r['n'] for r in conn.execute('''SELECT b.size_id,COUNT(*) AS n FROM bf_bins b
-        WHERE b.archived=0 AND b.service_status='in_service' AND b.location_id=? AND b.status='empty' AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)
-        GROUP BY b.size_id''', (warehouse_id,))})
+    from binflow_rollout_stock import warehouse_empty_counts
+    state = conn.execute('SELECT state FROM bf_locations WHERE id=?',(warehouse_id,)).fetchone()
+    available = Counter(warehouse_empty_counts(conn,warehouse_id,state['state'])) if state else Counter()
     collectable = Counter({r['size_id']:r['n'] for r in conn.execute('''SELECT b.size_id,COUNT(*) AS n FROM bf_bins b
         WHERE b.archived=0 AND b.location_id=? AND b.status IN ('full','at_client') AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.bin_id=b.id AND i.active=1)
         GROUP BY b.size_id''', (site_id,))})

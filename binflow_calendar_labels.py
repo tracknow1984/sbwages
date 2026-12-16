@@ -75,7 +75,8 @@ def add_stop_labels(conn, items):
         SELECT j.id,j.site_id,j.status,j.approval_status,j.code,j.client_name,j.site_name,j.site_address,j.state,
                c.name AS account,l.address AS location_address,
                trim(u.first_name||' '||u.last_name) AS driver_name,
-               EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id) AS bin_rollout
+               (EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id)
+                AND NOT EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect')) AS bin_rollout
         FROM bf_jobs j LEFT JOIN users u ON u.id=j.driver_id LEFT JOIN bf_locations l ON l.id=j.site_id
         LEFT JOIN bf_clients c ON c.id=l.client_id WHERE j.id''', (i.get('job_id') for i in items))}
     profile_query = '''
