@@ -187,6 +187,9 @@ def register_binflow(app, db, require):
         from binflow_warehouse_hours import reset_nsw_december_2026
         hours_reset = reset_nsw_december_2026(db(), now())
         db().commit()
+        from binflow_rollout_stock import migrate_legacy_reservations
+        released = migrate_legacy_reservations(db(), now())
+        app.logger.warning('BinFlow legacy empty reservation reconciliation: %s', json.dumps(released))
         if hours_reset is not None:
             app.logger.warning('BinFlow NSW warehouse hours reset committed: %s', hours_reset)
         if reader_setup:

@@ -284,3 +284,86 @@ def release_preselected(conn, job, event, *, counts=None):
     for r in rows:
         event(r['bin_id'],'Preselected empty released for size-based delivery',job['id'])
     return len(rows)
+
+
+def migrate_legacy_reservations(conn, stamp):
+    """Keep booked sizes and actual custody; remove legacy client serial assignments.
+
+    Run after all BinFlow schema migrations. Each stop is atomic; inconsistent
+    custody or a linked record is left unchanged for dispatch to review.
+    """
+    import sqlite3
+    from binflow_acceptance import manifest
+    result = dict(released=0, pooled=0, skipped=0, states={})
+    with conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("""CREATE TABLE IF NOT EXISTS bf_empty_reservation_migration (
+            original_item_id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL,
+            original_item TEXT NOT NULL, migrated_at TEXT NOT NULL)""")
+        jobs = conn.execute("""SELECT j.* FROM bf_jobs j
+            WHERE j.scan_mode=1 AND j.status='scheduled'
+              AND j.approval_status IN ('approved','pending')
+              AND j.pod_signed_at IS NULL AND j.pod_deleted_at IS NULL
+              AND NOT EXISTS(SELECT 1 FROM bf_live_cycle x WHERE x.client_id=j.pod_client_id)
+              AND NOT EXISTS(SELECT 1 FROM bf_manual_day_closures c
+                  WHERE c.state=j.state AND c.work_date=j.scheduled_date)
+              AND EXISTS(SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id
+                  AND i.direction='deliver' AND i.active=1 AND i.delivered_at IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.item_id=i.id))
+            ORDER BY j.scheduled_date,j.id""").fetchall()
+        for job in jobs:
+            jid = job['id']
+            items = conn.execute("""SELECT i.*,b.size_id,b.state AS bin_state,b.status AS bin_status,
+                b.location_id AS bin_location,b.truck_id AS bin_truck,b.truck_load AS bin_load
+                FROM bf_job_bins i JOIN bf_bins b ON b.id=i.bin_id
+                WHERE i.job_id=? AND i.direction='deliver' AND i.active=1 AND i.delivered_at IS NULL
+                AND NOT EXISTS(SELECT 1 FROM bf_rollout_slots s WHERE s.item_id=i.id)
+                ORDER BY i.id""",(jid,)).fetchall()
+            run = conn.execute("SELECT * FROM bf_runs WHERE truck_id=? AND run_date=?",
+                               (job['truck_id'],job['scheduled_date'])).fetchone()
+            # A returned route or contradictory movement is not safe to rewrite.
+            if (run and run['returned_at']) or any(
+                i['picked_up_at'] or i['returned_at'] or i['weighed_at'] or
+                (i['loaded_at'] and not (job['truck_id'] and i['bin_truck']==job['truck_id']
+                    and i['bin_state']==job['state'] and i['bin_status']=='transit'
+                    and i['bin_load']=='empty' and i['bin_location'] is None))
+                for i in items):
+                result['skipped'] += len(items)
+                continue
+            old_manifest = manifest(conn,job['truck_id'],job['scheduled_date'])[2] if run and run['accepted_at'] else None
+            pooled = 0
+            conn.execute('SAVEPOINT release_legacy_empty')
+            try:
+                for i in items:
+                    conn.execute("""INSERT INTO bf_empty_reservation_migration
+                        VALUES(?,?,?,?)""",(i['id'],jid,json.dumps(dict(i),default=str),stamp))
+                    if i['loaded_at']:
+                        conn.execute("""INSERT INTO bf_rollout_loads
+                            (bin_id,truck_id,run_date,warehouse_id,loaded_at) VALUES(?,?,?,?,?)""",
+                            (i['bin_id'],job['truck_id'],job['scheduled_date'],job['warehouse_id'],i['loaded_at']))
+                        pooled += 1
+                    schedule_slots(conn,jid,{i['size_id']:1})
+                    conn.execute("DELETE FROM bf_job_bins WHERE id=?",(i['id'],))
+                    conn.execute("""INSERT INTO bf_events(bin_id,job_id,event,actor,notes,created_at)
+                        VALUES(?,?,?,?,?,?)""",(i['bin_id'],jid,'Legacy empty reservation released',
+                        'BinFlow migration','Booked size retained; physical custody unchanged.',stamp))
+                if run and run['accepted_at'] and run['accepted_manifest']==old_manifest:
+                    _, snapshot, version = manifest(conn,job['truck_id'],job['scheduled_date'])
+                    conn.execute("UPDATE bf_runs SET accepted_manifest=? WHERE truck_id=? AND run_date=?",
+                                 (version,job['truck_id'],job['scheduled_date']))
+                    if run['accepted_by']:
+                        conn.execute("""INSERT INTO bf_run_acceptance_history
+                            (truck_id,run_date,action,user_id,actor,manifest,notes,created_at)
+                            VALUES(?,?,?,?,?,?,?,?)""",(job['truck_id'],job['scheduled_date'],
+                            'Legacy empty reservations released',run['accepted_by'],'BinFlow migration',
+                            snapshot,'Booked quantities unchanged; warehouse serial allocation removed.',stamp))
+            except sqlite3.IntegrityError:
+                conn.execute('ROLLBACK TO release_legacy_empty')
+                conn.execute('RELEASE release_legacy_empty')
+                result['skipped'] += len(items)
+                continue
+            conn.execute('RELEASE release_legacy_empty')
+            result['released'] += len(items)
+            result['pooled'] += pooled
+            result['states'][job['state']] = result['states'].get(job['state'],0)+len(items)
+    return result
