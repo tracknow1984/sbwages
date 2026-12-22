@@ -1,5 +1,5 @@
 {% extends 'binflow/layout.html' %}
-{% block title %}{{ (snapshot.category ~ ' invoice') if snapshot.category else ('Test rental draft' if invoice.mode=='test' else 'Rental draft') }}{% endblock %}
+{% block title %}{{ ((snapshot.category|invoice_category_label) ~ ' invoice') if snapshot.category else ('Test rental draft' if invoice.mode=='test' else 'Rental draft') }}{% endblock %}
 {% block subtitle %}{% if invoice.category_id==1 %}{{ invoice.period_start }} to {{ invoice.period_end }} · {% endif %}{{ invoice.tenant_name }}{% endblock %}
 {% block body %}
 <div class="bf-actions"><a class="button secondary" href="{{ url_for('bf_invoices') }}">All invoices</a>{% if invoice.category_id==1 %}<a class="button secondary" href="{{ url_for('bf_rental_invoices') }}">All rental invoices</a>{% endif %}<a class="button secondary" href="{{ url_for('bf_xero_settings') }}">Xero connection</a></div>
