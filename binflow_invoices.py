@@ -262,10 +262,16 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     auto.register(app,db,require,render,now,actor)
     invoice_reports.register(app,db,require)
     invoice_pods.register(app,db,require,render,now,actor)
+    @app.get('/binflow/invoices/status-check')
+    @require('binflow_office')
+    def bf_invoice_status_check():
+        return auto.status_note(db(),now())
+
     @app.get('/binflow/invoices')
     @require('binflow_office')
     def bf_invoices():
         conn = db()
+        sync=auto.status_note(conn,now())
         auto.refresh(conn,now(),True)
         chosen=request.args.get('date') or now()[:10]
         if re.fullmatch(r'[0-9]{4}-[0-9]{2}',chosen):
@@ -307,7 +313,8 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         pages=max(1,(count+per_page-1)//per_page)
         page=min(pages,max(1,request.args.get('page',1,type=int)))
         payer_id=profiles.sole_payer(conn)
-        rows=conn.execute(f"""SELECT k.id,i.id AS saved_id,d.id AS auto_id,i.invoice_number,i.reference,
+        rows=conn.execute(f"""SELECT k.id,CASE WHEN i.xero_status IN ('DRAFT','SUBMITTED') THEN
+            (SELECT problem FROM bf_xero_draft_checks WHERE local_id=i.id) END AS sync_problem,i.id AS saved_id,d.id AS auto_id,i.invoice_number,i.reference,
             i.mode,i.status,i.xero_status,d.state,d.issue,({auto.INVOICED_SQL}) AS invoiced,
             CASE WHEN COALESCE(i.portal_account_id,d.account_id,
                     (SELECT bc.account_id FROM bf_invoice_contacts bc
@@ -331,7 +338,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
             tax=row['saved_tax'] if row['saved_tax'] is not None else sum(line.get('tax',0) for line in lines)
             previews[row['id']]=dict(lines=lines,tax=tax,net=row['total']-tax)
         supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
-        return render('invoices_admin',previews=previews,section='invoices',supporting=supporting,categories=categories(conn),
+        return render('invoices_admin',sync=sync,previews=previews,section='invoices',supporting=supporting,categories=categories(conn),
                       issued=issued,drafts=drafts,excluded=excluded,
                       rows=rows,count=count,page=page,pages=pages,per_page=per_page,category=category,
                       today=now()[:10],period=period,chosen=chosen)
