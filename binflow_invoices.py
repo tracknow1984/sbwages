@@ -306,19 +306,23 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                 COUNT(*) FILTER (WHERE stage='excluded') FROM register""",args).fetchone()
         pages=max(1,(count+per_page-1)//per_page)
         page=min(pages,max(1,request.args.get('page',1,type=int)))
+        payer_id=profiles.sole_payer(conn)
         rows=conn.execute(f"""SELECT k.id,i.id AS saved_id,d.id AS auto_id,i.invoice_number,i.reference,
             i.mode,i.status,i.xero_status,d.state,d.issue,({auto.INVOICED_SQL}) AS invoiced,
-            CASE WHEN COALESCE(c.name,d.kind)='POD Collections'
-                AND COALESCE(i.portal_account_id,d.account_id)=?
-                AND (i.id IS NULL OR lower(trim(COALESCE(json_extract(i.snapshot_json,'$.contact.name'),'')))
-                    IN ('','client','blocktexx','blocktexx pty ltd'))
-                THEN 'BLOCKTEXX'
+            CASE WHEN COALESCE(i.portal_account_id,d.account_id,
+                    (SELECT bc.account_id FROM bf_invoice_contacts bc
+                     WHERE bc.tenant_id=i.tenant_id AND bc.account_id=?
+                       AND bc.contact_id=json_extract(i.snapshot_json,'$.contact.id')
+                       AND bc.contact_id!=''))=?
+                AND lower(trim(COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client,'')))
+                    IN ('','client','client pty ltd','blocktexx','blocktexx pty ltd')
+                THEN 'BlockTexx Pty Ltd'
                 ELSE COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client) END AS client,
             COALESCE(c.name,d.kind) AS kind,COALESCE(i.period_start,d.start) AS start,
             COALESCE(i.period_end,d.end) AS end,{invoice_reports.INVOICE_DATE} AS date,
             {amount_sql} AS total
             {source}{where} ORDER BY {invoice_reports.INVOICE_DATE} DESC,COALESCE(i.created_at,d.end) DESC,k.id DESC LIMIT ? OFFSET ?""",
-            (profiles.sole_payer(conn),*args,per_page,(page-1)*per_page)).fetchall()
+            (payer_id,payer_id,*args,per_page,(page-1)*per_page)).fetchall()
         supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
         return render('invoices_admin',section='invoices',supporting=supporting,categories=categories(conn),
                       issued=issued,drafts=drafts,excluded=excluded,
