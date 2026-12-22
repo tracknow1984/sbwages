@@ -9,7 +9,7 @@
   <strong>Warehouse</strong> · {{ job.warehouse_name }}<br>
   <strong>Warehouse receipt</strong> · {{ job.received_at|display_datetime if job.received_at else 'No receipt recorded' }}</p>
   {% set pickups=items|selectattr('direction','equalto','collect')|list %}
-  {% if pickups %}<p><strong>Weights recorded</strong> · {{ pickups|selectattr('weighed_at')|list|length }} of {{ pickups|length }} collection bins</p>{% endif %}
+  {% if job.reported_net_g is not none %}<p><strong>Reported combined weight:</strong> {{ job.reported_net_g|bfkg }} kg · individual weights not supplied.</p>{% elif pickups %}<p><strong>Weights recorded</strong> · {{ pickups|selectattr('weighed_at')|list|length }} of {{ pickups|length }} collection bins</p>{% endif %}
   <p><a href="{{ url_for('bf_job',job_id=job.id,_anchor='pod-finalisation') }}">Review docket and standard sign-off</a></p>
   {% if historical_allowed %}
   <h3>Record historical warehouse return</h3><p>Record the actual service date and combined reported net weight without creating individual scale readings. This moves only the confirmed bins to the return warehouse and leaves the POD unsigned.</p>

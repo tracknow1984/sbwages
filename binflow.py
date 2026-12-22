@@ -1422,7 +1422,7 @@ def register_binflow(app, db, require):
         p = lambda text, style='BodyText': Paragraph(escape(str(text)), styles[style])
         story = [p('SB EMPIRE | BINFLOW', 'Title'), p('PROOF OF COLLECTION / DELIVERY', 'Heading2'), p(j['code'] + ' · '+status_label, 'Heading2'), Spacer(1,4*mm)]
         record_url=app.config['APP_URL'].rstrip('/')+(url_for('bf_client_example_pod') if example else url_for('bf_pod_record',token=j['pod_token']))
-        details = [('Client',j['client_name']),('Site',j['site_name']),('Address',j['site_address']),('State',j['state']),('Warehouse',j['warehouse_name']),('Vehicle',j['vehicle'] or 'Not recorded'),('Collection / delivery',timestamp(j['collected_at'])),('Recorded by',j['collected_by']),('Warehouse arrival',timestamp(j['received_at']))]
+        details = [('Client',j['client_name']),('Site',j['site_name']),('Address',j['site_address']),('State',j['state']),('Warehouse',j['warehouse_name']),('Vehicle',j['vehicle'] or 'Not recorded'),('Historical entry recorded' if 'reported_net_g' in j.keys() and j['reported_net_g'] is not None else 'Collection / delivery',timestamp(j['collected_at'])),('Recorded by',j['collected_by']),('Return entered' if 'reported_net_g' in j.keys() and j['reported_net_g'] is not None else 'Warehouse arrival',timestamp(j['received_at']))]
         details_table=Table([[[p(f'{label}: {value}') for label,value in details[:5]],
                              [p(f'{label}: {value}') for label,value in details[5:]],
                              [Image(io.BytesIO(qr_bytes(record_url)),width=28*mm,height=28*mm),
@@ -1455,7 +1455,7 @@ def register_binflow(app, db, require):
             story += [KeepTogether([p(signoff_heading(j),'Heading2'),p('Signed by: '+j['pod_signed_name']),
                       p('Signed at: '+timestamp(j['pod_signed_at'])),p('Signing location: '+sign_location_label(j)),
                       Image(io.BytesIO(j['pod_signature']),width=75*mm,height=25*mm)])]
-        story += [p('Recipient: ' + (j['receiver_name'] or 'Not present / not recorded')),p('Confirmation: ' + {'signed':'Recipient signed','not_present':'Recipient not present; driver recorded','declined':'Recipient declined signature; driver recorded','driver_scanned':'Driver QR scans completed; no client signature'}.get(j['confirmation'],j['confirmation']))]
+        story += [p('Recipient: ' + (j['receiver_name'] or 'Not present / not recorded')),p('Confirmation: ' + {'signed':'Recipient signed','not_present':'Recipient not present; driver recorded','declined':'Recipient declined signature; driver recorded','driver_scanned':'Driver QR scans completed; no client signature','office_reported':'Historical office report; no client signature'}.get(j['confirmation'],j['confirmation']))]
         if j['confirmation_note']:
             story.append(p(j['confirmation_note']))
         if j['signature']:
