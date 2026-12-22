@@ -22,7 +22,7 @@ def migrate(conn):
             client_id INTEGER NOT NULL REFERENCES bf_clients(id),
             site_id INTEGER NOT NULL REFERENCES bf_locations(id),
             client_name TEXT NOT NULL, site_name TEXT NOT NULL,
-            package_type TEXT NOT NULL CHECK(package_type IN ('box','bale')),
+            package_type TEXT NOT NULL CHECK(package_type IN ('box','bale','pallet','mixed load')),
             booking_id INTEGER REFERENCES bf_dropoffs(id),
             reference TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL, received_by INTEGER NOT NULL REFERENCES users(id),
@@ -39,6 +39,80 @@ def migrate(conn):
         CREATE INDEX IF NOT EXISTS bf_receipts_by_booking ON bf_warehouse_receipts(booking_id)
             WHERE booking_id IS NOT NULL;
     """)
+
+
+    # SQLite cannot widen a CHECK in place. Keep all IDs and inbound bale links.
+    old=conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='bf_warehouse_receipts'").fetchone()
+    if not old or "'pallet'" in old[0]:
+        return
+    fk=conn.execute('PRAGMA foreign_keys').fetchone()[0]
+    legacy=conn.execute('PRAGMA legacy_alter_table').fetchone()[0]
+    try:
+        conn.execute('PRAGMA foreign_keys=OFF')
+        conn.execute('PRAGMA legacy_alter_table=ON')
+        conn.execute('BEGIN IMMEDIATE')
+        sql=conn.execute("SELECT sql FROM sqlite_master WHERE name='bf_warehouse_receipts'").fetchone()[0]
+        if "'pallet'" not in sql:
+            expanded,n=re.subn(r"(?i)package_type\s+IN\s*\(\s*'box'\s*,\s*'bale'\s*\)",
+                                "package_type IN ('box','bale','pallet','mixed load')",sql)
+            if n!=1 or conn.execute('PRAGMA foreign_keys').fetchone()[0]:
+                raise RuntimeError('Cannot safely upgrade warehouse packaging')
+            objects=conn.execute("""SELECT sql FROM sqlite_master WHERE tbl_name='bf_warehouse_receipts'
+                AND type IN ('index','trigger') AND sql IS NOT NULL""").fetchall()
+            conn.execute(expanded.replace('bf_warehouse_receipts','bf_receipts_upgrade',1))
+            conn.execute('INSERT INTO bf_receipts_upgrade SELECT * FROM bf_warehouse_receipts')
+            conn.execute('DROP TABLE bf_warehouse_receipts')
+            conn.execute('ALTER TABLE bf_receipts_upgrade RENAME TO bf_warehouse_receipts')
+            for obj in objects:
+                conn.execute(obj[0])
+            if any(v[2]=='bf_warehouse_receipts' for v in conn.execute('PRAGMA foreign_key_check')):
+                raise RuntimeError('Broken warehouse receipt link')
+        conn.commit()
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
+        conn.execute(f'PRAGMA legacy_alter_table={legacy}')
+        conn.execute(f'PRAGMA foreign_keys={fk}')
+
+
+def receipt_pod(conn, rid, warehouse, uid, actor, stamp):
+    """One documented POD per measured package, in the weigh-in transaction."""
+    import json
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    row=conn.execute('SELECT * FROM bf_warehouse_receipts WHERE id=?',(rid,)).fetchone()
+    if not row or not row['net_g']:
+        raise ValueError('Weigh this package before creating the POD.')
+    if conn.execute('SELECT 1 FROM bf_live_cycle WHERE client_id=?',(row['client_id'],)).fetchone():
+        return None
+    key=f'warehouse:{rid}'
+    existing=conn.execute('SELECT id FROM bf_manual_collections WHERE request_key=?',(key,)).fetchone()
+    if existing:
+        return existing[0]
+    zone={'QLD':'Brisbane','NSW':'Sydney','ACT':'Sydney','VIC':'Melbourne','SA':'Adelaide',
+          'WA':'Perth','TAS':'Hobart','NT':'Darwin'}[warehouse['state']]
+    day=datetime.fromisoformat(row['created_at']).astimezone(ZoneInfo('Australia/'+zone)).date().isoformat()
+    ref=row['code']
+    if conn.execute("""SELECT 1 FROM bf_manual_collections WHERE site_id=? AND collection_date=?
+                       AND reference=? COLLATE NOCASE AND void_at IS NULL""",(row['site_id'],day,ref)).fetchone():
+        raise ValueError('There is already a POD under this receipt code. Office review required.')
+    note=(f"Warehouse drop-off · {warehouse['name']} · {ref} · Received {row['created_at']} · "
+          f"Weighed {row['weighed_at']} · Gross {row['gross_g']/1000:.3f} kg · Tare {row['tare_g']/1000:.3f} kg")
+    if row['booking_id']:
+        note+=f" · Booking #{row['booking_id']}"
+    if row['reference']:
+        note+=' · '+row['reference']
+    mid=conn.execute("""INSERT INTO bf_manual_collections(request_key,site_id,collection_date,state,client_name,
+        site_name,reference,material,packaging,weight_basis,source_note,net_g,created_by,created_name,created_at,rate_units)
+        VALUES(?,?,?,?,?,?,?,?,?,'documented',?,?,?,?,?,16100)""",
+        (key,row['site_id'],day,warehouse['state'],row['client_name'],row['site_name'],ref,row['material_name'],
+         row['package_type'].title(),note,row['net_g'],uid,actor,stamp)).lastrowid
+    conn.execute("""INSERT INTO bf_manual_collection_weights(collection_id,line_no,net_g,material_name)
+                    VALUES(?,1,?,?)""",(mid,row['net_g'],row['material_name']))
+    conn.execute("""INSERT INTO bf_manual_collection_audit(collection_id,action,actor_id,actor_name,created_at,detail)
+        VALUES(?,'Warehouse weight recorded',?,?,?,?)""",(mid,uid,actor,stamp,json.dumps(
+        dict(receipt_id=rid,weighed_by=row['weighed_by'],net_g=row['net_g'],gross_g=row['gross_g'],tare_g=row['tare_g']))))
+    return mid
 
 
 def printable_label(receipt, qr_url, depot, weight_text):
@@ -138,8 +212,9 @@ def register(app, db, access, render, success, now, grams, kg):
         bucket = request.args.get('status', 'all')
         number = max(1, request.args.get('page', default=1, type=int))
         pattern = '%'+search+'%'
-        query = f"""SELECT r.*, l.name AS depot_name, l.state, {RECEIPT_BALANCE} AS available_g
+        query = f"""SELECT r.*,p.id AS pod_number,p.signed_at AS pod_signed,p.void_at AS pod_void,l.name AS depot_name, l.state, {RECEIPT_BALANCE} AS available_g
                    FROM bf_warehouse_receipts r JOIN bf_locations l ON l.id=r.warehouse_id
+                   LEFT JOIN bf_manual_collections p ON p.request_key='warehouse:'||r.id
                    WHERE r.warehouse_id IN ("""+','.join('?' for _ in ids)+""")"""
         params = list(ids)
         if search:
@@ -147,6 +222,8 @@ def register(app, db, access, render, success, now, grams, kg):
             params += [pattern]*4
         if bucket == 'weigh':
             query += ' AND r.net_g IS NULL'
+        elif bucket == 'pod':
+            query += ' AND r.net_g IS NOT NULL AND p.signed_at IS NULL AND p.void_at IS NULL'
         elif bucket == 'ready':
             query = 'SELECT * FROM ('+query+') WHERE available_g>0'
         rows = db().execute(query+' ORDER BY id DESC LIMIT 51 OFFSET ?', (*params,(number-1)*50)).fetchall() if ids else []
@@ -178,8 +255,8 @@ def register(app, db, access, render, success, now, grams, kg):
                 booking = values.get('booking_id',type=int)
                 if values.get('booking_id') and booking is None:
                     raise ValueError('Select a valid approved booking.')
-                if kind not in ('box','bale') or len(ref)>160:
-                    raise ValueError('Choose Box or Bale and use at most 160 characters for the reference.')
+                if kind not in ('box','bale','pallet','mixed load') or len(ref)>160:
+                    raise ValueError('Choose Box, Bale, Pallet or Mixed Load and use at most 160 characters for the reference.')
                 conn = db()
                 conn.execute('BEGIN IMMEDIATE')
                 saved = conn.execute('SELECT * FROM bf_warehouse_receipts WHERE request_key=?',(key,)).fetchone()
@@ -217,7 +294,10 @@ def register(app, db, access, render, success, now, grams, kg):
         allocations = db().execute("""SELECT s.net_g,s.draft_key,b.id AS bale_id,b.code AS bale_code,b.status
                       FROM bf_receipt_bale_sources s LEFT JOIN bf_bales b ON b.id=s.bale_id
                       WHERE s.receipt_id=? ORDER BY s.id""",(row['id'],)).fetchall()
-        return page('warehouse_receipt', r=row, warehouse=warehouse, remaining=receipt_remaining_g(db(),row['id']),
+        pod=db().execute("""SELECT m.id,m.signed_at,m.void_at,m.net_g,m.rate_units,c.draft_id FROM bf_manual_collections m
+                LEFT JOIN bf_auto_claims c ON c.source='manual:'||m.id WHERE m.request_key=?""",
+                (f"warehouse:{row['id']}",)).fetchone()
+        return page('warehouse_receipt',pod=pod,office=is_office(g.user), r=row, warehouse=warehouse, remaining=receipt_remaining_g(db(),row['id']),
                     materials=db().execute('SELECT id,name FROM bf_material_classes WHERE active=1 ORDER BY name').fetchall(),
                     allocations=allocations, error=error, values=request.form)
 
@@ -225,6 +305,29 @@ def register(app, db, access, render, success, now, grams, kg):
     @staff
     def bf_receipt_detail(rid):
         return details(*receipt(rid))
+
+    def create_pod(conn,rid,warehouse):
+        actor=(g.user['first_name']+' '+g.user['last_name']).strip()
+        return receipt_pod(conn,rid,warehouse,g.user['id'],actor,now())
+
+    @app.post('/binflow/warehouse/receipts/<int:rid>/pod')
+    @staff
+    def bf_receipt_create_pod(rid):
+        if not is_office(g.user) or g.user['role']!='admin':
+            abort(403)
+        if request.form.get('checked')!='yes':
+            abort(400,'Confirm the receipt has not already been billed.')
+        conn=db()
+        conn.execute('BEGIN IMMEDIATE')
+        row,warehouse=receipt(rid)
+        try:
+            mid=create_pod(conn,rid,warehouse)
+            if not mid:
+                raise ValueError('Test deliveries are excluded from billing.')
+            return success('Review the warehouse POD before sign-off.','bf_manual_collection',mid=mid)
+        except ValueError as exc:
+            conn.rollback()
+            return details(row,warehouse,str(exc)),409
 
     @app.post('/binflow/warehouse/receipts/<int:rid>/weigh')
     @staff
@@ -248,7 +351,10 @@ def register(app, db, access, render, success, now, grams, kg):
                 conn.execute("""UPDATE bf_warehouse_receipts SET gross_g=?,tare_g=?,net_g=?,material_id=?,
                                  material_name=?,weighed_at=?,weighed_by=? WHERE id=?""",
                              (gross,tare,gross-tare,mid,material['name'],now(),g.user['id'],rid))
-            return success('Weight recorded. This stock is ready for baling.','bf_receipt_detail',rid=rid)
+                mid=create_pod(conn,rid,warehouse)
+                if mid:
+                    return success('Weight recorded. Warehouse POD ready for office sign-off.','bf_receipt_detail',rid=rid)
+            return success('Weight already recorded or test stock. Review the receipt below.','bf_receipt_detail',rid=rid)
         except ValueError as exc:
             conn.rollback()
             return details(row,warehouse,str(exc)),409 if row['net_g'] is not None else 400
