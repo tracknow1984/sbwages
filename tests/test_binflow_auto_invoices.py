@@ -40,6 +40,22 @@ class AutoInvoiceTests(unittest.TestCase):
             self.post(url,dict(account_id=aid,tenant=billing.TENANT,**fields))
         return aid
 
+    def test_collection_default_persists_and_respects_customer_override(self):
+        aid=self.configure()
+        other=self.account('separate-payer')
+        url='/binflow/setup/invoice-billing'
+        self.post(url,dict(action='collection_default',account_id=aid,tenant=billing.TENANT))
+        self.assertEqual(self.rows('SELECT account_id FROM bf_pod_billing_defaults')[0]['account_id'],aid)
+        self.assertIn('Saved default:',self.client.get(url).text)
+        self.post(url,dict(action='routing',client_id=1,account_id=other,tenant=billing.TENANT))
+        self.assertEqual(self.rows('SELECT account_id FROM bf_pod_bill_to WHERE client_id=1')[0]['account_id'],other)
+        self.assertIn('Saved individual overrides',self.client.get(url+'?collection_client=1').text)
+        self.post(url,dict(action='routing',client_id=1,account_id='',tenant=billing.TENANT))
+        self.assertFalse(self.rows('SELECT * FROM bf_pod_bill_to WHERE client_id=1'))
+        self.assertEqual(self.rows('SELECT account_id FROM bf_pod_billing_defaults')[0]['account_id'],aid)
+        self.post(url,dict(action='collection_default',account_id='',tenant=billing.TENANT))
+        self.assertFalse(self.rows('SELECT * FROM bf_pod_billing_defaults'))
+
     def test_signed_pod_rate_snapshot_approval_and_complete_batch(self):
         aid=self.configure()
         self.initial_delivery()

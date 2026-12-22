@@ -36,6 +36,8 @@ def migrate(conn):
             tax_code TEXT NOT NULL, rental_account INTEGER REFERENCES bf_client_accounts(id));
         CREATE TABLE IF NOT EXISTS bf_pod_bill_to (
             client_id INTEGER PRIMARY KEY REFERENCES bf_clients(id), account_id INTEGER NOT NULL REFERENCES bf_client_accounts(id));
+        CREATE TABLE IF NOT EXISTS bf_pod_billing_defaults (
+            tenant TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES bf_client_accounts(id));
         CREATE TABLE IF NOT EXISTS bf_auto_transfer_terms (
             booking_id INTEGER PRIMARY KEY REFERENCES bf_interstate_bookings(id),
             account_id INTEGER NOT NULL REFERENCES bf_client_accounts(id),
@@ -66,7 +68,8 @@ def totals(lines):
 
 def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
     """Refresh open drafts within the caller's write transaction. Issued lines are immutable."""
-    defaults = profiles.defaults(conn, xero.config(conn)['tenant_id'])
+    tenant = xero.config(conn)['tenant_id']
+    defaults = profiles.defaults(conn, tenant)
     groups = {}
     def add(key,kind,first,last,aid,client,lines,issue=''):
         grp = groups.setdefault(key,dict(kind=kind,start=first,end=last,account_id=aid,client=client,lines=[],issues=set()))
@@ -78,23 +81,26 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
         j.pod_version, CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
             ELSE SUM(i.net_g) END AS net,COUNT(*) AS bins,COUNT(i.net_g) AS weighed,COALESCE(r.units,CASE WHEN test.id IS NOT NULL THEN 16000 END) AS units,
         test.id AS live_test,
-        m.account_id,a.name AS payer FROM bf_jobs j JOIN bf_job_bins i ON i.job_id=j.id AND i.direction='collect'
+        COALESCE(m.account_id, pd.account_id) AS account_id,a.name AS payer FROM bf_jobs j JOIN bf_job_bins i ON i.job_id=j.id AND i.direction='collect'
         LEFT JOIN bf_job_pickup_rates p ON p.job_id=j.id LEFT JOIN bf_pickup_rates r ON r.id=p.rate_id
         LEFT JOIN bf_live_cycle test ON test.client_id=j.pod_client_id
-        LEFT JOIN bf_pod_bill_to m ON m.client_id=j.pod_client_id LEFT JOIN bf_client_accounts a ON a.id=m.account_id
+        LEFT JOIN bf_pod_bill_to m ON m.client_id=j.pod_client_id
+        LEFT JOIN bf_pod_billing_defaults pd ON pd.tenant=?
+        LEFT JOIN bf_client_accounts a ON a.id=COALESCE(m.account_id,pd.account_id) AND a.active=1
         WHERE j.status='complete' AND j.approval_status='approved' AND j.pod_signed_at IS NOT NULL
           AND j.pod_deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM bf_auto_claims c WHERE c.source='pod:'||j.id)
-        GROUP BY j.id ORDER BY j.pod_signed_at,j.id""")
+        GROUP BY j.id ORDER BY j.pod_signed_at,j.id""",(tenant,))
     for j in pods:
         try:
             signed = date.fromisoformat(j['pod_signed_at'][:10])
         except ValueError:
             continue
         first,last = fortnight(signed)
-        aid = j['account_id']
+        aid = j['account_id'] if j['payer'] else None
         payer = f'a{aid}' if aid else f"c{j['pod_client_id'] or j['client_name']}"
         problem = ('Set the collection billing account in Billing setup.' if not aid else '')
         if j['live_test']:
+            aid = None
             payer = 'live-test'
             problem = 'Live test collection. Internal draft only.'
         if j['units'] is None or j['net'] is None or j['weighed'] != j['bins']:
@@ -269,7 +275,9 @@ def register(app,db,require,render,now,actor):
                     raise ValueError('The Xero organisation changed. Refresh Billing setup.')
                 action=request.form.get('action')
                 aid=request.form.get('account_id',type=int)
-                if (action != 'defaults' or aid is not None) and not conn.execute(
+                if request.form.get('account_id') and aid is None:
+                    raise ValueError('Choose a valid billing account.')
+                if (action not in ('defaults','collection_default','routing') or aid is not None) and not conn.execute(
                         'SELECT 1 FROM bf_client_accounts WHERE id=? AND active=1',(aid,)).fetchone():
                     raise ValueError('Choose an active client billing account.')
                 if action=='defaults':
@@ -288,10 +296,24 @@ def register(app,db,require,render,now,actor):
                 elif action=='forget_client':
                     conn.execute('DELETE FROM bf_office_billing_clients WHERE portal=? AND booking_name=? AND account_id=?',
                                  (request.form.get('portal'), request.form.get('booking_name'),aid))
+                elif action=='collection_default':
+                    if not cfg['tenant_id']:
+                        raise ValueError('Connect Xero before saving a collection billing default.')
+                    if aid is not None and not profiles.linked_contact(conn,cfg['tenant_id'],aid):
+                        raise ValueError('Link this billing client to its Xero contact first.')
+                    if aid is None:
+                        conn.execute('DELETE FROM bf_pod_billing_defaults WHERE tenant=?',(cfg['tenant_id'],))
+                    else:
+                        conn.execute('INSERT OR REPLACE INTO bf_pod_billing_defaults VALUES(?,?)',(cfg['tenant_id'],aid))
+                    reconcile(conn,now(),pods_only=True)
                 elif action=='routing':
                     cid=request.form.get('client_id',type=int)
                     if not conn.execute('SELECT 1 FROM bf_clients WHERE id=?',(cid,)).fetchone(): raise ValueError('Choose a collection client.')
-                    conn.execute('INSERT OR REPLACE INTO bf_pod_bill_to VALUES(?,?)',(cid,aid))
+                    if aid is None:
+                        conn.execute('DELETE FROM bf_pod_bill_to WHERE client_id=?',(cid,))
+                    else:
+                        conn.execute('INSERT OR REPLACE INTO bf_pod_bill_to VALUES(?,?)',(cid,aid))
+                    reconcile(conn,now(),pods_only=True)
                 elif action=='email':
                     address=request.form.get('email','').strip()
                     if not valid_email(address): raise ValueError('Enter one valid billing email address.')
@@ -302,6 +324,8 @@ def register(app,db,require,render,now,actor):
                     draft = transfer_invoices(conn,[transfer['id']]).get(transfer['id'])
                     if draft:
                         return redirect(url_for('bf_auto_review',did=draft['id']))
+                if action in ('collection_default','routing'):
+                    return redirect(url_for('bf_auto_billing_setup',collection_client=cid if action=='routing' else None,_anchor='collection-billing'),code=303)
                 if action=='email':
                     return redirect(url_for('bf_auto_billing_setup',billing_client=aid,_anchor='billing-email'),code=303)
                 return redirect(url_for('bf_auto_billing_setup'))
@@ -314,13 +338,16 @@ def register(app,db,require,render,now,actor):
         selected_id = request.args.get('billing_client',type=int)
         selected = next((a for a in client_accounts if a['id']==selected_id),None)
         selected_email = conn.execute('SELECT email FROM bf_billing_emails WHERE account_id=?',(selected_id,)).fetchone()
+        collection_default = conn.execute('SELECT account_id FROM bf_pod_billing_defaults WHERE tenant=?',(cfg['tenant_id'],)).fetchone()
+        collection_client = request.args.get('collection_client',type=int)
         return render('auto_billing_setup',section='setup',transfer=transfer, terms=terms,
+            collection_default=collection_default,collection_client=collection_client,
             route=profiles.lane(transfer) if transfer else None, defaults=profiles.defaults(conn,cfg['tenant_id']),
             saved_clients=conn.execute('SELECT m.*,a.name FROM bf_office_billing_clients m JOIN bf_client_accounts a ON a.id=m.account_id ORDER BY a.name,m.booking_name'),
             saved_rates=conn.execute('SELECT f.*,a.name FROM bf_recurring_freight_terms f JOIN bf_client_accounts a ON a.id=f.account_id ORDER BY a.name,f.origin,f.destination'),
 
             categories=categories(conn),accounts=client_accounts,selected=selected,selected_email=selected_email,options=opts,error=error,tenant=cfg['tenant_id'],
-            connected=bool(cfg['tenant_id'] and cfg['token_cipher']),clients=conn.execute("""SELECT c.id,c.name,a.name AS payer
+            connected=bool(cfg['tenant_id'] and cfg['token_cipher']),clients=conn.execute("""SELECT c.id,c.name,a.name AS payer,m.account_id
             FROM bf_clients c LEFT JOIN bf_pod_bill_to m ON m.client_id=c.id LEFT JOIN bf_client_accounts a ON a.id=m.account_id
             ORDER BY c.name""").fetchall(),emails=conn.execute('SELECT e.email,a.name FROM bf_billing_emails e JOIN bf_client_accounts a ON a.id=e.account_id').fetchall())
 
