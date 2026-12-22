@@ -1,14 +1,15 @@
 {% extends 'binflow/layout.html' %}{% from 'binflow/icons.html' import icon %}
 {% block title %}Daily PODs{% endblock %}
-{% block subtitle %}{{ closed }} closed · {{ jobs|length-closed }} awaiting handover, weight or sign-off{% endblock %}
+{% block subtitle %}{{ period.label }} · {{ total }} matching PODs{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-pod-stock.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='2') }}">
 <script src="{{ url_for('static',filename='binflow-docket-preview.js') }}" defer></script>
-{% set pod_filters=dict(date=run_date,period=period.key,state=request.args.get('state'),live_test=request.args.get('live_test'),demo=driver_demo or none,pod_type=request.args.get('pod_type','all')) %}
-<nav class="bf-state-tabs" aria-label="POD status">
-  <a href="{{ url_for('bf_daily_pods',view='active',**pod_filters) }}"{% if view=='active' %} class="active" aria-current="page"{% endif %}>Active PODs</a>
-  <a href="{{ url_for('bf_daily_pods',view='unfinished',**pod_filters) }}"{% if view=='unfinished' %} class="active" aria-current="page"{% endif %}>Awaiting sign off ({{ open_count }})</a>
-</nav>
+<script src="{{ url_for('static',filename='binflow-daily-pods.js',v='2') }}" defer></script>
+{% set kind_selected=request.args.get('pod_type','all') %}
+{% set q=request.args.get('q','')[:150] %}
+{% set pod_filters=dict(date=run_date,period=period.key,state=request.args.get('state'),live_test=request.args.get('live_test'),demo=driver_demo or none,pod_type=kind_selected,q=q or none) %}
+<div class="pod-dashboard">
 {% if binflow_driver and not driver_demo and not g.live_cycle %}
 <a class="button primary bf-next" href="{{ url_for('bf_driver_pods',date=run_date) }}">Review &amp; sign my PODs · {{ run_date|display_date }}</a>
 {% endif %}
@@ -21,44 +22,77 @@
   {% if binflow_warehouse or driver_demo %}<a href="{{ url_for('bf_bale_transfer_new') }}">New bale transfer</a>{% endif %}
 </section>
 {% endif %}
-{% if progress %}{% include 'binflow/pod_backlog.html' %}{% endif %}
-<div class="bf-toolbar"><form method="get" class="bf-filters">
-  {% if request.args.get('live_test')=='1' %}<input type="hidden" name="live_test" value="1">{% endif %}{% if request.args.get('state') %}<input type="hidden" name="state" value="{{ request.args.get('state') }}">{% endif %}{% if driver_demo %}<input type="hidden" name="demo" value="{{ driver_demo }}">{% endif %}<label>Run date<input type="date" name="date" value="{{ run_date }}" required></label>
-  {% set period_options=[('day','Daily'),('week','Weekly'),('fortnight','Fortnightly'),('month','Monthly')] %}{% include 'binflow/report_period.html' %}
-  <label>View<select name="view" data-autosubmit>{% for key,label in [('active','Active PODs'),('signed','Completed PODs'),('unfinished','Uncompleted PODs'),('archived','Archived PODs'),('deleted','Deleted PODs')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo) %}<option value="{{ key }}" {{ 'selected' if view==key }}>{{ label }}</option>{% endfor %}</select></label>
-  <label>POD type<select name="pod_type" data-autosubmit>{% for key,label in [('all','All POD types'),('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] %}<option value="{{ key }}" {{ 'selected' if request.args.get('pod_type','all')==key }}>{{ label }}</option>{% endfor %}</select></label>
-  <button class="primary">Show PODs</button>
-  <a href="{{ url_for('bf_workday',date=run_date,summary='1') if binflow_driver or driver_demo else url_for('bf_warehouse') if binflow_warehouse else url_for('bf_collection_calendar',date=run_date) }}">{{ 'Driver day' if binflow_driver or driver_demo else 'Warehouse stock' if binflow_warehouse else 'Collection calendar' }}</a>
-</form>{% if binflow_office and not driver_demo %}<div class="bf-actions"><a class="button secondary pod-tool-icon" href="{{ url_for('bf_pods_export',date=run_date,view=view,period=period.key,state=request.args.get('state'),live_test=request.args.get('live_test'),pod_type=request.args.get('pod_type','all')) }}" aria-label="Export list CSV" title="Export list CSV">{{ icon('download') }}</a><a href="{{ url_for('bf_client_accounts') }}">Manage client access</a></div>{% endif %}</div>
-{% if view=='deleted' %}<p class="bf-note">Deleted PODs are hidden from the active list and client portal. Restore a POD to view, email or export it again. Bin movements remain recorded.</p>{% endif %}
-{% set period_filters=dict(period=period.key,view=view,state=request.args.get('state'),live_test=request.args.get('live_test'),demo=driver_demo,pod_type=request.args.get('pod_type','all')) %}{% include 'binflow/report_period_nav.html' %}
-<p><strong>{{ period.label }}</strong> · {{ jobs|length }} PODs · {% if request.args.get('pod_type','all')!='rollout' %}{{ total_net|bfkg }} kg recorded net{% else %}No collection weight required{% endif %}</p>
-{% if binflow_office and not driver_demo and view!='deleted' %}
-{% set period_export=true %}{% set export_url=url_for('bf_pod_batch_export',date=run_date,view=view,period=period.key,state=request.args.get('state'),live_test=request.args.get('live_test'),pod_type=request.args.get('pod_type','all')) %}{% include 'binflow/report_downloads.html' %}<script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>{% endif %}
-<section class="bf-panel" id="pod-list"><div class="bf-panel-head"><h2>{{ {'active':'Active PODs','signed':'Completed PODs','unfinished':'Awaiting sign off','archived':'Archived PODs','deleted':'Deleted PODs'}[view] }}</h2></div>
-{% if jobs %}
-  {% for kind, heading in [('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] %}
-  {% set type_jobs=jobs|selectattr('pod_type','equalto',kind)|list %}
-  {% if type_jobs %}
-  <section class="pod-state-group" aria-labelledby="pod-type-{{ kind }}">
-    <div class="pod-state-heading"><h3 id="pod-type-{{ kind }}">{{ heading }}</h3>
-      <span>{{ type_jobs|length }} {{ 'POD' if type_jobs|length==1 else 'PODs' }}{% if kind=='collection' %} · {{ type_jobs|sum(attribute='unweighed') }} bins awaiting weight{% endif %}</span></div>
-    {% if view=='active' %}
-      {% for region, state_jobs in type_jobs|groupby('state') %}
-      <div class="pod-state-heading"><h4>{{ region or 'State unassigned' }}</h4><span>{{ state_jobs|length }} PODs</span></div>
-      {% include 'binflow/pod_list_table.html' %}
+
+  
+  <form method="get" action="{{ url_for('bf_daily_pods') }}" class="pod-filters" id="pod-filters">
+    {% if request.args.get('live_test')=='1' %}<input type="hidden" name="live_test" value="1">{% endif %}
+    {% if driver_demo %}<input type="hidden" name="demo" value="{{ driver_demo }}">{% endif %}
+    <input type="hidden" name="pod_type" value="{{ kind_selected }}">
+    <input type="hidden" name="view" value="{{ view }}">
+    <label>Period<select name="period" id="pod-period">{% for key,label in [('day','Daily'),('week','Weekly'),('fortnight','Fortnightly'),('month','Monthly')] %}<option value="{{ key }}"{{ ' selected' if period.key==key }}>{{ label }}</option>{% endfor %}</select></label>
+    <label id="pod-date-field">Run date<input type="date" name="date" value="{{ run_date }}"></label>
+    <label id="pod-month-field">Month<input type="month" name="month" value="{{ run_date[:7] }}"></label>
+    <label>State<select name="state"><option value="">All states</option>{% for state in ('QLD','NSW','VIC','SA','WA','TAS','NT','ACT') %}<option value="{{ state }}"{{ ' selected' if request.args.get('state')==state }}>{{ state }}</option>{% endfor %}</select></label>
+    <label class="pod-search">Search<input type="search" name="q" value="{{ q }}" maxlength="150" placeholder="Client, site or docket no."></label>
+    <button type="submit" class="primary">Search</button>
+    {% if q or request.args.get('state') %}<a class="pod-reset" href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,q=none,state=none)) }}">Clear search</a>{% endif %}
+  </form>
+  <div class="pod-metrics" aria-label="Matching POD summary">
+    <div><span>Total PODs</span><strong>{{ total }}</strong></div>
+    <div><span>Completed</span><strong class="pod-good">{{ closed }}</strong></div>
+    <div><span>Awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
+    <div><span>Recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
+  </div>
+  <div class="pod-toolrow">
+    <nav class="pod-type-tabs" aria-label="POD types">
+      {% for kind,label in [('all','All PODs'),('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] if kind!='other' or type_counts.other or kind_selected=='other' %}
+      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,pod_type=kind)) }}" {% if kind_selected==kind %}aria-current="page"{% endif %}>{{ label }} <span>{{ type_counts[kind] }}</span></a>
       {% endfor %}
-    {% else %}
-      {% with state_jobs=type_jobs %}{% include 'binflow/pod_list_table.html' %}{% endwith %}
-    {% endif %}
-  </section>
+    </nav>
+  </div>
+  <div class="pod-toolrow pod-status-row">
+    <nav class="pod-status-tabs" aria-label="POD status">
+      {% for key,label in [('active','Active'),('unfinished','Awaiting sign off (' ~ open_count ~ ')'),('signed','Completed'),('archived','Archived'),('deleted','Deleted')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo) %}
+      <a href="{{ url_for('bf_daily_pods',view=key,**pod_filters) }}" {% if view==key %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <nav class="pod-period-nav" aria-label="Period navigation">
+      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,date=period.previous)) }}" aria-label="Previous {{ period.key }}">‹</a>
+      <strong>{{ period.label }}</strong>
+      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,date=period.following)) }}" aria-label="Next {{ period.key }}">›</a>
+    </nav>
+  </div>
+  {% if view=='deleted' %}<p class="bf-note">Deleted PODs can be restored. Bin movements remain recorded.</p>{% endif %}
+  {% if binflow_office and not driver_demo %}
+  <details class="pod-downloads"><summary>Export / download PODs</summary><div class="pod-download-content">
+    {% if view!='deleted' %}{% set period_export=true %}{% set export_url=url_for('bf_pod_batch_export',**dict(pod_filters,view=view,demo=none)) %}
+    {% include 'binflow/report_downloads.html' %}{% endif %}
+    <a class="button secondary" href="{{ url_for('bf_pods_export',**dict(pod_filters,view=view,demo=none)) }}">Export CSV</a>
+  </div><p class="bf-muted">Selected downloads use checked rows on this page. Period exports include all matching results.</p></details>
+  <script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>
   {% endif %}
-  {% endfor %}
-{% else %}
-  {% with state_jobs=jobs %}{% include 'binflow/pod_list_table.html' %}{% endwith %}
-{% endif %}
-</section>
-<p class="bf-muted">{% if binflow_office and not driver_demo %}Email, Archive and Delete are available once the POD is complete. {% endif %} Pickup materials are recorded at the client. Warehouse sign-off follows receipt and final weighing. An administrator can also close an individual POD with a recorded reason.</p>
+  <section class="bf-panel pod-results" id="pod-list" aria-label="POD results">
+    <div class="pod-results-head"><strong>Showing {{ (page-1)*page_size+1 if total else 0 }}–{{ [page*page_size,total]|min }} of {{ total }} PODs</strong>
+      {% if pages>1 %}<nav class="pod-pagination" aria-label="Results pages">
+      {% if page>1 %}<a href="{{ url_for('bf_daily_pods',view=view,page=page-1,**pod_filters) }}">‹ Prev</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page<pages %}<a href="{{ url_for('bf_daily_pods',view=view,page=page+1,**pod_filters) }}">Next ›</a>{% endif %}</nav>{% endif %}
+    </div>
+    {% if jobs %}
+      {% for kind,heading in [('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] %}
+        {% set state_jobs=jobs|selectattr('pod_type','equalto',kind)|list %}
+        {% if state_jobs %}<section class="pod-results-group"><h3>{{ heading }} <span>{{ type_counts[kind] }} matching</span></h3>{% include 'binflow/pod_list_table.html' %}</section>{% endif %}
+      {% endfor %}
+    {% else %}<div class="pod-empty"><strong>No matching PODs</strong><p>Try another date, month, state or search term.</p></div>{% endif %}
+    {% if pages>1 %}<nav class="pod-pagination pod-bottom" aria-label="Results pages">
+      {% if page>1 %}<a href="{{ url_for('bf_daily_pods',view=view,page=page-1,**pod_filters) }}">‹ Previous page</a>{% endif %}
+      <span>Page {{ page }} of {{ pages }}</span>
+      {% if page<pages %}<a href="{{ url_for('bf_daily_pods',view=view,page=page+1,**pod_filters) }}">Next page ›</a>{% endif %}
+    </nav>{% endif %}
+  </section>
+  {% if progress %}
+  <details class="pod-warehouse-tools" id="pod-warehouse-tools"><summary><strong>Warehouse weigh-ins &amp; weekly completion</strong><span>{{ progress.pending }} pending bins{% if progress.overdue %} · {{ progress.overdue }} overdue PODs{% endif %}</span></summary>{% include 'binflow/pod_backlog.html' %}</details>
+  {% endif %}
+  <div class="pod-footer"><a href="{{ url_for('bf_workday',date=run_date,summary='1') if binflow_driver or driver_demo else url_for('bf_warehouse') if binflow_warehouse else url_for('bf_collection_calendar',date=run_date) }}">{{ 'Driver day' if binflow_driver or driver_demo else 'Warehouse stock' if binflow_warehouse else 'Collection calendar' }}</a>{% if binflow_office and not driver_demo %}<a href="{{ url_for('bf_client_accounts') }}">Manage client access</a>{% endif %}</div>
+</div>
 <dialog class="pod-modal" id="pod-preview" aria-labelledby="pod-preview-title">
   <header><h2 id="pod-preview-title">POD preview</h2><form method="dialog"><button type="submit" class="secondary" autofocus>Close</button></form></header>
   <div class="pod-modal-content" data-pod-content></div>

@@ -42,6 +42,23 @@ class DailyPODTests(unittest.TestCase):
         with client.session_transaction() as s:s['bf_client_uid']=1;s['bf_client_version']=1
         return client
 
+    def test_daily_pods_month_search_and_export(self):
+        self.initial_delivery()
+        self.job(collect=(1,))
+        url='/binflow/pods?period=month&month=2026-10&q=BF-000002'
+        page=self.client.get(url)
+        self.assertEqual(page.status_code,200)
+        self.assertIn('01 Oct 2026 – 31 Oct 2026',page.text)
+        self.assertIn('BF-000002',page.text)
+        self.assertNotIn('BF-000001',page.text)
+        self.assertIn('Showing 1–1 of 1 PODs',page.text)
+        report=self.client.get('/binflow/pods/export.csv?period=month&month=2026-10&q=BF-000002')
+        self.assertEqual(report.status_code,200)
+        self.assertIn('BF-000002',report.text)
+        self.assertNotIn('BF-000001',report.text)
+        self.assertEqual(self.client.get('/binflow/pods?period=month&month=2026-99').status_code,400)
+        self.assertIn('No matching PODs',self.client.get('/binflow/pods?period=month&month=2026-11').text)
+
     def test_daily_pods_separate_rollouts_and_collections(self):
         self.initial_delivery()
         self.job(collect=(1,),deliver=(3,))

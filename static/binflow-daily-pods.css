@@ -1,0 +1,73 @@
+/* Compact Daily POD dashboard; no changes to shared BinFlow layouts. */
+.bf .pod-dashboard{display:grid;gap:10px;min-width:0}
+.bf .pod-filters{display:flex;flex-wrap:wrap;align-items:end;gap:8px;background:#fff;border:1px solid #dce5ef;border-radius:10px;padding:12px;margin:0}
+.bf .pod-filters label{display:grid;gap:4px;font-size:12px;color:#50657d;font-weight:650;min-width:0}
+.bf .pod-filters input,.bf .pod-filters select{width:100%;min-width:0;min-height:38px;margin:0;font-size:14px}
+.bf .pod-filters .pod-search{flex:1 1 220px}
+.bf .pod-filters button{min-height:38px}
+.bf .pod-filters [hidden]{display:none!important}
+.bf .pod-reset{font-size:12px;align-self:center}
+.bf .pod-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.bf .pod-metrics>div{background:#fff;border:1px solid #dce5ef;border-radius:10px;padding:12px 14px;min-width:0}
+.bf .pod-metrics span{font-size:12px;color:#53677d;display:block}
+.bf .pod-metrics strong{display:block;font-size:24px;letter-spacing:-.6px;line-height:1.25;overflow-wrap:anywhere}
+.bf .pod-metrics small{font-size:13px;letter-spacing:0}
+.bf .pod-good{color:#16814a}.bf .pod-warning{color:#995a12}
+.bf .pod-toolrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.bf .pod-type-tabs,.bf .pod-status-tabs{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.bf .pod-type-tabs a,.bf .pod-status-tabs a{font-size:12px;font-weight:650;text-decoration:none;border:1px solid #d9e4ef;border-radius:7px;color:#294760;background:white;padding:8px 10px;display:inline-flex;align-items:center;gap:5px}
+.bf .pod-type-tabs a[aria-current],.bf .pod-status-tabs a[aria-current]{background:#1e4e83;border-color:#1e4e83;color:white}
+.bf .pod-type-tabs span{font-variant-numeric:tabular-nums;border-radius:5px;background:#e8f0f8;color:#1c476d;padding:2px 5px}
+.bf .pod-type-tabs a[aria-current] span{background:#ffffff22;color:white}
+.bf .pod-period-nav,.bf .pod-pagination{display:flex;gap:8px;align-items:center;font-size:12px;flex-wrap:wrap}
+.bf .pod-period-nav a,.bf .pod-pagination a{padding:7px 10px;border:1px solid #dce5ef;background:white;border-radius:6px;text-decoration:none;font-weight:700}
+.bf .pod-period-nav a{font-size:18px;padding:2px 10px}
+.bf .pod-results{overflow:visible;margin:0}
+.bf .pod-results-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;font-size:13px;flex-wrap:wrap}
+.bf .pod-results-group h3{margin:0;padding:8px 12px;background:#eaf2f8;color:#21486b;font-size:14px;border-top:1px solid #dce5ef;display:flex;gap:10px;align-items:center}
+.bf .pod-results-group h3 span{font-size:11px;font-weight:500;color:#52718c}
+.bf .pod-compact-table{table-layout:auto}
+.bf .pod-compact-table th,.bf .pod-compact-table td{padding:7px 9px;vertical-align:middle;font-size:12px;line-height:1.35}
+.bf .pod-compact-table th{font-size:11px;background:#f7f9fc}
+.bf .pod-client{display:grid;gap:2px;min-width:0}
+.bf .pod-client strong{font-size:13px;color:#142e49}
+.bf .pod-client span,.bf .pod-client small{font-size:11px;color:#52667e}
+.bf .pod-number,.bf .pod-value{font-variant-numeric:tabular-nums}
+.bf .pod-compact-table .pod-select-cell{width:28px}
+.bf .pod-compact-table .bf-pod-actions{display:flex;flex-wrap:wrap;align-items:center;min-width:0}
+.bf .pod-compact-table .bf-pod-actions .pod-open{width:auto;padding:0 7px;white-space:nowrap}
+.bf .pod-bottom{justify-content:center;padding:10px;border-top:1px solid #e2e8f0}
+.bf .pod-empty{padding:24px;text-align:center;color:#52667e}
+.bf .pod-empty p{margin:4px 0;font-size:13px}
+.bf .pod-downloads,.bf .pod-warehouse-tools{background:white;border:1px solid #dce5ef;border-radius:9px;padding:9px 12px}
+.bf .pod-dashboard summary{cursor:pointer;color:#21486b;font-size:13px;font-weight:650}
+.bf .pod-warehouse-tools summary span{font-weight:500;color:#995a12;margin-left:6px}
+.bf .pod-download-content{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.bf .pod-downloads p{margin:5px 0 0}
+.bf .pod-footer{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}
+@media(max-width:900px){
+ .bf .pod-compact-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:9px 10px;border-bottom:1px solid #dce4ed}
+ .bf .pod-compact-table td{display:block;width:auto;padding:0;border:0;min-width:0}
+ .bf .pod-compact-table td:before{display:block;font-size:10px;line-height:1.2;margin-bottom:2px}
+ .bf .pod-compact-table td[data-label="Client / site"]{grid-column:1/-1}
+ .bf .pod-compact-table td[data-label="Client / site"]:before,.bf .pod-compact-table td[data-label="Actions"]:before,.bf .pod-compact-table .pod-select-cell:before{display:none}
+ .bf .pod-compact-table td[data-label="Actions"]{grid-column:1/-1}
+ .bf .pod-compact-table td>strong,.bf .pod-client strong{text-align:left}
+ .bf .pod-compact-table .pod-select-cell{width:auto;grid-column:1/-1}
+ .bf .pod-client{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+ .bf .pod-client small{flex-basis:100%}
+ .bf .pod-compact-table .bf-pod-actions{justify-content:flex-start}
+}
+@media(max-width:600px){
+ .bf .pod-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px}
+ .bf .pod-filters .pod-search{grid-column:1/-1}
+ .bf .pod-filters input,.bf .pod-filters select{font-size:16px}
+ .bf .pod-filters button{width:100%}
+ .bf .pod-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bf .pod-metrics>div{padding:8px 10px}
+ .bf .pod-metrics strong{font-size:21px}
+ .bf .pod-type-tabs a,.bf .pod-status-tabs a{padding:7px 8px;font-size:11px}
+ .bf .pod-status-row{gap:6px}
+ .bf .pod-period-nav{width:100%;justify-content:space-between}
+ .bf .pod-compact-table .bf-pod-actions .pod-tool-icon{min-width:44px;width:44px;height:44px;min-height:44px}
+}

@@ -158,14 +158,19 @@ def warehouse_progress(conn, user, stamp, selected):
 
 def register_pods(app, db, access, require, render, success, failure, now, pdf):
     def selection():
-        try: run_date = valid_date(request.args.get('date', now()[:10]))
+        chosen = request.args.get('date', now()[:10])
+        if request.args.get('period')=='month' and request.args.get('month'):
+            month = request.args['month']
+            if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',month): abort(400,'Choose a valid month.')
+            chosen = month+'-01'
+        try: run_date = valid_date(chosen)
         except ValueError as error: abort(400, str(error))
         view = request.args.get('view', 'active')
         if view not in ('active', 'unfinished', 'archived', 'deleted','signed'): abort(400)
         if view in ('archived','deleted') and not is_office(g.user): abort(403)
         return run_date, view
 
-    def daily_jobs(run_date, view):
+    def daily_jobs(run_date, view, all_types=False):
         pod_type = request.args.get('pod_type', 'all')
         if pod_type not in ('all', 'rollout', 'collection', 'other'): abort(400, 'Choose a valid POD type.')
         period=reports.period_view(run_date,request.args.get('period','day'))
@@ -198,7 +203,10 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             test=db().execute('SELECT client_id FROM bf_live_cycle').fetchone()
             test_only=request.args.get('live_test')=='1'
             rows=[j for j in rows if bool(test and j['pod_client_id']==test['client_id'])==test_only]
-        return [j for j in rows if (pod_type=='all' or j['pod_type']==pod_type) and can_view_job(db(), g.user, j) and (not request.args.get('state') or request.args['state']==j['state'])]
+        terms = request.args.get('q','').strip()[:150].casefold().split()
+        return [j for j in rows if (all_types or pod_type=='all' or j['pod_type']==pod_type)
+                and can_view_job(db(), g.user, j) and (not request.args.get('state') or request.args['state']==j['state'])
+                and all(term in ' '.join(str(j[k] or '') for k in ('code','client_name','site_name','site_address','state','warehouse_name')).casefold() for term in terms)]
 
     def closed_job(job_id, require_signed=True):
         j = db().execute('SELECT * FROM bf_jobs WHERE id=?', (job_id,)).fetchone()
@@ -211,13 +219,26 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
     @access
     def bf_daily_pods():
         run_date, view = selection()
-        jobs = daily_jobs(run_date, view)
+        all_jobs = daily_jobs(run_date, view, all_types=True)
+        pod_type = request.args.get('pod_type','all')
+        jobs = [j for j in all_jobs if pod_type=='all' or j['pod_type']==pod_type]
+        type_counts = {kind:sum(j['pod_type']==kind for j in all_jobs) for kind in ('rollout','collection','other')}
+        type_counts['all'] = len(all_jobs)
+        # Keep the two types distinct; newest dates first within each type.
+        jobs.sort(key=lambda j:(j['scheduled_date'],j['id']), reverse=True)
+        jobs.sort(key=lambda j:('rollout','collection','other').index(j['pod_type']))
+        total = len(jobs)
+        page_size = 25
+        pages = max(1,(total+page_size-1)//page_size)
+        page = min(pages,max(1,request.args.get('page',1,type=int)))
+        page_jobs = jobs[(page-1)*page_size:page*page_size]
         open_count = (sum(not j['pod_signed_at'] for j in jobs) if view in ('active','unfinished')
                       else len(daily_jobs(run_date, 'unfinished')))
         progress = None
         if view == 'active' and not getattr(g, 'bf_demo_token', None) and (is_office(g.user) or is_warehouse(g.user)):
             progress = warehouse_progress(db(), g.user, now(), run_date)
-        return render('daily_pods', period=reports.period_view(run_date,request.args.get('period','day')),progress=progress, section='pods', run_date=run_date, view=view, jobs=jobs,
+        return render('daily_pods', period=reports.period_view(run_date,request.args.get('period','day')),progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
+                      total=total,page=page,pages=pages,page_size=page_size,type_counts=type_counts,
                       open_count=open_count,total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
 
     @app.post('/binflow/pods/export')
