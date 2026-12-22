@@ -18,6 +18,11 @@ import binflow_xero as xero
 INVOICE_DATE = "COALESCE(NULLIF(substr(json_extract(i.payload_json,'$.Invoices[0].Date'),1,10),''),i.period_end,d.end)"
 
 
+def category_label(name):
+    # Keep the stored key stable for signed PODs and existing invoice links.
+    return 'Bin Collections' if name == 'POD Collections' else name
+
+
 def invoice_data(conn,key):
     item=conn.execute("""SELECT i.*,c.name AS category FROM bf_rental_invoices i
         JOIN bf_invoice_categories c ON c.id=i.category_id WHERE i.id=?""",(key,)).fetchone()
@@ -27,11 +32,11 @@ def invoice_data(conn,key):
         snap=json.loads(item['snapshot_json'])
         payload=json.loads(item['payload_json']).get('Invoices') or [{}]
         return dict(id=key,item=item,lines=snap.get('lines',[]),number=item['invoice_number'] or item['reference'],
-                    client=snap.get('contact',{}).get('name',''),kind=item['category'],
+                    client=snap.get('contact',{}).get('name',''),kind=category_label(item['category']),
                     date=payload[0].get('Date') or item['period_end'],status=item['xero_status'] or item['status'],
                     issue=draft['issue'] if draft else '',start=item['period_start'],end=item['period_end'])
     return dict(id=key,item=None,lines=json.loads(draft['lines']),number='Draft '+key[:8],client=draft['client'],
-                kind=draft['kind'],date=draft['end'],status=draft['state'],issue=draft['issue'],start=draft['start'],end=draft['end'])
+                kind=category_label(draft['kind']),date=draft['end'],status=draft['state'],issue=draft['issue'],start=draft['start'],end=draft['end'])
 
 
 def linked_pods(conn,invoice):
