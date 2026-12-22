@@ -146,6 +146,15 @@ def classify_and_sign(conn, mid, form, uid, actor, stamp):
         if len(name)>100: raise ValueError('Material classification must be 100 characters or fewer.')
         if action=='sign' and not name: raise ValueError('Classify every item before signing off.')
         if name!=line['material_name']: changes.append(dict(line=line['line_no'],old=line['material_name'],new=name))
+    if entry['request_key'].startswith('warehouse:'):
+        if changes:
+            raise ValueError('The warehouse material must match the weighed receipt.')
+        receipt=conn.execute("SELECT * FROM bf_warehouse_receipts WHERE 'warehouse:'||id=?",(entry['request_key'],)).fetchone()
+        if (not receipt or receipt['net_g']!=entry['net_g'] or receipt['site_id']!=entry['site_id']
+                or receipt['material_name']!=entry['material'] or entry['rate_units']!=16100
+                or not conn.execute('SELECT 1 FROM bf_locations WHERE id=? AND client_id=?',
+                                    (entry['site_id'],receipt['client_id'])).fetchone()):
+            raise ValueError('The receipt or client has changed. Check the warehouse docket before billing.')
     if action=='sign' and form.get('attest')!='yes':
         raise ValueError('Confirm the sign-off declaration before signing.')
     for change in changes:
@@ -170,14 +179,15 @@ def pdf_bytes(conn, mid):
     if not entry: raise ValueError('Manual POD is not signed or was voided.')
     styles=getSampleStyleSheet(); output=io.BytesIO()
     p=lambda v: Paragraph(escape(str(v)),styles['BodyText'])
-    story=[Paragraph(code(entry)+' · Manual collection POD',styles['Title']),
+    dropoff=entry['request_key'].startswith('warehouse:')
+    story=[Paragraph(code(entry)+(' · Warehouse drop-off POD' if dropoff else ' · Manual collection POD'),styles['Title']),
         p(entry['client_name']+' · '+entry['site_name']+' · '+entry['state']),p('Service date: '+entry['collection_date']),
-        p('Reported net: '+str(Decimal(entry['net_g'])/1000)+' kg · '+entry['weight_basis']),
+        p(('Weighed net: ' if dropoff else 'Reported net: ')+str(Decimal(entry['net_g'])/1000)+' kg · '+entry['weight_basis']),
         p('Reference: '+entry['reference']+' · '+entry['packaging']),p(entry['source_note']),Spacer(1,12)]
     for line in conn.execute('SELECT * FROM bf_manual_collection_weights WHERE collection_id=? ORDER BY line_no',(mid,)):
         story.append(p(f"Item {line['line_no']}: {line['material_name']} · {Decimal(line['net_g'])/1000} kg"))
     story.extend([Spacer(1,12),p('Office signed by '+entry['signed_name']+' at '+entry['signed_at']),
-        p('Reported weight basis retained. Office sign-off is not a client signature or independent scale verification.')])
+        p('Warehouse weigh-in confirmed by the office. No client signature recorded.' if dropoff else 'Reported weight basis retained. Office sign-off is not a client signature or independent scale verification.')])
     SimpleDocTemplate(output).build(story)
     return output.getvalue()
 
@@ -233,7 +243,7 @@ def register(app,db,access,render,now,actor):
                 from binflow_auto_invoices import reconcile
                 reconcile(db(),now(),pods_only=True)
             db().commit()
-            flash('Manual POD signed off. Invoice draft refreshed for review.' if action=='sign' else 'Material classifications saved.','success')
+            flash('POD signed off. Invoice draft refreshed for review.' if action=='sign' else 'Material classifications saved.','success')
         except ValueError as exc:
             db().rollback()
             flash(str(exc),'error')
