@@ -1,0 +1,8 @@
+{% for slot in (rigid_blocks|default({})).get(rigid_day,[]) %}
+<a class="rigid-block{{ ' rigid-overlap' if slot.overlap }}" href="{{ url_for('bf_interstate_calendar' if rigid_collections else 'bf_collection_calendar',state=slot.region,date=rigid_day,view='week') }}">
+  <strong>{{ slot.region }} · {{ 'Conflict' if slot.overlap else ('Scheduled' if slot.hours else 'Check timing') }}</strong>
+  <span>{{ slot.hours or 'Time not set' }}</span>
+  <span>{{ slot.detail }}</span>
+  {% if slot.pending %}<span>Planned</span>{% endif %}
+</a>
+{% endfor %}
