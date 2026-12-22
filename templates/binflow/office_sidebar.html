@@ -1,7 +1,7 @@
 {% set active_key = category if section == 'suppliers' else section %}
 {% set search_words = {
   'overview':'dashboard national home overview', 'requests':'bin pickup collection requests awaiting confirmation',
-  'collection_calendar':'jobs pickups schedule dates calendar', 'interstate':'interstate transport freight bookings calendar loads',
+  'collection_calendar':'jobs pickups schedule dates calendar', 'interstate':'local transfers all transfers interstate transport freight bookings calendar loads',
   'warehouse':'depot storage stock weigh weigh-in', 'warehouse_messages':'messages communications chat depot',
   'bales':'bales stock textiles', 'pods':'proof of delivery signed docket documents pod pods',
   'profiles':'customer client profiles contacts sites address', 'site_approvals':'client site approvals confirmation',
@@ -33,7 +33,7 @@
       <h2 id="bf-menu-operations">Operations</h2>
       {{ menu_link('requests', 'Bin Collection Requests', 'bf_collection_requests', 'requests') }}
       {{ menu_link('collection_calendar', 'Collection Calendar', 'bf_collection_calendar', 'calendar', view='week') }}
-      {{ menu_link('interstate', 'All Transfers', 'bf_interstate_calendar', 'truck') }}
+      {{ menu_link('interstate', 'Local/Interstate Transfers', 'bf_interstate_calendar', 'truck') }}
       {{ menu_link('warehouse', 'Warehouse', 'bf_warehouse', 'warehouse') }}
       {% if warehouse_queue() is not none %}{{ menu_link('warehouse_messages', 'Warehouse messages', 'bf_warehouse_messages', 'requests') }}{% endif %}
       {{ menu_link('bales', 'Bales', 'bf_bales', 'warehouse') }}
