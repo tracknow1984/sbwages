@@ -23,6 +23,16 @@ POD_TOTALS_SQL = '''CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_
     ELSE (SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') END AS net'''
 
 
+def pod_totals(jobs, include_value=False):
+    """Totals over the complete filtered set, never the paginated rows."""
+    values = [pickup_cents(j) for j in jobs] if include_value else []
+    priced = [v for v in values if v is not None]
+    recorded = [j['net'] for j in jobs if j['net'] is not None]
+    return dict(count=len(jobs), signed=sum(bool(j['pod_signed_at']) for j in jobs),
+                net=sum(recorded) if recorded else None,
+                pickup_value=sum(priced) if priced else None)
+
+
 def send_smtp(config, msg):
     cls = smtplib.SMTP_SSL if config['SMTP_SSL'] else smtplib.SMTP
     with cls(config['SMTP_HOST'], config['SMTP_PORT'], timeout=15) as smtp:
@@ -227,6 +237,10 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         # Keep the two types distinct; newest dates first within each type.
         jobs.sort(key=lambda j:(j['scheduled_date'],j['id']), reverse=True)
         jobs.sort(key=lambda j:('rollout','collection','other').index(j['pod_type']))
+        show_value = is_office(g.user) and not getattr(g,'bf_demo_token',None)
+        filtered_totals = pod_totals(jobs, show_value)
+        group_totals = {kind:pod_totals([j for j in jobs if j['pod_type']==kind],show_value)
+                        for kind in ('rollout','collection','other')}
         total = len(jobs)
         page_size = 25
         pages = max(1,(total+page_size-1)//page_size)
@@ -239,6 +253,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             progress = warehouse_progress(db(), g.user, now(), run_date)
         return render('daily_pods', period=reports.period_view(run_date,request.args.get('period','day')),progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
                       total=total,page=page,pages=pages,page_size=page_size,type_counts=type_counts,
+                      filtered_totals=filtered_totals,group_totals=group_totals,
                       open_count=open_count,total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
 
     @app.post('/binflow/pods/export')

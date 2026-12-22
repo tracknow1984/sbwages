@@ -42,6 +42,14 @@ class DailyPODTests(unittest.TestCase):
         with client.session_transaction() as s:s['bf_client_uid']=1;s['bf_client_version']=1
         return client
 
+    def test_pod_totals_include_all_filtered_rows(self):
+        from binflow_pods import pod_totals
+        rows=[dict(net=10000,collection_bins=1,pod_signed_at='signed',rate_units=16000) for _ in range(30)]
+        rows.append(dict(net=None,collection_bins=1,pod_signed_at=None,rate_units=16000))
+        self.assertEqual(pod_totals(rows,True),dict(count=31,signed=30,net=300000,pickup_value=48000))
+        self.assertIsNone(pod_totals(rows,False)['pickup_value'])
+        self.assertIsNone(pod_totals([])['net'])
+
     def test_daily_pods_month_search_and_export(self):
         self.initial_delivery()
         self.job(collect=(1,))
@@ -52,6 +60,7 @@ class DailyPODTests(unittest.TestCase):
         self.assertIn('BF-000002',page.text)
         self.assertNotIn('BF-000001',page.text)
         self.assertIn('Showing 1–1 of 1 PODs',page.text)
+        self.assertIn('All matching collections (all pages)',page.text)
         report=self.client.get('/binflow/pods/export.csv?period=month&month=2026-10&q=BF-000002')
         self.assertEqual(report.status_code,200)
         self.assertIn('BF-000002',report.text)

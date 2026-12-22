@@ -3,7 +3,7 @@
 {% block subtitle %}{{ period.label }} · {{ total }} matching PODs{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-pod-stock.css') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='2') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='3') }}">
 <script src="{{ url_for('static',filename='binflow-docket-preview.js') }}" defer></script>
 <script src="{{ url_for('static',filename='binflow-daily-pods.js',v='2') }}" defer></script>
 {% set kind_selected=request.args.get('pod_type','all') %}
@@ -82,6 +82,13 @@
         {% if state_jobs %}<section class="pod-results-group"><h3>{{ heading }} <span>{{ type_counts[kind] }} matching</span></h3>{% include 'binflow/pod_list_table.html' %}</section>{% endif %}
       {% endfor %}
     {% else %}<div class="pod-empty"><strong>No matching PODs</strong><p>Try another date, month, state or search term.</p></div>{% endif %}
+    {% if not jobs or (kind_selected=='all' and (group_totals.values()|selectattr('count')|list|length)>1) %}
+    <div class="pod-grand-total" aria-label="Total of all filtered PODs">
+      <strong>Total · all matching PODs (all pages)</strong><span>{{ filtered_totals.count }} PODs · {{ filtered_totals.signed }} signed</span>
+      <span>Recorded net: <b>{{ (filtered_totals.net|bfkg ~ ' kg') if filtered_totals.net is not none else '—' }}</b></span>
+      {% if binflow_office and not driver_demo %}<span>Signed value ex GST: <b>{{ filtered_totals.pickup_value|money if filtered_totals.pickup_value is not none else '—' }}</b></span>{% endif %}
+    </div>
+    {% endif %}
     {% if pages>1 %}<nav class="pod-pagination pod-bottom" aria-label="Results pages">
       {% if page>1 %}<a href="{{ url_for('bf_daily_pods',view=view,page=page-1,**pod_filters) }}">‹ Previous page</a>{% endif %}
       <span>Page {{ page }} of {{ pages }}</span>

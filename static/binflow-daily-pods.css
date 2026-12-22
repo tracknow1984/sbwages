@@ -71,3 +71,16 @@
  .bf .pod-period-nav{width:100%;justify-content:space-between}
  .bf .pod-compact-table .bf-pod-actions .pod-tool-icon{min-width:44px;width:44px;height:44px;min-height:44px}
 }
+
+/* Period totals stay with the results, rather than counting just the visible page. */
+.bf .pod-compact-table tfoot .pod-total-row>*{background:#edf4fa;color:#173d5e;font-weight:700;border-top:2px solid #9eb9d1;padding:10px 9px}
+.bf .pod-total-row th small{display:block;font-size:10px;font-weight:500;margin-top:3px}
+.bf .pod-grand-total{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:11px 12px;background:#e3eef8;color:#173d5e;border-top:2px solid #9eb9d1;font-size:12px}
+.bf .pod-grand-total strong{flex:1 1 180px}
+@media(max-width:900px){
+ .bf .pod-compact-table tfoot{display:block;width:100%}
+ .bf .pod-compact-table tfoot .pod-total-row{background:#edf4fa;border-top:2px solid #9eb9d1}
+ .bf .pod-compact-table tfoot .pod-total-row>*{padding:2px 0;border:0}
+ .bf .pod-total-row th{display:block;grid-column:1/-1;text-align:left}
+ .bf .pod-compact-table .pod-total-spacer{display:none}
+}
