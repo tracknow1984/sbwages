@@ -288,14 +288,19 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         page=min(pages,max(1,request.args.get('page',1,type=int)))
         rows=conn.execute(f"""SELECT k.id,i.id AS saved_id,d.id AS auto_id,i.invoice_number,i.reference,
             i.mode,i.status,i.xero_status,d.state,d.issue,({auto.INVOICED_SQL}) AS invoiced,
-            COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client) AS client,
+            CASE WHEN COALESCE(c.name,d.kind)='POD Collections'
+                AND COALESCE(i.portal_account_id,d.account_id)=?
+                AND (i.id IS NULL OR lower(trim(COALESCE(json_extract(i.snapshot_json,'$.contact.name'),'')))
+                    IN ('','client','blocktexx','blocktexx pty ltd'))
+                THEN 'BLOCKTEXX'
+                ELSE COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client) END AS client,
             COALESCE(c.name,d.kind) AS kind,COALESCE(i.period_start,d.start) AS start,
             COALESCE(i.period_end,d.end) AS end,{invoice_reports.INVOICE_DATE} AS date,
             COALESCE(json_extract(i.snapshot_json,'$.subtotal')+json_extract(i.snapshot_json,'$.gst'),
                 (SELECT SUM(json_extract(x.value,'$.net')+json_extract(x.value,'$.tax'))
                  FROM json_each(d.lines) x),0) AS total
             {source}{where} ORDER BY {invoice_reports.INVOICE_DATE} DESC,COALESCE(i.created_at,d.end) DESC,k.id DESC LIMIT ? OFFSET ?""",
-            (*args,per_page,(page-1)*per_page)).fetchall()
+            (profiles.sole_payer(conn),*args,per_page,(page-1)*per_page)).fetchall()
         supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
         return render('invoices_admin',section='invoices',supporting=supporting,categories=categories(conn),
                       rows=rows,count=count,page=page,pages=pages,per_page=per_page,category=category,
