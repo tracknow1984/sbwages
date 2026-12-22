@@ -64,9 +64,9 @@ def local_preview(invoice):
     return output.getvalue()
 
 
-def combined_pdf(app,conn,invoice):
+def combined_pdf(app,conn,invoice,*,invoice_only=False):
     from binflow_invoices import pdf_bytes
-    pods=linked_pods(conn,invoice)
+    pods={} if invoice_only else linked_pods(conn,invoice)
     item=invoice['item']
     if item and item['status']=='created' and item['invoice_id']:
         contact=json.loads(item['snapshot_json']).get('contact',{}).get('id')
@@ -81,6 +81,8 @@ def combined_pdf(app,conn,invoice):
         raise ValueError('Resolve the invoice’s Xero status before downloading a PDF.')
     else:
         source=local_preview(invoice)
+    if invoice_only:
+        return source
     docs=invoice_pods.documents(conn,[invoice['id']]).get(invoice['id'],[]) if item else []
     job_ids=dict.fromkeys([*pods,*(p['id'] for p in docs if p['kind']=='job')])
     def attachments():
@@ -119,6 +121,10 @@ def register(app,db,require):
     def bf_invoice_document(identifier):
         invoice=invoice_data(db(),identifier)
         try:
+            if request.args.get('preview')=='1':
+                source=combined_pdf(app,db(),invoice,invoice_only=True)
+                return send_file(io.BytesIO(source),mimetype='application/pdf',
+                                 as_attachment=False,download_name=filename(invoice))
             return reports.download(io.BytesIO(combined_pdf(app,db(),invoice)),'application/pdf',filename(invoice))
         except (ValueError,xero.XeroError) as exc: abort(409,str(exc))
 
