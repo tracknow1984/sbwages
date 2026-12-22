@@ -9,21 +9,32 @@
 .invoice-toolbar small {display:block; color:var(--bf-muted); font-size:11px;}
 .invoice-toolbar form {margin:0;}
 .invoice-toolbar [data-selection-count] {font-size:11px; color:var(--bf-muted);}
-.bf-invoice-register .invoice-panel {margin-bottom:10px; overflow:visible;}
+.bf-invoice-register .invoice-panel {margin-bottom:10px; overflow-x:auto;}
 .bf-invoice-register .invoice-table {width:100%; table-layout:fixed; white-space:normal;}
 .bf-invoice-register .invoice-table th,.bf-invoice-register .invoice-table td {padding:8px; overflow-wrap:anywhere; line-height:1.35;}
 .bf-invoice-register .invoice-table th {font-size:10px; padding-top:10px; padding-bottom:10px;}
 .bf-invoice-register .invoice-table td {font-size:12px;}
 .bf-invoice-register .invoice-table strong {font-size:12px;}
 .invoice-table .invoice-select {width:4%;}
-.invoice-table .invoice-client {width:26%;}
-.invoice-table .invoice-category {width:11%;}
-.invoice-table .invoice-period {width:13%;}
-.invoice-table .invoice-total {width:12%;}
-.invoice-table .invoice-stage {width:15%;}
-.invoice-table .invoice-pods {width:19%;}
+.invoice-table .invoice-client {width:14%;}
+.invoice-table .invoice-number {width:10%;}
+.invoice-table .invoice-category {width:10%;}
+.invoice-table .invoice-period {width:11%;}
+.invoice-table .invoice-total {width:10%;}
+.invoice-table .invoice-stage {width:10%;}
+.invoice-table .invoice-view {width:11%;}
+.invoice-table .invoice-download {width:11%;}
+.invoice-table .invoice-pods {width:9%;}
+.bf-invoice-register .invoice-table td {vertical-align:middle;}
+.bf-invoice-register .invoice-table button[popovertarget] {white-space:normal;line-height:1.25;padding:6px;max-width:100%;}
+.bf-invoice-register .invoice-table td[data-label="Incl. GST"] {font-variant-numeric:tabular-nums;}
+@media(min-width:701px) {
+  .bf-invoice-register .invoice-table {min-width:890px;}
+  .bf-invoice-register .invoice-table :is(th,td) {padding-inline:5px;}
+  .bf-invoice-register .invoice-table :is(.invoice-total,td[data-label="Incl. GST"]) {text-align:right;padding-right:10px;}
+  .bf-invoice-register .invoice-table :is(.invoice-view,td[data-label="Quick view"]) {text-align:center;}
+}
 .bf-invoice-register input[type=checkbox] {width:16px; height:16px; min-height:0; margin:0; padding:0;}
-.invoice-links {display:flex; flex-wrap:wrap; gap:3px 10px; margin-top:4px; font-size:11px;}
 .invoice-more-pods {font-size:11px; margin-top:4px;}
 .invoice-more-pods summary {cursor:pointer; color:var(--bf-blue);}
 .invoice-more-pods div {margin-top:6px;}
@@ -37,7 +48,7 @@
   .bf-invoice-register .invoice-table tr {padding:10px; border-bottom:1px solid var(--bf-line);}
   .bf-invoice-register .invoice-table td {display:grid; grid-template-columns:100px minmax(0,1fr); gap:8px; padding:5px; border:0;}
   .bf-invoice-register .invoice-table td:before {content:attr(data-label); font-weight:600; color:var(--bf-muted);}
-  .bf-invoice-register .invoice-table td>small,.bf-invoice-register .invoice-table td>.invoice-links,.bf-invoice-register .invoice-table td>.invoice-more-pods {grid-column:2;}
+  .bf-invoice-register .invoice-table td>small,.bf-invoice-register .invoice-table td>.invoice-more-pods {grid-column:2;}
   .bf-invoice-register .invoice-table td[colspan] {display:block;}
   .invoice-toolbar {align-items:start;}
   .invoice-pagination>div {gap:8px;}
