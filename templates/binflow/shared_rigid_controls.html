@@ -1,0 +1,18 @@
+{% if rigid_regions is defined %}
+<link rel="stylesheet" href="{{ url_for('static',filename='shared-rigid.css') }}">
+<details class="bf-panel bf-pad rigid-settings">
+  <summary>Shared rigid truck · {{ rigid_regions|join(', ') or 'Off' }}</summary>
+  <p>One shared rigid per enabled state. Only scheduled times are checked. A bin arrival during a confirmed local rigid booking or at its pickup time is blocked. Missing times are shown for review. Select an entry to open the other calendar.</p>
+  {% if rigid_collections %}
+  {% if current_user.role=='admin' %}
+  <form method="post" action="{{ url_for('bf_shared_rigid') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="day" value="{{ chosen.isoformat() }}">
+    <input type="hidden" name="action" value="region">
+    <label>Change state sharing<select name="region">{% for region in states %}<option value="{{ region }}" {{ 'selected' if selected==region }}>{{ region }} · {{ 'On' if region in rigid_regions else 'Off' }}</option>{% endfor %}</select></label>
+    <label>Sharing<select required name="enable"><option value="">Choose</option><option value="1">Enable</option><option value="0">Disable</option></select></label>
+    <button type="submit" class="secondary">Apply to state</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</details>
+{% endif %}
