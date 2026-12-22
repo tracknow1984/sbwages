@@ -15,7 +15,8 @@
   <button class="primary">Apply</button>
 </form>
 <div class="invoice-toolbar">
-  <div><strong>{{ count }} {{ 'invoice' if count==1 else 'invoices' }} &amp; drafts</strong><small>{{ period.label }} · Yellow = confirmed in Xero</small></div>
+  <div><strong>{{ count }} {{ 'invoice' if count==1 else 'invoices' }} &amp; drafts</strong><small>{{ period.label }} · Yellow = confirmed in Xero</small>
+    <small role="status" data-xero-sync="{{ url_for('bf_invoice_status_check') }}" data-revision="{{ sync.revision }}">{{ sync.message }}</small></div>
   <form id="report-downloads" action="{{ url_for('bf_invoice_batch') }}" method="post" class="bf-actions">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ period.first }}"><input type="hidden" name="period" value="month">
     <span data-selection-count role="status" aria-live="polite"></span>
@@ -36,7 +37,7 @@
   <td data-label="Category">{{ r.kind }}</td>
   <td data-label="Period">{{ r.start|display_date }}{% if r.start!=r.end %}<small>to {{ r.end|display_date }}</small>{% endif %}</td>
   <td data-label="Incl. GST">{{ 'Pricing incomplete' if r.issue and not r.saved_id else r.total|money }}</td>
-  <td data-label="Status">{% if r.saved_id %}{{ 'Unsent · BinFlow only' if r.status=='preview' else 'Check Xero result' if r.status in ('sending','uncertain') else (r.xero_status or r.status)|capitalize }}{% else %}{{ 'Needs setup · Unsent' if r.issue else 'Unsent · BinFlow only' if r.kind=='Transport' else 'Fortnight open' if r.end>=today else 'Ready for review' }}{% endif %}</td>
+  <td data-label="Status">{% if r.sync_problem %}<strong>Check Xero · Last saved </strong>{% endif %}{% if r.saved_id %}{{ 'Unsent · BinFlow only' if r.status=='preview' else 'Check Xero result' if r.status in ('sending','uncertain') else (r.xero_status or r.status)|capitalize }}{% else %}{{ 'Needs setup · Unsent' if r.issue else 'Unsent · BinFlow only' if r.kind=='Transport' else 'Fortnight open' if r.end>=today else 'Ready for review' }}{% endif %}</td>
   <td data-label="Quick view" data-record-text>
     {% set preview_label = 'Quick view draft' if not r.saved_id or r.status=='preview' or r.xero_status in ('DRAFT','SUBMITTED') else 'Quick view invoice' %}
     <button type="button" class="secondary compact" popovertarget="invoice-view-{{ loop.index }}">{{ preview_label }}</button>
@@ -83,6 +84,6 @@
   {% if excluded %}<small>{{ excluded }} excluded from totals (test, cancelled, voided, incomplete or unconfirmed).</small>{% endif %}
 </section>
 </div>
-<script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>
+<script defer src="{{ url_for('static',filename='binflow-report-select.js',v='xero-status-1') }}"></script>
 {% include 'document_quick_view.html' %}
 {% endblock %}
