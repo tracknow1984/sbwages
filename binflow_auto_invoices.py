@@ -4,10 +4,12 @@ import io
 import json
 import sqlite3
 import threading
+import time
+from urllib.parse import urlencode
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from flask import abort, flash, redirect, request, send_file, url_for
@@ -52,6 +54,10 @@ def migrate(conn):
         CREATE UNIQUE INDEX IF NOT EXISTS bf_auto_open ON bf_auto_drafts(group_key) WHERE state='open';
         CREATE TABLE IF NOT EXISTS bf_auto_claims (
             source TEXT PRIMARY KEY, draft_id TEXT NOT NULL REFERENCES bf_auto_drafts(id));
+        CREATE TABLE IF NOT EXISTS bf_xero_status_clock (
+            tenant TEXT PRIMARY KEY, stamp TEXT NOT NULL, message TEXT NOT NULL, revision TEXT NOT NULL, until_s INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS bf_xero_draft_checks (
+            local_id TEXT PRIMARY KEY, checked TEXT NOT NULL, problem INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS bf_auto_billing_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_run TEXT NOT NULL);
     """)
     profiles.migrate(conn)
@@ -235,6 +241,90 @@ def pod_billing(conn, job_id, stamp):
     line = json.loads(draft['pod_line'])
     lines = json.loads(draft['lines'])
     return dict(draft=draft,line=line,lines=lines,total=sum(x['net']+x['tax'] for x in lines))
+
+
+def status_note(conn, stamp):
+    cfg=xero.config(conn)
+    if not cfg['tenant_id'] or not cfg['token_cipher']:
+        return dict(revision='',message='Xero disconnected · Showing saved statuses')
+    row=conn.execute('SELECT * FROM bf_xero_status_clock WHERE tenant=?',(cfg['tenant_id'],)).fetchone()
+    if not row:
+        return dict(revision='',message='Xero · Waiting for first draft check')
+    message=row['message']
+    if stamp and (datetime.fromisoformat(stamp)-datetime.fromisoformat(row['stamp'])).total_seconds()>660:
+        message='Xero check overdue · Showing saved statuses'
+    return dict(revision=row['revision'],message=message+' · '+row['stamp'][11:16]+' AEST')
+
+
+def sync_drafts(app,conn,now):
+    """Read one rotating batch per tick. Never post, approve or send an invoice."""
+    cfg=xero.config(conn)
+    tenant=cfg['tenant_id']
+    if not tenant or not cfg['token_cipher']:
+        return
+    stamp=now()
+    with conn:
+        claim=conn.execute("""INSERT INTO bf_xero_status_clock(tenant,stamp,message,revision,until_s)
+            VALUES(?,?,'Checking Xero drafts','',?)
+            ON CONFLICT(tenant) DO UPDATE SET until_s=excluded.until_s
+            WHERE until_s<=?""",(tenant,stamp,int(time.time())+295,int(time.time())))
+        if not claim.rowcount:
+            return
+    batch=conn.execute("""SELECT i.id,i.invoice_id,i.xero_status,i.payload_json,i.snapshot_json,q.problem
+        FROM bf_rental_invoices i LEFT JOIN bf_xero_draft_checks q ON q.local_id=i.id
+        WHERE i.tenant_id=? AND i.mode='actual' AND i.status='created'
+        AND i.xero_status IN ('DRAFT','SUBMITTED') AND i.invoice_id!=''
+        ORDER BY COALESCE(q.checked,''),i.id LIMIT 40""",(tenant,)).fetchall()
+    try:
+        docs={}
+        if batch:
+            ids=','.join(xero.uuid_text(i['invoice_id']) for i in batch)
+            result=xero.api(app,conn,'Invoices?'+urlencode(dict(IDs=ids,page=1)),tenant_id=tenant)
+            docs={str(d.get('InvoiceID','')).lower():d for d in xero.records(result,'Invoices')}
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if xero.config(conn)['tenant_id']!=tenant:
+                return
+            changed=0
+            flags_changed=False
+            for item in batch:
+                doc=docs.get(item['invoice_id'].lower(),{})
+                status=doc.get('Status')
+                try:
+                    payload=json.loads(item['payload_json'])['Invoices'][0]
+                    snap=json.loads(item['snapshot_json'])
+                    matches=(doc.get('Type')=='ACCREC' and not doc.get('HasErrors')
+                        and status in ('DRAFT','SUBMITTED','AUTHORISED','PAID','VOIDED','DELETED')
+                        and doc.get('CurrencyCode')=='AUD'
+                        and doc['Contact']['ContactID']==payload['Contact']['ContactID']
+                        and doc.get('Reference','')==payload.get('Reference','')
+                        and Decimal(str(doc['Total']))*100==snap['subtotal']+snap['gst'])
+                except (ValueError,KeyError,IndexError,TypeError,InvalidOperation):
+                    matches=False
+                flags_changed |= bool(item['problem']) != (not matches)
+                conn.execute('INSERT OR REPLACE INTO bf_xero_draft_checks VALUES(?,?,?)',
+                             (item['id'],stamp,int(not matches)))
+                if not matches or status==item['xero_status']:
+                    continue
+                updated=conn.execute("""UPDATE bf_rental_invoices SET xero_status=?,
+                    invoice_number=COALESCE(NULLIF(?,''),invoice_number)
+                    WHERE id=? AND tenant_id=? AND invoice_id=? AND status='created'
+                    AND mode='actual' AND xero_status=? AND payload_json=? AND snapshot_json=?""",
+                    (status,doc.get('InvoiceNumber'),item['id'],tenant,item['invoice_id'],
+                     item['xero_status'],item['payload_json'],item['snapshot_json']))
+                if updated.rowcount:
+                    changed+=1
+                    if status in ('AUTHORISED','PAID'):
+                        conn.execute("UPDATE bf_auto_drafts SET state='approved' WHERE id=? AND state='drafted'",(item['id'],))
+            message=f'Xero · {len(batch)} drafts checked · {changed} status changes' if batch else 'Xero · No linked drafts pending'
+            conn.execute('UPDATE bf_xero_status_clock SET stamp=?,message=?,revision=CASE WHEN ? THEN ? ELSE revision END WHERE tenant=?',
+                         (now(),message,int(bool(changed or flags_changed)),str(uuid4()),tenant))
+        app.logger.info('BinFlow Xero draft check: checked=%d changed=%d',len(batch),changed)
+    except Exception:
+        conn.rollback()
+        with conn:
+            conn.execute("UPDATE bf_xero_status_clock SET stamp=?,message='Xero check failed · Retrying in 5 min' WHERE tenant=?",(now(),tenant))
+        raise
 
 
 def refresh(conn, stamp, always=False):
@@ -702,6 +792,11 @@ def register(app,db,require,render,now,actor):
                         refresh(db(),now())
                 except Exception:
                     app.logger.exception('Automatic invoice draft refresh failed')
+                try:
+                    with app.app_context():
+                        sync_drafts(app,db(),now)
+                except Exception as exc:
+                    app.logger.warning('Xero draft check failed (%s)',type(exc).__name__)
                 pause.wait(300)
         threading.Thread(target=observe,name='binflow-billing',daemon=True).start()
 
