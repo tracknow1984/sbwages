@@ -1,6 +1,6 @@
 {% extends 'binflow/layout.html' %}{% from 'binflow/icons.html' import icon %}
 {% block title %}Daily PODs{% endblock %}
-{% block subtitle %}{{ period.label }} · {{ total }} QR PODs{% if manual_records|default([]) %} · {{ manual_records|length }} manual loads{% endif %}{% endblock %}
+{% block subtitle %}{{ period.label }} · {{ total }} QR PODs{% if manual_records|default([]) %} · {{ manual_records|length }} warehouse / manual loads{% endif %}{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-pod-stock.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='3') }}">
@@ -43,7 +43,7 @@
     <div><span>QR completed</span><strong class="pod-good">{{ closed }}</strong></div>
     <div><span>QR awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
     <div><span>QR recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
-  {% if manual_records|default([]) %}<div><span>Manual loads · {{ manual_summary.signed_count }} signed</span><strong>{{ manual_summary.count }}</strong></div><div><span>Manual reported net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
+  {% if manual_records|default([]) %}<div><span>Warehouse / manual · {{ manual_summary.signed_count }} signed</span><strong>{{ manual_summary.count }}</strong></div><div><span>Manual reported net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
   </div>
   <div class="pod-toolrow">
     <nav class="pod-type-tabs" aria-label="POD types">
@@ -83,7 +83,7 @@
         {% set state_jobs=jobs|selectattr('pod_type','equalto',kind)|list %}
         {% if state_jobs %}<section class="pod-results-group"><h3>{{ heading }} <span>{{ type_counts[kind] }} matching</span></h3>{% include 'binflow/pod_list_table.html' %}</section>{% endif %}
       {% endfor %}
-    {% else %}<div class="pod-empty"><strong>No matching QR PODs</strong><p>{% if manual_records|default([]) %}See the manual collection records below.{% else %}Try another date, month, state or search term.{% endif %}</p></div>{% endif %}
+    {% else %}<div class="pod-empty"><strong>No matching QR PODs</strong><p>{% if manual_records|default([]) %}See the warehouse and manual records below.{% else %}Try another date, month, state or search term.{% endif %}</p></div>{% endif %}
     {% if not jobs or (kind_selected=='all' and (group_totals.values()|selectattr('count')|list|length)>1) %}
     <div class="pod-grand-total" aria-label="Total of all filtered PODs">
       <strong>Total · all matching QR PODs (all pages)</strong><span>{{ filtered_totals.count }} PODs · {{ filtered_totals.signed }} signed</span>
