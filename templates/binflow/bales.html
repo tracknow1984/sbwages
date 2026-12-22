@@ -9,11 +9,31 @@
 </tbody></table></div>{% else %}<p>Weigh the returned bins and sign their collection POD to release them for baling.</p>{% endif %}</details>
 <section class="bf-panel bf-pad"><div class="bf-toolbar"><h2>Warehouse bale register <small>· {{ bales|length }}</small></h2><a class="button primary" href="{{ url_for('bf_bale_new',warehouse=selected) }}">Create bale</a></div>
 <div class="bf-table-wrap"><table class="bf-plan-table"><thead><tr><th>Bale ID</th><th>Warehouse</th><th>Material</th><th>Net weight</th><th>Status</th><th>Created</th></tr></thead><tbody>
-{% for b in bales %}<tr><td data-label="Bale ID"><a href="{{ url_for('bf_bale',bid=b.id) }}"><strong>{{ b.code }}</strong></a></td>
+{% for b in bales %}<tr><td data-label="Bale ID"><a href="{{ url_for('bf_bale',bid=b.id) }}" data-bale-preview="bale-preview-{{ b.id }}" aria-haspopup="dialog" aria-controls="bale-preview-{{ b.id }}"><strong>{{ b.code }}</strong></a></td>
 <td data-label="Warehouse">{{ b.warehouse }} · {{ b.state }}</td><td data-label="Material">{{ b.material_name }}</td><td data-label="Net weight">{{ b.net_g|bfkg }} kg</td>
 <td data-label="Status">{{ {'stored':'In stock','loading':'Loading','received':'Received'}[b.status] }}</td><td data-label="Created">{{ b.created_at|display_date }}</td></tr>
 {% else %}<tr><td colspan="6">No bales on site in the selected warehouses.</td></tr>{% endfor %}
-</tbody></table></div></section>
+</tbody></table></div>
+{% for b in bales %}
+<dialog id="bale-preview-{{ b.id }}" class="bf-bale-preview no-print" aria-labelledby="bale-preview-title-{{ b.id }}">
+  <header class="bf-bale-preview-head">
+    <div><span class="bf-kicker">Bale quick view</span><h2 id="bale-preview-title-{{ b.id }}">{{ b.code }}</h2></div>
+    <form method="dialog"><button type="submit" class="secondary" aria-label="Close bale quick view" autofocus>Close</button></form>
+  </header>
+  <div class="bf-bale-preview-weight"><strong>{{ b.net_g|bfkg }} kg</strong><span>Net weight</span><span class="bf-badge">{{ {'stored':'In stock','loading':'Loading','received':'Received'}[b.status] }}</span></div>
+  <dl class="bf-bale-preview-details">
+    <div><dt>Material</dt><dd>{{ b.material_name }}</dd></div>
+    <div><dt>Warehouse</dt><dd>{{ b.warehouse }} · {{ b.state }}</dd></div>
+    <div><dt>Created</dt><dd>{{ b.created_at|display_datetime }}</dd></div>
+    <div><dt>Created by</dt><dd>{{ b.created_by or '—' }}</dd></div>
+    <div><dt>Source bins</dt><dd>{{ b.source_bins }}</dd></div>
+    <div><dt>Drop-off sources</dt><dd>{{ b.receipt_sources }}</dd></div>
+  </dl>
+  <div class="bf-bale-preview-actions"><a class="button primary" href="{{ url_for('bf_bale',bid=b.id) }}">Open full bale</a><a class="button secondary" href="{{ url_for('bf_bale_label',bid=b.id) }}">Print bale label</a></div>
+</dialog>
+{% endfor %}
+<script defer src="{{ url_for('static',filename='binflow-bale-preview.js') }}"></script>
+</section>
 <div class="bf-bale-cards">{% for state,total in totals.items() %}<section class="bf-panel bf-pad"><span class="bf-kicker">{{ state }}</span><h2>{{ total.count }} bales</h2><strong>{{ total.grams|bfkg }} kg on site</strong></section>{% endfor %}</div>
 <div class="bf-bale-cards">{% for c in cards %}<section class="bf-panel bf-pad"><span class="bf-kicker">{{ c.warehouse.state }}</span><h2>{{ c.warehouse.name }}</h2><div class="bf-bale-numbers"><strong>{{ c.stock.count }} <small>bales</small></strong><strong>{{ c.stock.grams|bfkg }} <small>kg on site</small></strong></div><p class="bf-muted">{{ c.stock.available }} available to load · {{ c.stock.available_g|bfkg }} kg</p>{% if c.config %}{% if c.config.max_bales %}<label>Bale capacity {{ c.stock.count }} / {{ c.config.max_bales }}<progress value="{{ c.stock.count }}" max="{{ c.config.max_bales }}"></progress></label>{% endif %}{% if c.config.max_g %}<p>Site weight limit: {{ c.config.max_g|bfkg }} kg{% if c.stock.grams>=c.config.max_g %} · <strong>Limit reached</strong>{% endif %}</p>{% endif %}{% if c.config.target_g %}<p>Interstate load target: {{ c.config.target_g|bfkg }} kg</p>{% endif %}{% else %}<p class="bf-muted">Capacity not configured yet.</p>{% endif %}{% if c.pickup %}<div class="bf-bale-alert"><strong>Pickup ready</strong><p>{{ c.pickup.reason }}</p><a class="button primary" href="{{ url_for('bf_bale_transfer_new',warehouse=c.warehouse.id) }}">Action pickup</a></div>{% endif %}<p><a href="{{ url_for('bf_bale_new',warehouse=c.warehouse.id) }}">Create bale here</a></p></section>{% else %}<p>No warehouses match your access or filters. Ask admin to set your MANAGER role, working state and warehouse.</p>{% endfor %}</div>
 {% if booked %}<section class="bf-panel bf-pad"><h2>Scheduled bale pickups</h2>{% for b in booked %}<p><a href="{{ url_for('bf_bale_transfer_new',booking=b.id) }}">{{ b.pickup_date|display_date }} · {{ b.client_name }} · {{ places[b.origin][0] }} → {{ places[b.destination][0] }}</a></p>{% endfor %}</section>{% endif %}

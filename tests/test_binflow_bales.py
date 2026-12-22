@@ -51,6 +51,19 @@ class BaleTests(unittest.TestCase):
             item=c.execute("INSERT INTO bf_job_bins(job_id,bin_id,direction,bin_code,size_name,tare_g,gross_g,net_g,weighed_at,active,material_id,material_name) VALUES(?,?,'collect',?,'1100 L',5000,?,?,'now',0,?,?)",(jid,bid,code,5000+net_g,net_g,mid,name)).lastrowid
         return code,item
 
+    def test_bale_register_quick_view(self):
+        self.prepare();self.create(kilograms='246')
+        response=self.client.get('/binflow/bales?warehouse=2')
+        self.assertEqual(response.status_code,200)
+        page=response.text
+        self.assertIn('data-bale-preview="bale-preview-1"',page)
+        self.assertIn('id="bale-preview-1"',page)
+        self.assertIn('246 kg',page)
+        self.assertIn('Source bins</dt><dd>1</dd>',page)
+        self.assertIn('Drop-off sources</dt><dd>0</dd>',page)
+        self.assertIn('href="/binflow/bales/1">Open full bale',page)
+        self.assertNotIn('id="bale-preview-1"',self.client.get('/binflow/bales?warehouse=1').text)
+
     def test_delete_from_warehouse_requires_reason_and_preserves_audit(self):
         self.prepare();self.create();self.settings(2,target_kg='200')
         path='/binflow/bales/1/delete'

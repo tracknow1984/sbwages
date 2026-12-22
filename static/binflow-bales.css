@@ -21,3 +21,21 @@
 .bf-stock-bin + .bf-stock-bin {border-top:1px solid #e1e8ed}
 .bf-stock-bin div {flex:1;min-width:0;overflow-wrap:anywhere}
 .bf-stock-bin small {display:block}
+
+/* Quick view stays above the stock register without changing its scroll position. */
+.bf-bale-preview{box-sizing:border-box;width:min(480px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;border:1px solid #d5e1e8;border-radius:14px;padding:22px;color:#17364e;background:#fff;box-shadow:0 16px 64px #152a4140}
+.bf-bale-preview:not([open]){display:none}
+.bf-bale-preview::backdrop{background:#12283a70}
+.bf-bale-preview-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.bf-bale-preview-head h2{margin:4px 0 14px;font-size:23px}
+.bf-bale-preview-head form{margin:0}
+.bf-bale-preview-weight{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:16px;border-radius:10px;background:#eef5f9}
+.bf-bale-preview-weight strong{font-size:30px;line-height:1.1}
+.bf-bale-preview-weight>span:not(.bf-badge){font-size:13px;color:#52687b}
+.bf-bale-preview-weight .bf-badge{margin-left:auto}
+.bf-bale-preview-details{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+.bf-bale-preview-details div{min-width:0;overflow-wrap:anywhere}
+.bf-bale-preview-details dt{font-size:12px;color:#52687b;font-weight:600}
+.bf-bale-preview-details dd{margin:4px 0 0;font-weight:600}
+.bf-bale-preview-actions{display:flex;flex-wrap:wrap;gap:10px}
+@media(max-width:480px){.bf-bale-preview{padding:16px}.bf-bale-preview-actions a{flex:1;text-align:center}}

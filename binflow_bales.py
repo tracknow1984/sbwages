@@ -271,7 +271,9 @@ def register(app,db,access,require,render,success,failure,now,actor):
         ready_bins=available_bins(ids)
         if ids:
             marks=','.join('?' for _ in ids)
-            rows=db().execute(f"""SELECT b.id,b.code,b.material_name,b.net_g,b.status,b.created_at,
+            rows=db().execute(f"""SELECT b.id,b.code,b.material_name,b.net_g,b.status,b.created_at,b.created_by,
+                (SELECT COUNT(*) FROM bf_bale_sources s WHERE s.bale_id=b.id) AS source_bins,
+                (SELECT COUNT(*) FROM bf_receipt_bale_sources a WHERE a.bale_id=b.id) AS receipt_sources,
                 l.name AS warehouse,l.state FROM bf_bales b JOIN bf_locations l ON l.id=b.warehouse_id
                 WHERE b.warehouse_id IN ({marks}) AND b.status IN ('stored','loading','received')
                 ORDER BY l.state,l.name,b.id DESC""",tuple(ids)).fetchall()
