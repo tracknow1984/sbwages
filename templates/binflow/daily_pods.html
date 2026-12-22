@@ -40,10 +40,10 @@
   </form>
   <div class="pod-metrics" aria-label="Matching POD summary">
     <div><span>QR PODs</span><strong>{{ total }}</strong></div>
-    <div><span>Completed</span><strong class="pod-good">{{ closed }}</strong></div>
-    <div><span>Awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
+    <div><span>QR completed</span><strong class="pod-good">{{ closed }}</strong></div>
+    <div><span>QR awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
     <div><span>QR recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
-  {% if manual_records|default([]) %}<div><span>Manual loads</span><strong>{{ manual_summary.count }}</strong></div><div><span>Manual reported net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
+  {% if manual_records|default([]) %}<div><span>Manual loads · {{ manual_summary.signed_count }} signed</span><strong>{{ manual_summary.count }}</strong></div><div><span>Manual reported net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
   </div>
   <div class="pod-toolrow">
     <nav class="pod-type-tabs" aria-label="POD types">

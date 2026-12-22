@@ -1,6 +1,7 @@
 """Manual collection records: reported material movements, never synthetic QR bins or signatures."""
 import csv
 import io
+import json
 import re
 import secrets
 from datetime import date
@@ -30,6 +31,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS bf_manual_active_reference ON bf_manual_collec
 
 def migrate(conn):
     conn.executescript(SCHEMA)
+    columns={r[1] for r in conn.execute('PRAGMA table_info(bf_manual_collections)')}
+    for name,definition in [('signed_at','TEXT'),('signed_by','INTEGER REFERENCES users(id)'),('signed_name','TEXT'),('version','INTEGER NOT NULL DEFAULT 0')]:
+        if name not in columns: conn.execute(f'ALTER TABLE bf_manual_collections ADD COLUMN {name} {definition}')
+    if 'material_name' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_manual_collection_weights)')}:
+        conn.execute("ALTER TABLE bf_manual_collection_weights ADD COLUMN material_name TEXT NOT NULL DEFAULT ''")
+    conn.execute('''CREATE TABLE IF NOT EXISTS bf_manual_collection_audit (
+        id INTEGER PRIMARY KEY, collection_id INTEGER NOT NULL REFERENCES bf_manual_collections(id),
+        action TEXT NOT NULL, actor_id INTEGER NOT NULL REFERENCES users(id), actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL, detail TEXT NOT NULL)''')
 
 def visible():
     return bool(g.get('user') and is_office(g.user) and not g.get('bf_demo_token') and not g.get('live_cycle'))
@@ -40,18 +50,21 @@ def admin():
 def code(row):
     return f"MC-{row['id']:06d}"
 
-def rows(conn, first, last, state='', query='', void=False):
+def rows(conn, first, last, state='', query='', void=False, sign_status='all'):
     result = conn.execute("""SELECT m.*, (SELECT COUNT(*) FROM bf_manual_collection_weights w
-        WHERE w.collection_id=m.id) AS item_count FROM bf_manual_collections m
+        WHERE w.collection_id=m.id) AS item_count,
+        (SELECT COUNT(*) FROM bf_manual_collection_weights w WHERE w.collection_id=m.id AND w.material_name!='') AS classified_count,
+        (SELECT GROUP_CONCAT(DISTINCT w.material_name) FROM bf_manual_collection_weights w WHERE w.collection_id=m.id AND w.material_name!='') AS classifications
+        FROM bf_manual_collections m
         WHERE collection_date BETWEEN ? AND ? AND (?='' OR state=?) AND
-        (void_at IS NOT NULL)=? ORDER BY collection_date DESC,id DESC""",
-        (first,last,state,state,int(void))).fetchall()
+        (void_at IS NOT NULL)=? AND (?='all' OR (?='signed' AND signed_at IS NOT NULL) OR (?='unfinished' AND signed_at IS NULL)) ORDER BY collection_date DESC,id DESC""",
+        (first,last,state,state,int(void),sign_status,sign_status,sign_status)).fetchall()
     terms=query.casefold().split()
     return [dict(r,code=code(r)) for r in result if all(t in
-        ' '.join(str(r[k] or '') for k in ('client_name','site_name','state','reference','material')).casefold()+' '+code(r).casefold() for t in terms)]
+        ' '.join(str(r[k] or '') for k in ('client_name','site_name','state','reference','material','classifications')).casefold()+' '+code(r).casefold() for t in terms)]
 
 def summary(records):
-    return dict(count=len(records), estimated=sum(r['net_g'] for r in records if r['weight_basis']=='estimated'),
+    return dict(count=len(records), signed_count=sum(bool(r['signed_at']) for r in records), estimated=sum(r['net_g'] for r in records if r['weight_basis']=='estimated'),
                 documented=sum(r['net_g'] for r in records if r['weight_basis']=='documented'))
 
 def weights(raw):
@@ -110,9 +123,42 @@ def save(conn, form, uid, actor, stamp):
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(f'{key}-{n}',site_id,day,site['state'],site['client_name'],site['name'],
             reference,material,packaging,basis,note,sum(values),uid,actor,stamp))
         lid=cur.lastrowid
-        conn.executemany('INSERT INTO bf_manual_collection_weights VALUES(?,?,?)',((lid,i,v) for i,v in enumerate(values,1)))
+        conn.executemany('INSERT INTO bf_manual_collection_weights(collection_id,line_no,net_g) VALUES(?,?,?)',((lid,i,v) for i,v in enumerate(values,1)))
         ids.append(lid)
     return ids
+
+def classify_and_sign(conn, mid, form, uid, actor, stamp):
+    entry=conn.execute('SELECT * FROM bf_manual_collections WHERE id=?',(mid,)).fetchone()
+    if not entry or entry['void_at'] or entry['signed_at']:
+        raise ValueError('This manual POD is signed, voided, or unavailable. Its classifications are locked.')
+    try: version=int(form.get('version',''))
+    except ValueError: raise ValueError('Refresh the docket before saving.') from None
+    if version!=entry['version']: raise ValueError('The docket changed. Refresh before saving.')
+    action=form.get('action','')
+    if action not in ('classify','sign'): raise ValueError('Choose Save classifications or Sign off POD.')
+    lines=conn.execute('SELECT * FROM bf_manual_collection_weights WHERE collection_id=? ORDER BY line_no',(mid,)).fetchall()
+    if not lines: raise ValueError('This docket has no recorded items.')
+    changes=[]
+    for line in lines:
+        name=form.get('material_'+str(line['line_no']),'').strip()
+        if len(name)>100: raise ValueError('Material classification must be 100 characters or fewer.')
+        if action=='sign' and not name: raise ValueError('Classify every item before signing off.')
+        if name!=line['material_name']: changes.append(dict(line=line['line_no'],old=line['material_name'],new=name))
+    if action=='sign' and form.get('attest')!='yes':
+        raise ValueError('Confirm the sign-off declaration before signing.')
+    for change in changes:
+        conn.execute('UPDATE bf_manual_collection_weights SET material_name=? WHERE collection_id=? AND line_no=?',
+                     (change['new'],mid,change['line']))
+    conn.execute('UPDATE bf_manual_collections SET version=version+1 WHERE id=?',(mid,))
+    if changes:
+        conn.execute('INSERT INTO bf_manual_collection_audit(collection_id,action,actor_id,actor_name,created_at,detail) VALUES(?,?,?,?,?,?)',
+                     (mid,'Classifications updated',uid,actor,stamp,json.dumps(changes)))
+    if action=='sign':
+        conn.execute('UPDATE bf_manual_collections SET signed_at=?,signed_by=?,signed_name=? WHERE id=?',(stamp,uid,actor,mid))
+        finalized=[dict(r) for r in conn.execute('SELECT line_no,net_g,material_name FROM bf_manual_collection_weights WHERE collection_id=? ORDER BY line_no',(mid,))]
+        conn.execute('INSERT INTO bf_manual_collection_audit(collection_id,action,actor_id,actor_name,created_at,detail) VALUES(?,?,?,?,?,?)',
+                     (mid,'Office POD signed off',uid,actor,stamp,json.dumps(dict(weight_basis=entry['weight_basis'],net_g=entry['net_g'],lines=finalized))))
+    return action
 
 def register(app,db,access,render,now,actor):
     @app.route('/binflow/manual-collections/new',methods=['GET','POST'])
@@ -141,7 +187,24 @@ def register(app,db,access,render,now,actor):
         row=db().execute('SELECT * FROM bf_manual_collections WHERE id=?',(mid,)).fetchone()
         if not row: abort(404)
         lines=db().execute('SELECT * FROM bf_manual_collection_weights WHERE collection_id=? ORDER BY line_no',(mid,)).fetchall()
-        return render('manual_collection',entry=dict(row,code=code(row)),lines=lines,manual_admin=admin(),section='pods')
+        materials=[r['name'] for r in db().execute('SELECT name FROM bf_material_classes WHERE active=1 ORDER BY name')]
+        if not any(n.casefold()=='linen' for n in materials): materials.append('Linen')
+        history=db().execute('SELECT action,actor_name,created_at FROM bf_manual_collection_audit WHERE collection_id=? ORDER BY id DESC',(mid,)).fetchall()
+        return render('manual_collection',entry=dict(row,code=code(row)),lines=lines,materials=materials,history=history,manual_admin=admin(),section='pods')
+
+    @app.post('/binflow/manual-collections/<int:mid>/classify')
+    @access
+    def bf_manual_collection_classify(mid):
+        if not admin(): abort(403)
+        try:
+            db().execute('BEGIN IMMEDIATE')
+            action=classify_and_sign(db(),mid,request.form,g.user['id'],actor(),now())
+            db().commit()
+            flash('Manual POD signed off. Weight basis retained; no invoice generated.' if action=='sign' else 'Material classifications saved.','success')
+        except ValueError as exc:
+            db().rollback()
+            flash(str(exc),'error')
+        return redirect(url_for('bf_manual_collection',mid=mid))
 
     @app.post('/binflow/manual-collections/<int:mid>/void')
     @access
@@ -162,12 +225,12 @@ def register(app,db,access,render,now,actor):
         if not visible(): abort(403)
         from binflow_period_reports import period_view
         period=period_view(request.args.get('date') or now()[:10],request.args.get('period','day'))
-        records=rows(db(),period['first'],period['last'],request.args.get('state',''),request.args.get('q','')[:150],request.args.get('void')=='1')
+        records=rows(db(),period['first'],period['last'],request.args.get('state',''),request.args.get('q','')[:150],request.args.get('void')=='1',request.args.get('sign_status','all'))
         buf=io.StringIO(); out=csv.writer(buf)
-        out.writerow(['Docket','Collection date','State','Client','Site','Reference','Material','Packaging','Weight basis','Item count','Reported net kg','Source / notes','Entered by','Entered at','Voided at','Void reason'])
+        out.writerow(['Docket','Collection date','State','Client','Site','Reference','Material','Packaging','Weight basis','Item count','Reported net kg','Source / notes','Entered by','Entered at','Classifications','POD sign-off','Signed by','Signed at','Voided at','Void reason'])
         def safe(v):
             s=str(v or '')
             return "'"+s if s.startswith(('=','+','-','@','\t','\r')) else s
         for r in records:
-            out.writerow([safe(v) for v in (r['code'],r['collection_date'],r['state'],r['client_name'],r['site_name'],r['reference'],r['material'],r['packaging'],r['weight_basis'],r['item_count'],Decimal(r['net_g'])/1000,r['source_note'],r['created_name'],r['created_at'],r['void_at'],r['void_reason'])])
+            out.writerow([safe(v) for v in (r['code'],r['collection_date'],r['state'],r['client_name'],r['site_name'],r['reference'],r['material'],r['packaging'],r['weight_basis'],r['item_count'],Decimal(r['net_g'])/1000,r['source_note'],r['created_name'],r['created_at'],r['classifications'],'Office signed' if r['signed_at'] else 'Awaiting sign-off',r['signed_name'],r['signed_at'],r['void_at'],r['void_reason'])])
         return send_file(io.BytesIO(buf.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='manual-collections.csv')

@@ -255,7 +255,10 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         report_period=reports.period_view(run_date,request.args.get('period','day'))
         manual_visible=visible()
         manual_records=manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
-                                   request.args.get('q','')[:150],void=view=='deleted') if manual_visible and pod_type in ('all','collection') and view in ('active','deleted') else []
+                                   request.args.get('q','')[:150],void=view=='deleted',sign_status=view if view in ('signed','unfinished') else 'all') if manual_visible and pod_type in ('all','collection') and view in ('active','deleted','signed','unfinished') else []
+        manual_open_count=len(manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
+                                   request.args.get('q','')[:150],sign_status='unfinished')) if manual_visible and pod_type in ('all','collection') else 0
+        open_count+=manual_open_count
         return render('daily_pods', manual_records=manual_records,manual_summary=manual_summary(manual_records),manual_admin=admin(),manual_visible=manual_visible,
                       period=report_period,progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
                       total=total,page=page,pages=pages,page_size=page_size,type_counts=type_counts,

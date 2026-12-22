@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from binflow_manual_collections import migrate,save,rows,summary,weights
+from binflow_manual_collections import migrate,save,rows,summary,weights,classify_and_sign
 
 class ManualCollectionTests(unittest.TestCase):
     def setUp(self):
@@ -29,7 +29,7 @@ class ManualCollectionTests(unittest.TestCase):
         self.assertEqual(len(ids),2)
         result=rows(self.conn,'2026-12-01','2026-12-31','SA','alsco')
         self.assertEqual([r['item_count'] for r in result],[16,16])
-        self.assertEqual(summary(result),dict(count=2,estimated=21600000,documented=0))
+        self.assertEqual(summary(result),dict(count=2,signed_count=0,estimated=21600000,documented=0))
         self.assertEqual(rows(self.conn,'2026-12-01','2026-12-31','NSW'),[])
         self.assertEqual(rows(self.conn,'2026-12-20','2026-12-31'),[])
         self.assertEqual(len(rows(self.conn,'2026-12-01','2026-12-31',query='MC-000001')),1)
@@ -49,3 +49,31 @@ class ManualCollectionTests(unittest.TestCase):
         self.assertEqual(weights('1.23, 0.001\n500'),[[1230,1],[500000]])
         for invalid in ('','1,','0','-1','1.0001','100001','Infinity'):
             with self.assertRaises(ValueError): weights(invalid)
+
+    def test_classify_and_sign_locks_and_preserves_weight_basis(self):
+        with self.conn: ids=save(self.conn,self.form,1,'Admin','2026-12-22')
+        first=ids[0]
+        signed_form=dict(version='0',action='sign',attest='yes',**{f'material_{i}':'Linen' for i in range(1,17)})
+        with self.assertRaises(ValueError), self.conn:
+            classify_and_sign(self.conn,first,dict(signed_form,material_1=''),1,'Admin','2026-12-22')
+        with self.assertRaises(ValueError), self.conn:
+            classify_and_sign(self.conn,first,dict(signed_form,attest=''),1,'Admin','2026-12-22')
+        with self.conn: classify_and_sign(self.conn,first,dict(signed_form,action='classify',attest='',material_16='PC MIX'),1,'Admin','2026-12-22')
+        with self.assertRaises(ValueError), self.conn:
+            classify_and_sign(self.conn,first,signed_form,1,'Admin','2026-12-22')
+        with self.conn: classify_and_sign(self.conn,first,dict(signed_form,version='1',material_16='PC MIX'),1,'Admin','2026-12-22')
+        result=rows(self.conn,'2026-12-01','2026-12-31','SA',sign_status='signed')
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]['net_g'],10800000)
+        self.assertEqual(result[0]['weight_basis'],'estimated')
+        self.assertEqual(result[0]['classified_count'],16)
+        self.assertIn('Linen',result[0]['classifications'])
+        self.assertIn('PC MIX',result[0]['classifications'])
+        self.assertEqual(result[0]['signed_name'],'Admin')
+        self.assertEqual(len(rows(self.conn,'2026-12-01','2026-12-31','SA',sign_status='unfinished')),1)
+        self.assertEqual(len(rows(self.conn,'2026-12-01','2026-12-31','SA','linen')),1)
+        with self.assertRaises(ValueError), self.conn:
+            classify_and_sign(self.conn,first,dict(signed_form,version='2'),1,'Admin','2026-12-22')
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM bf_manual_collection_audit').fetchone()[0],2)
+        migrate(self.conn)
+        self.assertEqual(rows(self.conn,'2026-12-01','2026-12-31','SA',sign_status='signed')[0]['net_g'],10800000)
