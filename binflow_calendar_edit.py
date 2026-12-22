@@ -333,7 +333,7 @@ def register_calendar_edit(app, db, require, now, actor):
             return jsonify(changed=changed,message=message)
         except (ValueError,TypeError,sqlite3.IntegrityError) as exc:
             conn.rollback()
-            return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The day could not be optimised. Refresh and try again.'),400
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) or str(exc).startswith('Shared rigid:') else 'The day could not be optimised. Refresh and try again.'),400
 
     @app.post('/binflow/schedule/calendar-save')
     @require('binflow_office')
@@ -471,4 +471,4 @@ def register_calendar_edit(app, db, require, now, actor):
             return jsonify(message='Calendar changes saved. Published weeks updated. Draft weeks still need approval.')
         except (ValueError, TypeError, sqlite3.IntegrityError) as exc:
             db().rollback()
-            return jsonify(error=str(exc) if isinstance(exc, ValueError) else 'The calendar could not be saved. Reload and try again.'), 400
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) or str(exc).startswith('Shared rigid:') else 'The calendar could not be saved. Reload and try again.'), 400
