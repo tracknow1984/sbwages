@@ -31,7 +31,10 @@
 {% for r in rows %}
 <tr{% if r.invoiced %} class="bf-invoiced-row"{% endif %} data-invoice-id="{{ r.id }}">
   <td data-label="Select" data-record-text><input type="checkbox" form="report-downloads" name="selected" value="{{ r.id }}" aria-label="Select {{ r.invoice_number or r.client }}"></td>
-  <td data-label="Invoice / client" data-record-text><strong>{{ r.client }}</strong><div class="invoice-links"><a href="{{ url_for('bf_auto_review',did=r.id) if r.auto_id else url_for('bf_rental_invoice',identifier=r.id) }}">{{ 'Test · ' if r.mode=='test' }}{{ r.invoice_number or ('Open invoice' if r.saved_id else 'Review draft') }}</a><a href="{{ url_for('bf_invoice_document',identifier=r.id) }}" aria-label="Download invoice {{ r.invoice_number or r.client }}{{ ' and PODs' if supporting.get(r.id) }}">{{ 'Invoice + PODs PDF' if supporting.get(r.id) else 'Invoice PDF' }}</a></div></td>
+  <td data-label="Invoice / client" data-record-text><strong>{{ r.client }}</strong><div class="invoice-links"><a href="{{ url_for('bf_auto_review',did=r.id) if r.auto_id else url_for('bf_rental_invoice',identifier=r.id) }}">{{ 'Test · ' if r.mode=='test' }}{{ r.invoice_number or ('Open invoice' if r.saved_id else 'Review draft') }}</a>
+    {% set preview_label = 'Quick view draft' if not r.saved_id or r.status=='preview' or r.xero_status in ('DRAFT','SUBMITTED') else 'Quick view invoice' %}
+    <a href="{{ url_for('bf_invoice_document',identifier=r.id,preview=1) }}" data-preview="application/pdf" data-name="{{ preview_label }} · {{ r.invoice_number or r.client }} · {{ r.end|display_date }}">{{ preview_label }}</a>
+    <a href="{{ url_for('bf_invoice_document',identifier=r.id) }}" aria-label="Download invoice {{ r.invoice_number or r.client }}{{ ' and PODs' if supporting.get(r.id) }}">{{ 'Invoice + PODs PDF' if supporting.get(r.id) else 'Invoice PDF' }}</a></div></td>
   <td data-label="Category">{{ r.kind }}</td>
   <td data-label="Period">{{ r.start|display_date }}{% if r.start!=r.end %}<small>to {{ r.end|display_date }}</small>{% endif %}</td>
   <td data-label="Incl. GST">{{ 'Pricing incomplete' if r.issue and not r.saved_id else r.total|money }}</td>
