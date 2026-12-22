@@ -6,10 +6,10 @@
 <section class="bf-panel bf-pad">
   <h2>Attached PODs</h2>
   {% if documents %}<ul>{% for doc in documents %}
-    <li><a href="{{ url_for('bf_interstate_pod',bid=doc.id) if doc.kind=='transfer' else url_for('bf_invoice_pod_file',identifier=invoice.id,doc_id=doc.id) if doc.kind=='file' else url_for('bf_pod',job_id=doc.id) }}">{{ doc.label }}</a>
+    <li><a href="{{ url_for('bf_manual_collection_pdf',mid=doc.id) if doc.kind=='warehouse' else url_for('bf_interstate_pod',bid=doc.id) if doc.kind=='transfer' else url_for('bf_invoice_pod_file',identifier=invoice.id,doc_id=doc.id) if doc.kind=='file' else url_for('bf_pod',job_id=doc.id) }}">{{ doc.label }}</a>
     {% if doc.kind=='transfer' %} · <a href="{{ url_for('bf_interstate_pod_pdf',bid=doc.id,download=1) }}">Download POD</a>{% endif %}
     {% if doc.kind=='transfer' and doc.id in transfer_automatic %}<small>Automatically linked to this transfer invoice</small>
-    {% elif doc.kind=='job' and doc.id in automatic %}<small>From invoice line</small>
+    {% elif doc.kind=='warehouse' or (doc.kind=='job' and doc.id in automatic) %}<small>From invoice line</small>
     {% else %}<form method="post" class="bf-actions"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="kind" value="{{ doc.kind }}"><input type="hidden" name="document_id" value="{{ doc.id }}">
       <button class="secondary compact" name="action" value="remove" aria-label="Remove {{ doc.label }} from this invoice">Remove from invoice</button>
