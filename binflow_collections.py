@@ -325,6 +325,8 @@ def register_collections(app,db,access,require,render,success,now,actor):
         from binflow_permissions import is_office
         if is_office(g.user):
             data.update(inbox(db(),data['selected']))
+            from binflow_shared_rigid import calendar as shared_calendar
+            data.update(shared_calendar(db(),start.isoformat(),end.isoformat(),data['selected'],True))
         from binflow_manual_collections import visible, admin, rows as manual_rows
         manual_by_date={}
         if visible():
