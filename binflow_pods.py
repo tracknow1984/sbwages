@@ -20,7 +20,7 @@ from binflow_runs import valid_date
 POD_TOTALS_SQL = '''CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.collection_bins')
     ELSE (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') END AS collection_bins,
     CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
-    ELSE (SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect') END AS net'''
+    ELSE COALESCE(j.reported_net_g,(SELECT SUM(net_g) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect')) END AS net'''
 
 
 def pod_totals(jobs, include_value=False):
@@ -194,7 +194,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                 WHERE p.job_id=j.id), (SELECT 16000 FROM bf_live_cycle x WHERE x.client_id=j.pod_client_id))'''
         rows = db().execute(f'''SELECT j.id,j.code,j.scheduled_date,j.state,j.site_name,j.site_address,j.client_name,j.warehouse_id,j.warehouse_name,
             j.driver_id,j.truck_id,j.status,j.schedule_live,j.approval_status,j.pod_client_id,j.collected_at,
-            j.pod_override_reason,j.pod_version,j.pod_deleted_at,j.pod_archived_at,j.pod_signed_at,j.pod_signed_name,{rate_sql} AS rate_units,
+            j.reported_net_g,j.pod_override_reason,j.pod_version,j.pod_deleted_at,j.pod_archived_at,j.pod_signed_at,j.pod_signed_name,{rate_sql} AS rate_units,
             (SELECT i.id FROM bf_job_bins i JOIN bf_bins b ON b.id=i.bin_id WHERE i.job_id=j.id AND i.direction='collect'
                 AND i.active=1 AND i.weighed_at IS NULL AND (i.returned_at IS NOT NULL OR (j.scan_mode=0 AND j.received_at IS NOT NULL))
                 AND b.status='received' AND b.location_id=j.warehouse_id AND b.truck_id IS NULL

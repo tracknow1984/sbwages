@@ -15,6 +15,8 @@ class ManualCollectionTests(unittest.TestCase):
         INSERT INTO bf_locations VALUES(8,'client',1,'Adelaide','SA'),(9,'client',2,'Test','QLD');
         CREATE TABLE bf_live_cycle(client_id INTEGER);
         INSERT INTO bf_live_cycle VALUES(2);
+        CREATE TABLE bf_pickup_rates(id INTEGER PRIMARY KEY,units INTEGER);
+        INSERT INTO bf_pickup_rates VALUES(1,16100);
         CREATE TABLE bf_bins(id INTEGER);
         INSERT INTO bf_bins VALUES(1);
         """)
@@ -29,7 +31,7 @@ class ManualCollectionTests(unittest.TestCase):
         self.assertEqual(len(ids),2)
         result=rows(self.conn,'2026-12-01','2026-12-31','SA','alsco')
         self.assertEqual([r['item_count'] for r in result],[16,16])
-        self.assertEqual(summary(result),dict(count=2,signed_count=0,estimated=21600000,documented=0))
+        self.assertEqual(summary(result),dict(count=2,signed_count=0,estimated=21600000,documented=0,value=3477600))
         self.assertEqual(rows(self.conn,'2026-12-01','2026-12-31','NSW'),[])
         self.assertEqual(rows(self.conn,'2026-12-20','2026-12-31'),[])
         self.assertEqual(len(rows(self.conn,'2026-12-01','2026-12-31',query='MC-000001')),1)

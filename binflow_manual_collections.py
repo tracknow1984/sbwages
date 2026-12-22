@@ -32,7 +32,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS bf_manual_active_reference ON bf_manual_collec
 def migrate(conn):
     conn.executescript(SCHEMA)
     columns={r[1] for r in conn.execute('PRAGMA table_info(bf_manual_collections)')}
-    for name,definition in [('signed_at','TEXT'),('signed_by','INTEGER REFERENCES users(id)'),('signed_name','TEXT'),('version','INTEGER NOT NULL DEFAULT 0')]:
+    for name,definition in [('signed_at','TEXT'),('signed_by','INTEGER REFERENCES users(id)'),('signed_name','TEXT'),('version','INTEGER NOT NULL DEFAULT 0'),('rate_units','INTEGER NOT NULL DEFAULT 16100')]:
         if name not in columns: conn.execute(f'ALTER TABLE bf_manual_collections ADD COLUMN {name} {definition}')
     if 'material_name' not in {r[1] for r in conn.execute('PRAGMA table_info(bf_manual_collection_weights)')}:
         conn.execute("ALTER TABLE bf_manual_collection_weights ADD COLUMN material_name TEXT NOT NULL DEFAULT ''")
@@ -65,7 +65,7 @@ def rows(conn, first, last, state='', query='', void=False, sign_status='all'):
 
 def summary(records):
     return dict(count=len(records), signed_count=sum(bool(r['signed_at']) for r in records), estimated=sum(r['net_g'] for r in records if r['weight_basis']=='estimated'),
-                documented=sum(r['net_g'] for r in records if r['weight_basis']=='documented'))
+                documented=sum(r['net_g'] for r in records if r['weight_basis']=='documented'), value=sum((r['net_g']*r['rate_units']+50000)//100000 for r in records if not r['void_at']))
 
 def weights(raw):
     if len(raw)>40000: raise ValueError('Weight list is too long.')
@@ -123,6 +123,8 @@ def save(conn, form, uid, actor, stamp):
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(f'{key}-{n}',site_id,day,site['state'],site['client_name'],site['name'],
             reference,material,packaging,basis,note,sum(values),uid,actor,stamp))
         lid=cur.lastrowid
+        rate=conn.execute('SELECT units FROM bf_pickup_rates ORDER BY id DESC LIMIT 1').fetchone()
+        if rate: conn.execute('UPDATE bf_manual_collections SET rate_units=? WHERE id=?',(rate['units'],lid))
         conn.executemany('INSERT INTO bf_manual_collection_weights(collection_id,line_no,net_g) VALUES(?,?,?)',((lid,i,v) for i,v in enumerate(values,1)))
         ids.append(lid)
     return ids
@@ -160,6 +162,26 @@ def classify_and_sign(conn, mid, form, uid, actor, stamp):
                      (mid,'Office POD signed off',uid,actor,stamp,json.dumps(dict(weight_basis=entry['weight_basis'],net_g=entry['net_g'],lines=finalized))))
     return action
 
+def pdf_bytes(conn, mid):
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    from xml.sax.saxutils import escape
+    entry=conn.execute('SELECT * FROM bf_manual_collections WHERE id=? AND signed_at IS NOT NULL AND void_at IS NULL',(mid,)).fetchone()
+    if not entry: raise ValueError('Manual POD is not signed or was voided.')
+    styles=getSampleStyleSheet(); output=io.BytesIO()
+    p=lambda v: Paragraph(escape(str(v)),styles['BodyText'])
+    story=[Paragraph(code(entry)+' · Manual collection POD',styles['Title']),
+        p(entry['client_name']+' · '+entry['site_name']+' · '+entry['state']),p('Service date: '+entry['collection_date']),
+        p('Reported net: '+str(Decimal(entry['net_g'])/1000)+' kg · '+entry['weight_basis']),
+        p('Reference: '+entry['reference']+' · '+entry['packaging']),p(entry['source_note']),Spacer(1,12)]
+    for line in conn.execute('SELECT * FROM bf_manual_collection_weights WHERE collection_id=? ORDER BY line_no',(mid,)):
+        story.append(p(f"Item {line['line_no']}: {line['material_name']} · {Decimal(line['net_g'])/1000} kg"))
+    story.extend([Spacer(1,12),p('Office signed by '+entry['signed_name']+' at '+entry['signed_at']),
+        p('Reported weight basis retained. Office sign-off is not a client signature or independent scale verification.')])
+    SimpleDocTemplate(output).build(story)
+    return output.getvalue()
+
+
 def register(app,db,access,render,now,actor):
     @app.route('/binflow/manual-collections/new',methods=['GET','POST'])
     @access
@@ -180,6 +202,14 @@ def register(app,db,access,render,now,actor):
             ORDER BY l.state,c.name,l.name""").fetchall()
         return render('manual_collection_new',sites=sites,form=form,today=now()[:10],section='pods')
 
+    @app.get('/binflow/manual-collections/<int:mid>/pod.pdf')
+    @access
+    def bf_manual_collection_pdf(mid):
+        if not visible(): abort(403)
+        try: data=pdf_bytes(db(),mid)
+        except ValueError as exc: abort(409,str(exc))
+        return send_file(io.BytesIO(data),mimetype='application/pdf',download_name=f'MC-{mid:06d}.pdf')
+
     @app.get('/binflow/manual-collections/<int:mid>')
     @access
     def bf_manual_collection(mid):
@@ -199,8 +229,11 @@ def register(app,db,access,render,now,actor):
         try:
             db().execute('BEGIN IMMEDIATE')
             action=classify_and_sign(db(),mid,request.form,g.user['id'],actor(),now())
+            if action=='sign':
+                from binflow_auto_invoices import reconcile
+                reconcile(db(),now(),pods_only=True)
             db().commit()
-            flash('Manual POD signed off. Weight basis retained; no invoice generated.' if action=='sign' else 'Material classifications saved.','success')
+            flash('Manual POD signed off. Invoice draft refreshed for review.' if action=='sign' else 'Material classifications saved.','success')
         except ValueError as exc:
             db().rollback()
             flash(str(exc),'error')
@@ -212,8 +245,13 @@ def register(app,db,access,render,now,actor):
         if not admin(): abort(403)
         reason=request.form.get('reason','').strip()
         if not reason or len(reason)>500: abort(400,'Provide a correction reason (max 500 characters).')
+        db().execute('BEGIN IMMEDIATE')
+        if db().execute('SELECT 1 FROM bf_auto_claims WHERE source=?',('manual:'+str(mid),)).fetchone():
+            db().rollback();abort(409,'This manual collection is linked to an invoice. Review the invoice before voiding.')
         result=db().execute('UPDATE bf_manual_collections SET void_at=?,void_by=?,void_reason=? WHERE id=? AND void_at IS NULL',
                             (now(),g.user['id'],reason,mid))
+        from binflow_auto_invoices import reconcile
+        reconcile(db(),now(),pods_only=True)
         db().commit()
         if not result.rowcount: abort(409,'Record already voided or not found.')
         flash('Manual collection voided; audit history retained.','success')

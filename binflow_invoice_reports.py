@@ -86,6 +86,9 @@ def combined_pdf(app,conn,invoice):
     def attachments():
         for pid in job_ids:
             yield reports.pdf_data(app.view_functions['bf_pod_pdf'](job_id=pid))
+        from binflow_manual_collections import pdf_bytes as manual_pdf
+        for mid in dict.fromkeys(line['manual_id'] for line in invoice['lines'] if line.get('manual_id')):
+            yield manual_pdf(conn,mid)
         for doc in docs:
             if doc['kind']=='file':
                 yield invoice_pods.file_content(conn,invoice['id'],doc['id'])

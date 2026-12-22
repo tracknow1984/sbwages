@@ -20,5 +20,7 @@ def pod_weights_ready(conn, job):
         return True
     if job['status'] != 'complete' or not job['collected_at']:
         return False
+    if 'reported_net_g' in job.keys() and job['reported_net_g'] is not None:
+        return job['reported_net_g'] > 0 and not job['truck_id']
     progress = weight_progress(conn, job)
     return progress['weighed'] == progress['expected']

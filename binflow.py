@@ -1038,7 +1038,7 @@ def register_binflow(app, db, require):
         if not is_office(g.user) or getattr(g,'bf_demo_token',None):
             return render('driver_job', section='pods' if j['collected_at'] else 'calendar',
                           job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=sum(i['net_g'] or 0 for i in rows))
-        return render('job', section='pickups', can_switch_rollout=is_office(g.user) and convertible(db(),j), job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=sum(i['net_g'] or 0 for i in rows), remaining=sum(i['direction']=='collect' and i['weighed_at'] is None for i in rows),
+        return render('job', section='pickups', can_switch_rollout=is_office(g.user) and convertible(db(),j), job=j, items=rows, rollout_pending=rollout_pending, rollout_sizes=rollout_sizes, net=j['reported_net_g'] if j['reported_net_g'] is not None else sum(i['net_g'] or 0 for i in rows), remaining=sum(i['direction']=='collect' and i['weighed_at'] is None for i in rows),
                       approval_history=db().execute('SELECT * FROM bf_allocation_history WHERE job_id=? ORDER BY id',(job_id,)).fetchall(),
                       trucks=db().execute('SELECT * FROM bf_trucks WHERE (archived_at IS NULL AND state=?) OR id=? ORDER BY name', (j['state'],j['truck_id'])).fetchall(), loading=json.loads(j['bin_plan']),
                       scan_ready=not rollout_pending and all(i['delivered_at'] if i['direction']=='deliver' else i['picked_up_at'] for i in rows),
@@ -1442,6 +1442,8 @@ def register_binflow(app, db, require):
         t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eaf1fa')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,-1),0.4,colors.HexColor('#d6deeb'))]))
         net = recorded_net(j, rows)
         story += [t,Spacer(1,5*mm),p('Recorded net weight: '+(f'{kg(net)} kg' if net is not None else 'Unverified'),'Heading2')]
+        if 'reported_net_g' in j.keys() and j['reported_net_g'] is not None:
+            story += [p('Reported combined net weight; individual bin weights not available. Service date: '+j['scheduled_date']),p(j['reported_weight_note'])]
         if example:
             story += [p('Warehouse final sign-off','Heading2'),p('Illustration only. A completed POD records the approving staff member, date, time, location and signature here.')]
         elif j['pod_override_reason']:

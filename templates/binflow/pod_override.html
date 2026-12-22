@@ -11,6 +11,17 @@
   {% set pickups=items|selectattr('direction','equalto','collect')|list %}
   {% if pickups %}<p><strong>Weights recorded</strong> · {{ pickups|selectattr('weighed_at')|list|length }} of {{ pickups|length }} collection bins</p>{% endif %}
   <p><a href="{{ url_for('bf_job',job_id=job.id,_anchor='pod-finalisation') }}">Review docket and standard sign-off</a></p>
+  {% if historical_allowed %}
+  <h3>Record historical warehouse return</h3><p>Record the actual service date and combined reported net weight without creating individual scale readings. This moves only the confirmed bins to the return warehouse and leaves the POD unsigned.</p>
+  <form method="post" class="bf-form" action="{{ url_for('bf_historical_receipt',job_id=job.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ job.pod_version }}">
+    {% for i in pickups %}<label class="bf-check"><input type="checkbox" name="confirmed" value="{{ i.bin_id }}" required> {{ i.bin_code }} · {{ i.size_name }} returned to {{ job.warehouse_name }}</label>{% endfor %}
+    <label>Material for all bins<select name="material_id" required><option value="">Choose material</option>{% for m in historical_materials %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select></label>
+    <label>Combined net weight (kg)<input name="net_kg" type="number" min=".001" max="100000" step=".001" required></label>
+    <label>Source / correction note<textarea name="reason" maxlength="500" required></textarea></label>
+    <button class="primary">Record return and reported weight</button>
+  </form><hr>
+  {% endif %}
   <form method="post" class="bf-form">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="review" value="{{ review }}">
     <label>Reason shown on the completed POD<textarea name="reason" required maxlength="500" rows="3"></textarea></label>

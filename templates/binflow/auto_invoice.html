@@ -7,7 +7,7 @@
 {% if d.kind=='POD Collections' and d.state=='open' %}<p><strong>Billing recipient:</strong> {{ link.contact_name if link else (d.client if d.account_id else 'Not assigned') }} · <a href="{{ url_for('bf_auto_billing_setup',_anchor='collection-billing') }}">Change collection billing</a></p>{% endif %}
 {% if d.kind=='POD Collections' %}<p><a class="button secondary" href="{{ url_for('bf_invoice_document',identifier=d.id) }}">Download invoice and signed PODs as one PDF</a></p>{% endif %}
 <div class="bf-table-wrap"><table class="bf-plan-table"><thead><tr><th>Charge</th><th>Net</th><th>GST</th></tr></thead><tbody>
-{% for i in lines %}<tr><td data-label="Charge">{{ i.description }}{% if i.job_id %} · <a href="{{ url_for('bf_pod_pdf',job_id=i.job_id) }}">Signed POD</a>{% endif %}</td><td data-label="Net">{{ i.net|money }}</td><td data-label="GST">{{ i.tax|money }}</td></tr>{% endfor %}
+{% for i in lines %}<tr><td data-label="Charge">{{ i.description }}{% if i.job_id %} · <a href="{{ url_for('bf_pod_pdf',job_id=i.job_id) }}">Signed POD</a>{% elif i.manual_id %} · <a href="{{ url_for('bf_manual_collection_pdf',mid=i.manual_id) }}">Signed manual POD</a>{% endif %}</td><td data-label="Net">{{ i.net|money }}</td><td data-label="GST">{{ i.tax|money }}</td></tr>{% endfor %}
 </tbody></table></div><p>Subtotal {{ net|money }} · GST {{ tax|money }}</p><h3>Total AUD {{ (net+tax)|money }}</h3>
 {% if d.state=='open' %}{% if reason and profile %}{% include 'binflow/draft_profile.html' %}
 {% elif reason %}<p class="bf-note">{{ reason }} <a href="{{ url_for('bf_xero_settings') if d.kind=='Transport' else url_for('bf_auto_billing_setup') }}">{{ 'Xero connection' if d.kind=='Transport' else 'Billing setup' }}</a></p>{% endif %}

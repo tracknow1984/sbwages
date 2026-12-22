@@ -26,7 +26,8 @@ def migrate(conn):
     for table, columns in {
         'bf_jobs': [('pod_token','TEXT'),('pod_signed_at','TEXT'),('pod_signed_by','INTEGER REFERENCES users(id)'),
                     ('pod_signed_name',"TEXT NOT NULL DEFAULT ''"),('pod_signature','BLOB'),
-                    ('pod_override_reason',"TEXT NOT NULL DEFAULT ''"),('pod_snapshot',"TEXT NOT NULL DEFAULT ''")],
+                    ('pod_override_reason',"TEXT NOT NULL DEFAULT ''"),('pod_snapshot',"TEXT NOT NULL DEFAULT ''"),
+                    ('reported_net_g','INTEGER'),('reported_weight_note',"TEXT NOT NULL DEFAULT ''")],
         'bf_job_bins': [('material_id','INTEGER REFERENCES bf_material_classes(id)'),
                         ('material_name',"TEXT NOT NULL DEFAULT ''")],
         'bf_events': [('from_label',"TEXT NOT NULL DEFAULT ''"),('to_label',"TEXT NOT NULL DEFAULT ''")]
@@ -220,6 +221,8 @@ def pod_copy(job, rows):
 
 
 def recorded_net(job, rows):
+    if 'reported_net_g' in job.keys() and job['reported_net_g'] is not None:
+        return job['reported_net_g']
     if ('pod_override_reason' in job.keys() and job['pod_override_reason'] and
             (not job['collected_at'] or any(i['direction']=='collect' and i['net_g'] is None for i in rows))):
         return None
@@ -301,11 +304,11 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
             if not target['collected_at'] or target['status']!='complete' or target['approval_status']!='approved':
                 raise ValueError('Finish the handover, warehouse receipt and all weights before signing off.')
             collected=[i for i in rows if i['direction']=='collect']
-            if any(i['weighed_at'] is None or i['net_g'] is None for i in collected):
+            if target['reported_net_g'] is None and any(i['weighed_at'] is None or i['net_g'] is None for i in collected):
                 raise ValueError('Every collected bin must be weighed before signing off.')
             if any(not i['material_id'] or not i['material_name'] for i in collected):
                 raise ValueError('Classify the material missing from the earlier pickup record before signing off.')
-            snapshots.append(dict(items=[dict(i) for i in rows],journeys={
+            snapshots.append(dict(reported_net_g=target['reported_net_g'],reported_weight_note=target['reported_weight_note'],items=[dict(i) for i in rows],journeys={
                 str(i['id']):journey(db(),target,i) for i in rows}))
         if request.form.get('confirm')!='yes':raise ValueError(
             'Confirm that you have checked the selected PODs.' if driver else 'Confirm that you have checked the warehouse weights.')
@@ -383,6 +386,52 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
                 return failure(error,'bf_phone_weigh',job=job_id,sign=1)
             return failure(error,'bf_job',job_id=job_id,_anchor='pod-finalisation')
 
+    @app.post('/binflow/pickups/<int:job_id>/historical-receipt')
+    @require('binflow_office')
+    def bf_historical_receipt(job_id):
+        from binflow_sizes import amount
+        if g.user['role']!='admin' or g.get('bf_demo_token') or g.get('live_cycle'):
+            abort(403)
+        conn=db()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            j=job(job_id); ensure_pod_available(j)
+            if (j['status']!='scheduled' or j['approval_status']!='approved' or j['pod_signed_at']
+                    or j['truck_id'] or j['schedule_week_id'] or j['pod_archived_at'] or j['scheduled_date']>=now()[:10]
+                    or j['pod_version']!=request.form.get('version',type=int)):
+                raise ValueError('Only an approved, unstarted historical collection without a truck assignment can be recorded here.')
+            rows=items(job_id)
+            if not rows or any(i['direction']!='collect' or i['picked_up_at'] or i['returned_at'] or i['weighed_at'] or i['net_g'] is not None or not i['active'] for i in rows):
+                raise ValueError('Choose an unstarted collection-only docket.')
+            if conn.execute('SELECT 1 FROM bf_rollout_slots WHERE job_id=?',(job_id,)).fetchone():
+                raise ValueError('This docket also contains deliveries.')
+            if set(request.form.getlist('confirmed'))!={str(i['bin_id']) for i in rows}:
+                raise ValueError('Confirm each physical bin returned.')
+            total=amount(request.form.get('net_kg'),'Reported combined net kg',100000,1000)
+            note=request.form.get('reason','').strip()
+            if not total or not note or len(note)>500:
+                raise ValueError('Enter a positive combined net weight and an audit note.')
+            material=request.form.get('material_id',type=int)
+            stamp=now()
+            for i in rows:
+                b=conn.execute('SELECT * FROM bf_bins WHERE id=?',(i['bin_id'],)).fetchone()
+                if not b or b['location_id']!=j['site_id'] or b['status'] not in ('at_client','full') or b['truck_id']:
+                    raise ValueError('A bin is no longer at the expected client location.')
+                confirm_pickup_material(conn,i['id'],material)
+                conn.execute("UPDATE bf_bins SET location_id=?,status='received' WHERE id=?",(j['warehouse_id'],i['bin_id']))
+                conn.execute('UPDATE bf_job_bins SET active=0,picked_up_at=?,returned_at=? WHERE id=?',(stamp,stamp,i['id']))
+                conn.execute("""INSERT INTO bf_events(bin_id,job_id,event,from_location,to_location,actor,notes,created_at,from_label,to_label)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)""",(i['bin_id'],job_id,'Historical collection and warehouse return recorded',j['site_id'],j['warehouse_id'],actor(),
+                    'Reported service date '+j['scheduled_date']+'; exact movement time unknown. '+note,stamp,j['site_name'],j['warehouse_name']))
+            conn.execute("""UPDATE bf_jobs SET status='complete',collected_at=?,collected_by=?,received_at=?,completed_at=?,
+                confirmation='office_reported',confirmation_note=?,reported_net_g=?,reported_weight_note=?,pod_version=pod_version+1 WHERE id=?""",
+                (stamp,actor(),stamp,stamp,'Historical office entry; client signature and exact movement time not recorded.',total,note,job_id))
+            conn.execute('INSERT INTO bf_pod_history(job_id,action,user_id,created_at) VALUES(?,?,?,?)',
+                (job_id,'Historical warehouse return and combined reported weight recorded; no individual measured weights',g.user['id'],stamp))
+            return success('Historical return recorded. Review and sign the combined-weight POD.','bf_job',job_id=job_id,_anchor='pod-finalisation')
+        except ValueError as error:
+            return failure(error,'bf_job',job_id=job_id)
+
     @app.route('/binflow/pods/<int:job_id>/force-complete', methods=['GET','POST'])
     @require('binflow_office')
     def bf_force_complete_pod(job_id):
@@ -407,7 +456,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
         saved_items = [dict(i) for i in rows]
         review = hashlib.sha256(json.dumps([j['pod_version'],record,saved_items]).encode()).hexdigest()
         if request.method == 'GET':
-            return render('pod_override', section='pods', job=j, items=rows, filters=filters, review=review)
+            return render('pod_override', section='pods', job=j, items=rows, filters=filters, review=review, historical_materials=conn.execute('SELECT * FROM bf_material_classes WHERE active=1 ORDER BY name').fetchall(), historical_allowed=j['scheduled_date']<now()[:10] and j['status']=='scheduled' and not j['truck_id'] and not j['schedule_week_id'] and bool(rows) and all(i['direction']=='collect' and not i['picked_up_at'] and not i['returned_at'] for i in rows))
         reason = request.form.get('reason','').strip()
         try:
             if request.form.get('review') != review:

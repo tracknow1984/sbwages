@@ -78,7 +78,7 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
             grp['issues'].add(issue)
 
     pods = conn.execute("""SELECT j.id,j.code,j.site_name,j.pod_client_id,j.client_name,j.pod_signed_at,
-        j.pod_version, CASE WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
+        j.scheduled_date,j.reported_net_g,j.pod_version, CASE WHEN j.reported_net_g IS NOT NULL THEN j.reported_net_g WHEN j.pod_override_reason!='' THEN json_extract(j.pod_snapshot,'$.net_g')
             ELSE SUM(i.net_g) END AS net,COUNT(*) AS bins,COUNT(i.net_g) AS weighed,COALESCE(r.units,CASE WHEN test.id IS NOT NULL THEN 16000 END) AS units,
         test.id AS live_test,
         COALESCE(m.account_id, pd.account_id) AS account_id,a.name AS payer FROM bf_jobs j JOIN bf_job_bins i ON i.job_id=j.id AND i.direction='collect'
@@ -92,7 +92,7 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
         GROUP BY j.id ORDER BY j.pod_signed_at,j.id""",(tenant,))
     for j in pods:
         try:
-            signed = date.fromisoformat(j['pod_signed_at'][:10])
+            signed = date.fromisoformat(j['scheduled_date'] if j['reported_net_g'] is not None else j['pod_signed_at'][:10])
         except ValueError:
             continue
         first,last = fortnight(signed)
@@ -103,13 +103,30 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
             aid = None
             payer = 'live-test'
             problem = 'Live test collection. Internal draft only.'
-        if j['units'] is None or j['net'] is None or j['weighed'] != j['bins']:
+        if j['units'] is None or j['net'] is None or (j['reported_net_g'] is None and j['weighed'] != j['bins']):
             problem = 'A signed POD has no recorded collection rate or final weight. Review the source before billing.'
         net = ((j['net'] or 0)*(j['units'] or 0)+50000)//100000
-        desc = f"{j['code']} · {j['site_name']} · {signed.isoformat()} · {(j['net'] or 0)/1000:g} kg × ${rate_text(j['units'])}/kg"
+        desc = f"{j['code']} · {j['site_name']} · {signed.isoformat()} · {(j['net'] or 0)/1000:g} kg × ${rate_text(j['units'])}/kg" + (' · reported combined weight' if j['reported_net_g'] is not None else '')
         add(f'pods:{payer}:{first}','POD Collections',first,last,aid,j['payer'] or j['client_name'],
             [charge(f"pod:{j['id']}",desc,net,job_id=j['id'],pod_version=j['pod_version'],
                     net_g=j['net'],rate_units=j['units'])],problem)
+
+    for m in conn.execute("""SELECT m.*,l.client_id,COALESCE(r.account_id,pd.account_id) AS aid,a.name AS payer
+        FROM bf_manual_collections m JOIN bf_locations l ON l.id=m.site_id
+        LEFT JOIN bf_pod_bill_to r ON r.client_id=l.client_id
+        LEFT JOIN bf_pod_billing_defaults pd ON pd.tenant=?
+        LEFT JOIN bf_client_accounts a ON a.id=COALESCE(r.account_id,pd.account_id) AND a.active=1
+        WHERE m.void_at IS NULL AND m.signed_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM bf_live_cycle x WHERE x.client_id=l.client_id)
+          AND NOT EXISTS(SELECT 1 FROM bf_auto_claims c WHERE c.source='manual:'||m.id)
+        ORDER BY m.collection_date,m.id""",(tenant,)):
+        first,last=fortnight(date.fromisoformat(m['collection_date']))
+        aid=m['aid'] if m['payer'] else None
+        key=f'a{aid}' if aid else f"c{m['client_id'] or m['client_name']}"
+        desc=f"MC-{m['id']:06d} · {m['site_name']} · {m['collection_date']} · {m['net_g']/1000:g} kg × ${rate_text(m['rate_units'])}/kg · {m['weight_basis']} reported weight"
+        net=(m['net_g']*m['rate_units']+50000)//100000
+        add(f'pods:{key}:{first}','POD Collections',first,last,aid,m['payer'] or m['client_name'],
+            [charge(f"manual:{m['id']}",desc,net,manual_id=m['id'],net_g=m['net_g'],rate_units=m['rate_units'])],
+            '' if aid else 'Set the collection billing account in Billing setup.')
 
     if not pods_only:
         add_transport_and_rental(conn, stamp, add, defaults, requested_transfer)
@@ -622,6 +639,10 @@ def register(app,db,require,render,now,actor):
         with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr('Invoice.pdf',pdf_bytes(app,conn,item['tenant_id'],item['invoice_id']))
             for line in json.loads(d['lines']):
+                if line.get('manual_id'):
+                    from binflow_manual_collections import pdf_bytes as manual_pdf
+                    z.writestr(f"PODs/MC-{line['manual_id']:06d}.pdf",manual_pdf(conn,line['manual_id']))
+                    continue
                 job=conn.execute('SELECT * FROM bf_jobs WHERE id=?',(line['job_id'],)).fetchone()
                 if not job or job['pod_deleted_at'] or not job['pod_signed_at']: raise ValueError('A supporting POD was withdrawn. Review the batch.')
                 response=app.view_functions['bf_pod_pdf'](job_id=job['id'])

@@ -9,7 +9,7 @@
 {% set collected=items|selectattr('direction','equalto','collect')|list %}
 {% set missing=collected|rejectattr('material_id')|list %}
 {% if collected %}
-{% if not phone_flow %}<p>Material was selected at the client pickup. Record all warehouse weights before signing off.</p>{% endif %}
+{% if job.reported_net_g is not none and job.reported_net_g is defined %}<p><strong>Reported combined net weight: {{ job.reported_net_g|bfkg }} kg.</strong> Individual bin weights not supplied. {{ job.reported_weight_note }}</p>{% elif not phone_flow %}<p>Material was selected at the client pickup. Record all warehouse weights before signing off.</p>{% endif %}
 <div class="bf-table-wrap"><table><thead><tr><th>Bin</th><th>Pickup material</th><th>Net kg</th></tr></thead><tbody>
 {% for i in collected %}<tr><td>{{ i.bin_code }}</td><td>{{ i.material_name or 'Missing pickup classification' }}</td><td>{{ i.net_g|bfkg }}</td></tr>{% endfor %}
 </tbody></table></div>
