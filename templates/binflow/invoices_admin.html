@@ -8,8 +8,8 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-invoices.css') }}">
 <div class="bf-invoice-register">
 <form method="get" class="invoice-filters">
-  {% set period_options=[('all','All dates'),('week','Weekly'),('fortnight','Fortnightly'),('month','Monthly')] %}{% include 'binflow/report_period.html' %}
-  <label>Period containing<input type="date" name="date" value="{{ chosen }}"></label>
+  <input type="hidden" name="period" value="month">
+  <label>Month<input type="month" name="date" required value="{{ chosen[:7] }}" min="1900-01" max="9998-12"></label>
   <label>Category<select name="category"><option value="">All categories</option>{% for c in categories %}<option value="{{ c.name }}" {{ 'selected' if category==c.name }}>{{ 'POD Invoices' if c.name=='POD Collections' else c.name }}</option>{% endfor %}</select></label>
   <label>Rows<select name="per_page">{% for size in (6,12,24) %}<option value="{{ size }}" {{ 'selected' if size==per_page }}>{{ size }}</option>{% endfor %}</select></label>
   <button class="primary">Apply</button>
@@ -17,7 +17,7 @@
 <div class="invoice-toolbar">
   <div><strong>{{ count }} {{ 'invoice' if count==1 else 'invoices' }} &amp; drafts</strong><small>{{ period.label }} · Yellow = confirmed in Xero</small></div>
   <form id="report-downloads" action="{{ url_for('bf_invoice_batch') }}" method="post" class="bf-actions">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ period.first }}"><input type="hidden" name="period" value="{{ 'day' if period.key=='all' else period.key }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="date" value="{{ period.first }}"><input type="hidden" name="period" value="month">
     <span data-selection-count role="status" aria-live="polite"></span>
     <button class="secondary" name="format" value="xls">Export XLS</button><button class="secondary" name="format" value="zip">Download ZIP</button>
   </form>
@@ -48,6 +48,13 @@
   <span>{{ (page-1)*per_page+1 if count else 0 }}–{{ [(page-1)*per_page+rows|length,count]|min }} of {{ count }}</span>
   <div>{% if page>1 %}<a class="button secondary" href="{{ url_for('bf_invoices',page=page-1,period=period.key,date=chosen,category=category,per_page=per_page) }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a class="button secondary" href="{{ url_for('bf_invoices',page=page+1,period=period.key,date=chosen,category=category,per_page=per_page) }}">Next</a>{% endif %}</div>
 </nav>
+<section class="bf-panel" aria-label="Monthly invoice totals" style="padding:16px;margin-top:12px">
+  <strong>{{ period.label }} · {{ category or 'All categories' }} · All pages · Incl. GST</strong>
+  <div class="invoice-toolbar"><strong>Issued invoices</strong><strong style="font-size:1.25rem">{{ issued|money }}</strong></div>
+  <div class="invoice-toolbar"><span>Drafts &amp; pending approval</span><span>{{ drafts|money }}</span></div>
+  <div class="invoice-toolbar" style="border-top:1px solid #ccd5dc;padding-top:10px"><strong>Monthly total including drafts</strong><strong style="font-size:1.25rem">{{ (issued+drafts)|money }}</strong></div>
+  {% if excluded %}<small>{{ excluded }} excluded from totals (test, cancelled, voided, incomplete or unconfirmed).</small>{% endif %}
+</section>
 </div>
 <script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>
 {% include 'document_quick_view.html' %}
