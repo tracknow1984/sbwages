@@ -532,7 +532,7 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(message=state+' '+summary['period']+' cleared. Published schedules have been updated; previous versions are kept.')
         except (ValueError,sqlite3.IntegrityError) as exc:
             db().rollback()
-            return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The schedule changed. Preview the clear again.'),400
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) or str(exc).startswith('Shared rigid:') else 'The schedule changed. Preview the clear again.'),400
 
     @app.post('/binflow/schedule/templates')
     @require('binflow_office')
@@ -559,7 +559,7 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(id=tid,name=name,version=version,message=f'Saved {name} · version {version}. The live week is unchanged.')
         except (ValueError,sqlite3.IntegrityError) as exc:
             db().rollback()
-            return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The saved schedule changed. Please try again.'),400
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) or str(exc).startswith('Shared rigid:') else 'The saved schedule changed. Please try again.'),400
 
     @app.get('/binflow/schedule/load')
     @require('binflow_office')
@@ -642,4 +642,4 @@ def register(app,db,access,require,render,now,actor):
             return jsonify(revision=revision,message=label,status=status)
         except (ValueError,sqlite3.IntegrityError) as exc:
             db().rollback()
-            return jsonify(error=str(exc) if isinstance(exc,ValueError) else 'The schedule changed. Reload and try again.'),400
+            return jsonify(error=str(exc) if isinstance(exc,ValueError) or str(exc).startswith('Shared rigid:') else 'The schedule changed. Reload and try again.'),400
