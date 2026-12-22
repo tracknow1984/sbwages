@@ -45,6 +45,9 @@ def register(app, db, require, render, success, failure, now, actor):
         if request.method == 'POST':
             try:
                 units = amount(request.form.get('rate'), 'Pickup price per kg', 1000000, 10000)
+                from binflow_invoice_profiles import sole_payer
+                if sole_payer(db()) is not None and units != 16100:
+                    raise ValueError('National collection pricing is locked to $1.61/kg ex GST.')
                 db().execute('BEGIN IMMEDIATE')
                 latest = db().execute('SELECT * FROM bf_pickup_rates ORDER BY id DESC LIMIT 1').fetchone()
                 if request.form.get('version',type=int) != (latest['id'] if latest else 0):
@@ -67,4 +70,5 @@ def register(app, db, require, render, success, failure, now, actor):
             except ValueError as error:
                 return failure(error,'bf_pickup_pricing')
         rates = db().execute('SELECT * FROM bf_pickup_rates ORDER BY id DESC').fetchall()
-        return render('pickup_pricing',section='pickup_pricing',rates=rates)
+        return render('pickup_pricing',section='pickup_pricing',rates=rates, national_locked=__import__('binflow_invoice_profiles').sole_payer(db()) is not None)
+

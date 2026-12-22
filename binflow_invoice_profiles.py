@@ -21,6 +21,19 @@ def migrate(conn):
     """)
 
 
+def sole_payer(conn):
+    """The national billing contract uses the existing BlockTexx portal account."""
+    row = conn.execute("SELECT id FROM bf_client_accounts WHERE lower(username)='blocktexx1'").fetchone()
+    return row['id'] if row else None
+
+
+def require_sole_payer(conn, aid):
+    expected = sole_payer(conn)
+    if expected is not None and aid != expected:
+        raise ValueError('BlockTexx is the sole BinFlow billing recipient.')
+    return aid
+
+
 def defaults(conn, tenant):
     return conn.execute('SELECT * FROM bf_invoice_defaults WHERE tenant=?', (tenant,)).fetchone()
 
@@ -34,6 +47,7 @@ def ledger(options, saved):
 
 
 def save_defaults(conn, tenant, options, account_code, tax_code, rental_account):
+    rental_account = require_sole_payer(conn, rental_account if rental_account is not None else sole_payer(conn))
     account, tax = ledger(options, dict(account_code=account_code, tax_code=tax_code))
     if not tenant or not account or not tax:
         raise ValueError('Choose a current sales account and 10% sales GST code for this Xero organisation.')
@@ -49,8 +63,9 @@ def linked_contact(conn, tenant, aid):
 
 def save_contact(conn, tenant, aid, options, cid):
     contact = next((c for c in options.get('contacts', []) if c['id'] == cid), None)
-    if not contact:
-        raise ValueError('Choose a billing contact from the current Xero directory.')
+    require_sole_payer(conn, aid)
+    if not contact or (sole_payer(conn) is not None and contact['name'].strip().casefold() != 'blocktexx pty ltd'):
+        raise ValueError('Select the BlockTexx Pty Ltd Xero billing contact.')
     conn.execute("""INSERT INTO bf_invoice_contacts VALUES(?,?,?,?) ON CONFLICT(tenant_id,account_id)
         DO UPDATE SET contact_id=excluded.contact_id,contact_name=excluded.contact_name""",
         (tenant, aid, contact['id'], contact['name']))
@@ -108,6 +123,7 @@ def billing_terms(conn, b, selected=None):
             ON a.id=m.account_id AND a.active=1 WHERE m.portal=? AND m.booking_name=?""",
             (b['portal'], b['client_name'].strip())).fetchone()
         aid = routing['account_id'] if routing else selected
+    aid = sole_payer(conn) or aid
     if rate is None:
         profile = price_from_profile(conn, b, aid)
         if profile:
@@ -116,7 +132,8 @@ def billing_terms(conn, b, selected=None):
 
 
 def save_terms(conn, b, aid, form, stamp, actor, *, edit=False):
-    if b['account_id'] is not None and b['account_id'] != aid:
+    require_sole_payer(conn, aid)
+    if sole_payer(conn) is None and b['account_id'] is not None and b['account_id'] != aid:
         raise ValueError('The booking already has a different billing client.')
     if b['cancelled_at'] or not b['locked_at'] or conn.execute(
             "SELECT 1 FROM bf_rental_invoices WHERE booking_id=? AND status!='cancelled'", (b['id'],)).fetchone():
@@ -165,3 +182,4 @@ def previous_manual_choices(conn, tenant):
               AND NOT EXISTS (SELECT 1 FROM bf_auto_drafts d WHERE d.id=i.id)
         ) WHERE pos=1""", (tenant,))
     return {r['portal_account_id']:dict(r) for r in rows}
+

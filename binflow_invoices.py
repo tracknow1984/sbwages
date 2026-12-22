@@ -105,7 +105,8 @@ def draft_values(conn, form, booking):
     cfg = xero.config(conn)
     if not cfg['token_cipher'] or not cfg['tenant_id']:
         raise ValueError('Connect Xero before preparing a draft.')
-    aid = booking['account_id'] if booking else form.get('client',type=int)
+    aid = (profiles.sole_payer(conn) or booking['account_id']) if booking else form.get('client',type=int)
+    profiles.require_sole_payer(conn, aid)
     if not conn.execute('SELECT 1 FROM bf_client_accounts WHERE id=? AND active=1',(aid,)).fetchone():
         raise ValueError('Choose an active billing client.')
     link = profiles.linked_contact(conn,cfg['tenant_id'],aid)
@@ -113,7 +114,7 @@ def draft_values(conn, form, booking):
     if not link:
         profiles.save_contact(conn,cfg['tenant_id'],aid,json.loads(cfg['choices_json']),chosen_contact)
         link = profiles.linked_contact(conn,cfg['tenant_id'],aid)
-    elif chosen_contact and chosen_contact != link['contact_id']:
+    elif (profiles.sole_payer(conn) is not None and link['contact_name'].strip().casefold() != 'blocktexx pty ltd') or (chosen_contact and chosen_contact != link['contact_id']):
         raise ValueError('The saved billing contact changed. Reopen the draft before continuing.')
     cat = conn.execute('SELECT * FROM bf_invoice_categories WHERE id=? AND id!=1',
                        (2 if booking else form.get('category',type=int),)).fetchone()
@@ -328,6 +329,8 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         if not conn.execute('SELECT 1 FROM bf_client_accounts WHERE id=? AND active=1',(aid,)).fetchone():
             abort(400)
         cid = request.form.get('contact','')
+        if profiles.sole_payer(conn) is not None and (aid != profiles.sole_payer(conn) or cid in ('','unlink')):
+            abort(400,'BlockTexx Pty Ltd is the sole billing contact and must remain linked.')
         if not cid:
             abort(400,'Choose a billing contact or select Remove existing link.')
         if cid!='unlink':
@@ -392,7 +395,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         previous = profiles.previous_manual_choices(conn,cfg['tenant_id'])
         initial_aid = booking['account_id'] if booking else values.get('client',type=int)
         initial = previous.get(initial_aid) or defaults
-        return render('invoice_compose',defaults=defaults,initial=initial,previous=previous,tenant=cfg['tenant_id'],section='invoices',categories=categories(conn),accounts=contacts(conn,cfg['tenant_id']),
+        return render('invoice_compose',defaults=defaults,initial=initial,previous=previous,tenant=cfg['tenant_id'],section='invoices',categories=categories(conn),accounts=[a for a in contacts(conn,cfg['tenant_id']) if profiles.sole_payer(conn) is None or a['id']==profiles.sole_payer(conn)],
             options=opts,connected=bool(cfg['tenant_id'] and cfg['token_cipher']),
             booking=booking,booked_lines=transport_lines(booking) if booking else [],error=error or directory_error,
             key=values.get('draft_key') or str(uuid4()),stamp=stamp,due=stamp+timedelta(days=14),
@@ -501,3 +504,4 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         return response
 
     return issued_invoice
+
