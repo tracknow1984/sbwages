@@ -42,3 +42,11 @@
   .invoice-toolbar {align-items:start;}
   .invoice-pagination>div {gap:8px;}
 }
+
+.invoice-pop[popover] {margin:auto;inset:0;width:min(620px,92vw);max-height:88vh;overflow:auto;padding:20px;box-sizing:border-box;border:1px solid #cbd5df;border-radius:14px;color:#173047;background:white;box-shadow:0 16px 60px #071e3640;}
+.invoice-pop::backdrop {background:#10294177;}
+.invoice-pop h2 {margin:0;font-size:20px;}
+.invoice-pop-lines {max-height:40vh;overflow:auto;border-block:1px solid #ced9df;margin:14px 0;}
+.invoice-pop-lines span {flex:1 1 180px;overflow-wrap:anywhere;}
+.invoice-pop-lines .invoice-toolbar + .invoice-toolbar {border-top:1px solid #e4eaef;padding-top:10px;}
+.invoice-pop .invoice-toolbar strong {font-variant-numeric:tabular-nums;}
