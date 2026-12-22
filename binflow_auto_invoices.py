@@ -132,6 +132,9 @@ def reconcile(conn, stamp, *, pods_only=False, requested_transfer=None):
         aid=m['aid'] if m['payer'] else None
         key=f'a{aid}' if aid else f"c{m['client_id'] or m['client_name']}"
         desc=f"MC-{m['id']:06d} · {m['site_name']} · {m['collection_date']} · {m['net_g']/1000:g} kg × ${rate_text(m['rate_units'])}/kg · {m['weight_basis']} reported weight"
+        if m['request_key'].startswith('warehouse:'):
+            desc=(f"Warehouse drop-off · {m['reference']} · {m['site_name']} · {m['collection_date']} · "
+                  f"{m['packaging']} · {m['material']} · {m['net_g']/1000:.3f} kg × ${rate_text(m['rate_units'])}/kg")
         net=(m['net_g']*m['rate_units']+50000)//100000
         add(f'pods:{key}:{first}','POD Collections',first,last,aid,m['payer'] or m['client_name'],
             [charge(f"manual:{m['id']}",desc,net,manual_id=m['id'],net_g=m['net_g'],rate_units=m['rate_units'])],
