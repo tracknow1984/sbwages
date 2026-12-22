@@ -3,6 +3,7 @@
 {% block title %}State collection calendar{% endblock %}
 {% block subtitle %}Client frequencies, planned visits and allocation progress by state.{% endblock %}
 {% block body %}
+{% include 'binflow/shared_rigid_controls.html' %}
 {% if not portal_calendar %}<link rel="stylesheet" href="{{ url_for('static',filename='binflow-hours.css') }}">{% endif %}
 {% if not portal_calendar and current_user.role=='admin' %}<p><a class="button secondary" data-mobile-date-link href="{{ url_for('bf_warehouse_hours',state=selected,date=chosen.isoformat(),view=view) }}">Warehouse hours</a></p>{% endif %}
 {% if not portal_calendar and current_user.role=='admin' and selected %}
@@ -24,7 +25,8 @@
 <section class="bf-month" aria-label="Collection calendar">
 <div class="bf-month-heading">{% for day in days %}<strong>{{ day }}</strong>{% endfor %}</div>
 {% for week in weeks %}<div class="bf-month-week">{% for day in week %}{% set key=day.isoformat() %}<section class="bf-month-day {{ 'outside' if view=='month' and day.month!=chosen.month }} {{ 'today' if key==today }}" aria-label="{{ day.strftime('%A %d %B %Y') }}"><header><strong>{{ day.strftime('%d %b') }}</strong><span>{{ day.strftime('%a') }}</span>{% if not portal_calendar %}<a href="{{ url_for('bf_drivers',date=key,state=selected) }}" aria-label="Driver schedule {{ key }}">Day</a>{% endif %}</header>
-{% include 'binflow/warehouse_hours_day.html' %}
+{% set rigid_day=key %}{% include 'binflow/shared_rigid_block.html' %}
+          {% include 'binflow/warehouse_hours_day.html' %}
           {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small>{{ received(booking) }}</article>{% endfor %}
 {% include 'binflow/calendar_add_allocation.html' %}
 {% if not portal_calendar and manual_admin|default(false) %}<p><a href="{{ url_for('bf_manual_collection_new',date=key) }}">+ Manual collection</a></p>{% endif %}
