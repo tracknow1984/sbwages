@@ -1,0 +1,9 @@
+.rigid-settings {margin:10px 0;font-size:13px}
+.rigid-settings summary {cursor:pointer;font-weight:700}
+.rigid-settings form {display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:12px 0}
+.rigid-settings label {display:grid;gap:4px}
+.bf a.rigid-block, a.rigid-block {display:grid;gap:3px;margin:6px 0;padding:7px;border:1px solid #e0b051;border-left:4px solid #b66a10;border-radius:6px;color:#693906;background:#fff4da;line-height:1.35;font-size:12px;overflow-wrap:anywhere;text-decoration:none}
+.bf a.rigid-overlap,a.rigid-overlap {background:#ffebe8;border-color:#be342c;color:#86201a}
+a.rigid-block:hover {text-decoration:underline}
+a.rigid-block span {display:block}
+
