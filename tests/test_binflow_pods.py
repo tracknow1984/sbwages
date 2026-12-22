@@ -42,6 +42,25 @@ class DailyPODTests(unittest.TestCase):
         with client.session_transaction() as s:s['bf_client_uid']=1;s['bf_client_version']=1
         return client
 
+    def test_daily_pods_separate_rollouts_and_collections(self):
+        self.initial_delivery()
+        self.job(collect=(1,),deliver=(3,))
+        url='/binflow/pods?date=2026-10-19'
+        all_pods=self.client.get(url).text
+        self.assertIn('Bin roll out PODs',all_pods)
+        self.assertIn('Collection / weighted PODs',all_pods)
+        for kind, included, excluded in [('rollout','BF-000001','BF-000002'),
+                                          ('collection','BF-000002','BF-000001')]:
+            page=self.client.get(url+'&pod_type='+kind)
+            self.assertEqual(page.status_code,200)
+            self.assertIn(included,page.text)
+            self.assertNotIn(excluded,page.text)
+            csv_result=self.client.get('/binflow/pods/export.csv?date=2026-10-19&pod_type='+kind)
+            self.assertEqual(csv_result.status_code,200)
+            self.assertIn(included,csv_result.text)
+            self.assertNotIn(excluded,csv_result.text)
+        self.assertEqual(self.client.get(url+'&pod_type=invalid').status_code,400)
+
     def test_admin_force_completion_closes_only_the_selected_pod(self):
         self.job(deliver=(1,))
         self.job(deliver=(2,),site=4)

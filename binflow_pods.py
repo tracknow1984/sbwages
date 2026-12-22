@@ -166,6 +166,8 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         return run_date, view
 
     def daily_jobs(run_date, view):
+        pod_type = request.args.get('pod_type', 'all')
+        if pod_type not in ('all', 'rollout', 'collection', 'other'): abort(400, 'Choose a valid POD type.')
         period=reports.period_view(run_date,request.args.get('period','day'))
         clause = {'signed':'j.pod_deleted_at IS NULL AND j.pod_signed_at IS NOT NULL', 'active': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL',
                   'unfinished': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL AND j.pod_signed_at IS NULL',
@@ -183,6 +185,12 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
                 AND b.status='received' AND b.location_id=j.warehouse_id AND b.truck_id IS NULL
                 ORDER BY i.bin_code LIMIT 1) AS next_weight_item,
             {POD_TOTALS_SQL},
+            CASE WHEN EXISTS (SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect')
+                OR (j.pod_override_reason!='' AND COALESCE(json_extract(j.pod_snapshot,'$.collection_bins'),0)>0)
+                THEN 'collection'
+                WHEN EXISTS (SELECT 1 FROM bf_rollout_slots s WHERE s.job_id=j.id)
+                OR EXISTS (SELECT 1 FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='deliver')
+                THEN 'rollout' ELSE 'other' END AS pod_type,
             (SELECT COUNT(*) FROM bf_job_bins i WHERE i.job_id=j.id AND i.direction='collect' AND i.weighed_at IS NULL) AS unweighed
             FROM bf_jobs j WHERE j.scheduled_date BETWEEN ? AND ? AND j.approval_status='approved' AND (j.status!='cancelled' OR j.pod_override_reason!='') AND ''' + clause +
             ' ORDER BY j.scheduled_date,j.client_name,j.site_name,j.id', (period['first'],period['last'])).fetchall()
@@ -190,7 +198,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             test=db().execute('SELECT client_id FROM bf_live_cycle').fetchone()
             test_only=request.args.get('live_test')=='1'
             rows=[j for j in rows if bool(test and j['pod_client_id']==test['client_id'])==test_only]
-        return [j for j in rows if can_view_job(db(), g.user, j) and (not request.args.get('state') or request.args['state']==j['state'])]
+        return [j for j in rows if (pod_type=='all' or j['pod_type']==pod_type) and can_view_job(db(), g.user, j) and (not request.args.get('state') or request.args['state']==j['state'])]
 
     def closed_job(job_id, require_signed=True):
         j = db().execute('SELECT * FROM bf_jobs WHERE id=?', (job_id,)).fetchone()
