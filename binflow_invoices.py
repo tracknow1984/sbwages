@@ -49,7 +49,8 @@ def migrate(conn):
 
 
 def categories(conn):
-    return conn.execute('SELECT * FROM bf_invoice_categories ORDER BY id').fetchall()
+    return [dict(row,name=invoice_reports.category_label(row['name']))
+            for row in conn.execute('SELECT * FROM bf_invoice_categories ORDER BY id')]
 
 
 def contacts(conn, tenant):
@@ -259,6 +260,7 @@ def pdf_bytes(app, conn, tenant, iid):
 
 
 def register(app, db, require, render, client_access, now, actor,pdf):
+    app.jinja_env.filters['invoice_category_label']=invoice_reports.category_label
     auto.register(app,db,require,render,now,actor)
     invoice_reports.register(app,db,require)
     invoice_pods.register(app,db,require,render,now,actor)
@@ -279,7 +281,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         period=reports.period_view(chosen,'month')
         chosen=period['first']
         period['label']=date.fromisoformat(chosen).strftime('%B %Y')
-        category=request.args.get('category','')
+        category=invoice_reports.category_label(request.args.get('category',''))
         per_page=request.args.get('per_page',24,type=int)
         if per_page not in (6,12,24):
             per_page=24
@@ -287,7 +289,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         args=[period['first'],period['last']]
         if category:
             clauses.append('COALESCE(c.name,d.kind)=?')
-            args.append(category)
+            args.append('POD Collections' if category=='Bin Collections' else category)
         source="""FROM (SELECT id FROM bf_rental_invoices UNION SELECT id FROM bf_auto_drafts) k
             LEFT JOIN bf_rental_invoices i ON i.id=k.id LEFT JOIN bf_auto_drafts d ON d.id=k.id
             LEFT JOIN bf_invoice_categories c ON c.id=i.category_id"""
@@ -347,6 +349,8 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     @require('binflow_office')
     def bf_invoice_category():
         name = ' '.join(request.form.get('name','').split())
+        if name.casefold()=='bin collections':
+            name='POD Collections'
         if not 1<=len(name)<=64 or not name.isprintable():
             flash('Enter a category name of up to 64 characters.','error')
         else:
