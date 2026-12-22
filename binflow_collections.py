@@ -331,7 +331,8 @@ def register_collections(app,db,access,require,render,success,now,actor):
         manual_by_date={}
         if visible():
             for entry in manual_rows(db(),start.isoformat(),end.isoformat(),data['selected']):
-                manual_by_date.setdefault(entry['collection_date'],[]).append(entry)
+                if not entry['request_key'].startswith('warehouse:'):
+                    manual_by_date.setdefault(entry['collection_date'],[]).append(entry)
         return render(template, warehouse_hours=hours, dropoffs=dropoffs, section='collection_calendar', closed_days=closed, test_closed_days=test_closed, manual_by_date=manual_by_date,manual_admin=admin(), **data)
 
     @app.route('/binflow/locations/<int:location_id>/collection-profile',methods=['GET','POST'])
