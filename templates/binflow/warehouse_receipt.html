@@ -14,19 +14,37 @@
 {% if error %}<p class="bf-note" role="alert">{{ error }}</p>{% endif %}
 <section class="bf-panel bf-pad">
 {% if r.net_g is none %}
- <h2>Weigh this package</h2>
+ <h2>Step 2 of 2 · Weigh this drop-off</h2>
  <form method="post" action="{{ url_for('bf_receipt_weigh',rid=r.id) }}" class="bf-form" data-receipt-weigh>
  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
  <label>Material classification<select name="material_id" required><option value="">Select material</option>{% for m in materials %}<option value="{{ m.id }}" {{ 'selected' if (values.get('material_id')|int)==m.id }}>{{ m.name }}</option>{% endfor %}</select></label>
  <label>Gross weight including packaging (kg)<input required type="number" inputmode="decimal" name="gross_kg" min="0.001" max="5000" step="0.001" value="{{ values.get('gross_kg','') }}"></label>
  <label>Packaging or pallet tare (kg)<input required type="number" inputmode="decimal" name="tare_kg" min="0" max="5000" step="0.001" placeholder="Enter 0 if already excluded" value="{{ values.get('tare_kg','') }}"></label>
+ <p>Net weight is gross less tare. Saving creates a Daily POD for office sign-off and releases this stock for baling. Check the weights before saving.</p>
  <output aria-live="polite" data-receipt-net></output>
- <button type="submit" class="primary">Save weight for baling</button>
+ <button type="submit" class="primary">Save weight &amp; create POD</button>
  </form>
  <script src="{{ url_for('static',filename='binflow-receipt-weigh.js') }}" defer></script>
 {% else %}
  <h2>{{ r.net_g|bfkg }} kg net · {{ r.material_name }}</h2>
  <p>Gross {{ r.gross_g|bfkg }} kg · Tare {{ r.tare_g|bfkg }} kg</p>
+ {% if pod %}
+ <h3>Warehouse POD · MC-{{ '%06d'|format(pod.id) }}</h3>
+ <p>{{ 'Voided · excluded from billing' if pod.void_at else 'Signed · linked to an invoice' if pod.draft_id else 'Signed · submitted for invoice review' if pod.signed_at else 'Awaiting office sign-off · not billed' }}</p>
+ {% if office %}
+ <p>{{ r.net_g|bfkg }} kg × ${{ pod.rate_units|pickup_rate }}/kg = {{ ((r.net_g*pod.rate_units+50000)//100000)|money }} ex GST</p>
+ <a class="button secondary" href="{{ url_for('bf_manual_collection',mid=pod.id) }}">{{ 'Review & sign POD' if current_user.role=='admin' and not pod.signed_at and not pod.void_at else 'View POD' }}</a>
+ {% if pod.signed_at and not pod.void_at %}<a class="button secondary" href="{{ url_for('bf_manual_collection_pdf',mid=pod.id) }}">POD PDF</a>{% endif %}
+ {% endif %}
+ {% else %}
+ <p>No linked warehouse POD. Check past billing before creating one.</p>
+ {% if office and current_user.role=='admin' %}
+ <form method="post" action="{{ url_for('bf_receipt_create_pod',rid=r.id) }}">
+ <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+ <label><input type="checkbox" required name="checked" value="yes"> I checked that this delivery has no other POD or invoice.</label>
+ <button type="submit" class="secondary">Create POD for review</button></form>
+ {% endif %}
+ {% endif %}
  <p><strong>{{ remaining|bfkg }} kg</strong> available for baling.</p>
  {% if remaining>0 %}
    {% if r.package_type=='bale' %}<p>If this bale is ready for dispatch, add its full net weight to a new bale and attach the finished bale label. For repacking, enter only the kilos used.</p>{% endif %}
