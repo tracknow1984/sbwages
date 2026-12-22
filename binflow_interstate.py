@@ -477,7 +477,12 @@ def register(app, db, access, require, render, client_access, now, actor):
         collections_by_day = defaultdict(list)
         for collection in collections:
             collections_by_day[collection['collection_date']].append(collection)
-        return page('interstate_calendar',external,invoices=invoices,collections_by_day=collections_by_day,view=view,state=state,chosen=chosen,
+        shared={}
+        from binflow_permissions import is_office
+        if not external and not sbtx.is_sbtx() and is_office(g.user) and vehicle_filter in ('','RIGID'):
+            from binflow_shared_rigid import calendar as shared_calendar
+            shared=shared_calendar(db(),*limits,state,False)
+        return page('interstate_calendar',external,**shared,invoices=invoices,collections_by_day=collections_by_day,view=view,state=state,chosen=chosen,
                     previous=previous,following=following,title=title,weeks=weeks,events=events,pending=pending,cancelled=cancelled,
                     previews=previews,legend=legend,vehicle_filter=vehicle_filter,calendar_vehicles=calendar_vehicles,booking_count=len(rows)+len(collections),today=now()[:10],can_update_booking=can_update_booking(external))
 
@@ -725,6 +730,11 @@ def register(app, db, access, require, render, client_access, now, actor):
                 if row and (not external or team_edit):
                     dispatch.deliver_mail(conn,bid,app.config,now())
                 return redirect(details_url(bid,external))
+            except sqlite3.IntegrityError as error:
+                db().rollback()
+                if not str(error).startswith('Shared rigid:'):
+                    raise
+                return show(str(error)),409
             except ValueError as error:
                 db().rollback()
                 return show(str(error)),400
