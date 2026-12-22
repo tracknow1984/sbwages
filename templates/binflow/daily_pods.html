@@ -10,6 +10,7 @@
 {% set q=request.args.get('q','')[:150] %}
 {% set pod_filters=dict(date=run_date,period=period.key,state=request.args.get('state'),live_test=request.args.get('live_test'),demo=driver_demo or none,pod_type=kind_selected,q=q or none) %}
 <div class="pod-dashboard">
+{% if manual_admin|default(false) %}<div class="bf-actions"><a class="button primary" href="{{ url_for('bf_manual_collection_new',date=run_date) }}">+ Manual collection / historical entry</a></div>{% endif %}
 {% if binflow_driver and not driver_demo and not g.live_cycle %}
 <a class="button primary bf-next" href="{{ url_for('bf_driver_pods',date=run_date) }}">Review &amp; sign my PODs · {{ run_date|display_date }}</a>
 {% endif %}
@@ -38,7 +39,7 @@
     {% if q or request.args.get('state') %}<a class="pod-reset" href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,q=none,state=none)) }}">Clear search</a>{% endif %}
   </form>
   <div class="pod-metrics" aria-label="Matching POD summary">
-    <div><span>Total PODs</span><strong>{{ total }}</strong></div>
+    <div><span>QR PODs</span><strong>{{ total }}</strong></div>
     <div><span>Completed</span><strong class="pod-good">{{ closed }}</strong></div>
     <div><span>Awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
     <div><span>Recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
@@ -68,7 +69,7 @@
     {% if view!='deleted' %}{% set period_export=true %}{% set export_url=url_for('bf_pod_batch_export',**dict(pod_filters,view=view,demo=none)) %}
     {% include 'binflow/report_downloads.html' %}{% endif %}
     <a class="button secondary" href="{{ url_for('bf_pods_export',**dict(pod_filters,view=view,demo=none)) }}">Export CSV</a>
-  </div><p class="bf-muted">Selected downloads use checked rows on this page. Period exports include all matching results.</p></details>
+  </div><p class="bf-muted">Selected downloads use checked rows on this page. Period exports include QR PODs only. Manual collections have a separate CSV below.</p></details>
   <script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>
   {% endif %}
   <section class="bf-panel pod-results" id="pod-list" aria-label="POD results">
@@ -95,7 +96,10 @@
       {% if page<pages %}<a href="{{ url_for('bf_daily_pods',view=view,page=page+1,**pod_filters) }}">Next page ›</a>{% endif %}
     </nav>{% endif %}
   </section>
-  {% if progress %}
+  {% if manual_records|default([]) %}
+{% include 'binflow/manual_collection_table.html' %}
+{% endif %}
+{% if progress %}
   <details class="pod-warehouse-tools" id="pod-warehouse-tools"><summary><strong>Warehouse weigh-ins &amp; weekly completion</strong><span>{{ progress.pending }} pending bins{% if progress.overdue %} · {{ progress.overdue }} overdue PODs{% endif %}</span></summary>{% include 'binflow/pod_backlog.html' %}</details>
   {% endif %}
   <div class="pod-footer"><a href="{{ url_for('bf_workday',date=run_date,summary='1') if binflow_driver or driver_demo else url_for('bf_warehouse') if binflow_warehouse else url_for('bf_collection_calendar',date=run_date) }}">{{ 'Driver day' if binflow_driver or driver_demo else 'Warehouse stock' if binflow_warehouse else 'Collection calendar' }}</a>{% if binflow_office and not driver_demo %}<a href="{{ url_for('bf_client_accounts') }}">Manage client access</a>{% endif %}</div>

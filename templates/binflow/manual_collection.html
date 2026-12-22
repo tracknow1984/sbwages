@@ -1,0 +1,15 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}{{ entry.code }} · Manual collection{% endblock %}
+{% block subtitle %}{{ entry.collection_date|display_date }} · {{ entry.client_name }} · {{ entry.site_name }}{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad" style="max-width:850px">
+<h2>{{ entry.net_g|bfkg }} kg · {{ 'Estimated' if entry.weight_basis=='estimated' else 'Documented (reported)' }}</h2>
+<p>{{ entry.state }} · {{ entry.reference }} · {{ entry.material }} · {{ entry.packaging }}</p>
+<p><strong>{{ 'VOIDED' if entry.void_at else 'Office-reported collection — not a signed QR POD' }}</strong></p>
+<p>{{ entry.source_note }}</p><p class="bf-muted">Entered by {{ entry.created_name }} · {{ entry.created_at|display_datetime }}. No bin custody or inventory changes.</p>
+<div class="bf-table-wrap"><table class="bf-plan-table"><thead><tr><th>Item / line</th><th>Net kg ({{ entry.weight_basis }})</th></tr></thead><tbody>{% for line in lines %}<tr><td>{{ line.line_no }}</td><td>{{ line.net_g|bfkg }}</td></tr>{% endfor %}</tbody><tfoot><tr><th>Total</th><th>{{ entry.net_g|bfkg }} kg</th></tr></tfoot></table></div>
+{% if entry.void_at %}<p>Voided {{ entry.void_at|display_datetime }} · {{ entry.void_reason }}</p>
+{% elif manual_admin %}<details><summary>Void incorrect record (audit retained)</summary><form method="post" action="{{ url_for('bf_manual_collection_void',mid=entry.id) }}" class="bf-form"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><label>Reason<input name="reason" maxlength="500" required></label><button class="secondary" type="submit">Void record</button></form></details>{% endif %}
+<p><a href="{{ url_for('bf_daily_pods',date=entry.collection_date,state=entry.state,pod_type='collection',view='deleted' if entry.void_at else 'active') }}">Back to Daily PODs</a> · <a href="{{ url_for('bf_collection_calendar',date=entry.collection_date,state=entry.state) }}">Collection calendar</a></p>
+</section>
+{% endblock %}

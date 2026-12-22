@@ -78,6 +78,10 @@
           {% include 'binflow/warehouse_hours_day.html' %}
           {% for booking in (dropoffs|default({})).get(key,[]) %}<article class="bf-panel bf-pad bf-cal-dropoff"><strong>{{ booking.arrival }} · Customer drop-off</strong><div>BlockTexx · {{ booking.state }}</div><small>{{ booking.stock }}</small>{{ received(booking) }}</article>{% endfor %}
 {% include 'binflow/calendar_add_allocation.html' %}
+{% if not portal_calendar and manual_admin|default(false) %}<p><a href="{{ url_for('bf_manual_collection_new',date=key) }}">+ Manual collection</a></p>{% endif %}
+{% if not portal_calendar %}{% for m in (manual_by_date|default({})).get(key,[]) %}
+<article class="bf-panel bf-pad bf-manual-calendar-entry" style="border-left:3px solid #387a6e;margin:6px 0"><strong><a href="{{ url_for('bf_manual_collection',mid=m.id) }}">{{ m.client_name }} · {{ m.site_name }}</a></strong><div>{{ m.state }} · {{ m.net_g|bfkg }} kg</div><small>{{ m.code }} · Manual · {{ 'Estimated' if m.weight_basis=='estimated' else 'Reported documented' }}</small></article>
+{% endfor %}{% endif %}
           {% if expanded_calendar and date>=route_start %}<button type="button" class="secondary bf-cal-mobile-open" data-expand-date="{{ key }}" aria-controls="calendar-expanded-day">Day details</button>{% endif %}
           {% include 'binflow/calendar_closed_day.html' %}
           <div class="bf-date-events">{% for event in calendar_events.get(key,[]) %}{% set group=event.group %}{% set day=event.day %}
@@ -95,7 +99,7 @@
               {% if day.jobs and (day.trips or day.baling or day.exceptions) %}<span class="bf-cal-event-warning">{{ day.jobs|length }} existing {{ 'job' if day.jobs|length==1 else 'jobs' }}</span>{% endif %}
             </button>
           {% endfor %}</div>
-          <p class="bf-cal-mobile-empty">Nothing scheduled for this date.</p>
+          {% if not (manual_by_date|default({})).get(key) %}<p class="bf-cal-mobile-empty">Nothing scheduled for this date.</p>{% endif %}
         </td>
       {% endfor %}</tr>{% endfor %}</tbody>
     </table>

@@ -120,6 +120,8 @@ def register_binflow(app, db, require):
     db = install_demo_database(app, db, now)
     with app.app_context():
         db().executescript(SCHEMA)
+        from binflow_manual_collections import migrate as migrate_manual_collections
+        migrate_manual_collections(db())
         migrate_sizes(db())
         from binflow_xero import migrate as migrate_xero
         migrate_xero(db())
@@ -1516,6 +1518,8 @@ def register_binflow(app, db, require):
 
     register_qr(app, db, access, require, allowed, render, success, failure, now, actor)
     register_approvals(app,db,access,require,allowed,render,job,items,bins,event,success,failure,now,actor,reopen_requests,approve_requests)
+    from binflow_manual_collections import register as register_manual_collections
+    register_manual_collections(app,db,access,render,now,actor)
     register_collections(app,db,access,require,render,success,now,actor)
     from binflow_calendar_reset import register as register_calendar_reset
     register_calendar_reset(app,db,require,render,success,now,actor)

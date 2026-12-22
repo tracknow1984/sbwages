@@ -1,0 +1,23 @@
+{% extends 'binflow/layout.html' %}
+{% block title %}Manual collection entry{% endblock %}
+{% block subtitle %}Current or historical material loads without QR-tracked bins{% endblock %}
+{% block body %}
+<section class="bf-panel bf-pad" style="max-width:760px">
+<p class="bf-note">This records an actual collection reported by the office. It does not create, allocate or move QR bins, generate signatures, create warehouse stock or release billing. Use estimated weights only when actual individual readings are unavailable.</p>
+<form method="post" class="bf-form">
+<input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="request_key" value="{{ form.get('request_key') }}">
+<label>Collection date<input type="date" name="collection_date" max="{{ today }}" min="2000-01-01" value="{{ form.get('collection_date') }}" required></label>
+<label>Client / site<select name="site_id" required><option value="">Choose site</option>{% for s in sites %}<option value="{{ s.id }}" {{ 'selected' if form.get('site_id')|string==s.id|string }}>{{ s.state }} · {{ s.client_name }} · {{ s.name }}</option>{% endfor %}</select></label>
+<label>Load reference<input name="reference" maxlength="100" value="{{ form.get('reference','') }}" placeholder="e.g. docket no. or manual run reference" required></label>
+<label>Material<input name="material" maxlength="100" value="{{ form.get('material','') }}" placeholder="e.g. PC MIX, unknown textile material" required></label>
+<label>Packaging / container type<input name="packaging" maxlength="80" list="manual-packaging" value="{{ form.get('packaging','') }}" placeholder="e.g. 1100 L untracked bins" required></label>
+<datalist id="manual-packaging"><option value="1100 L"><option value="240 L"><option value="Pallets"><option value="Bags"><option value="Bales"><option value="Loose / bulk"></datalist>
+<label>Weight basis<select name="weight_basis" required><option value="">Choose basis</option><option value="estimated" {{ 'selected' if form.get('weight_basis')=='estimated' }}>Estimated / allocated from reported total</option><option value="documented" {{ 'selected' if form.get('weight_basis')=='documented' }}>Documented net weights (source noted below)</option></select></label>
+<label>Net weights in kg (one load per line; comma-separated item weights)
+<textarea name="weights" rows="6" maxlength="40000" placeholder="Example: 120, 140, 110&#10;130, 115, 125" required>{{ form.get('weights','') }}</textarea></label>
+<p class="bf-muted">For loose material without individual containers, type one total weight per load. Multiple lines create separate dockets with numbered references.</p>
+<label>Source / evidence / notes<textarea name="source_note" rows="4" maxlength="1000" required placeholder="Who reported the collection, source of total weight, estimate method, or weigh docket reference">{{ form.get('source_note','') }}</textarea></label>
+<button type="submit" class="primary">Record manual collection loads</button>
+</form><p><a href="{{ url_for('bf_daily_pods',date=form.get('collection_date')) }}">Back to Daily PODs</a></p>
+</section>
+{% endblock %}

@@ -251,7 +251,13 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         progress = None
         if view == 'active' and not getattr(g, 'bf_demo_token', None) and (is_office(g.user) or is_warehouse(g.user)):
             progress = warehouse_progress(db(), g.user, now(), run_date)
-        return render('daily_pods', period=reports.period_view(run_date,request.args.get('period','day')),progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
+        from binflow_manual_collections import visible, admin, rows as manual_rows, summary as manual_summary
+        report_period=reports.period_view(run_date,request.args.get('period','day'))
+        manual_visible=visible()
+        manual_records=manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
+                                   request.args.get('q','')[:150],void=view=='deleted') if manual_visible and pod_type in ('all','collection') and view in ('active','deleted') else []
+        return render('daily_pods', manual_records=manual_records,manual_summary=manual_summary(manual_records),manual_admin=admin(),manual_visible=manual_visible,
+                      period=report_period,progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
                       total=total,page=page,pages=pages,page_size=page_size,type_counts=type_counts,
                       filtered_totals=filtered_totals,group_totals=group_totals,
                       open_count=open_count,total_net=sum(j['net'] or 0 for j in jobs),closed=sum(bool(j['pod_signed_at']) for j in jobs))
