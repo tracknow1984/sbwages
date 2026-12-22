@@ -10,7 +10,7 @@
 <form method="get" class="invoice-filters">
   <input type="hidden" name="period" value="month">
   <label>Month<input type="month" name="date" required value="{{ chosen[:7] }}" min="1900-01" max="9998-12"></label>
-  <label>Category<select name="category"><option value="">All categories</option>{% for c in categories %}<option value="{{ c.name }}" {{ 'selected' if category==c.name }}>{{ 'POD Invoices' if c.name=='POD Collections' else c.name }}</option>{% endfor %}</select></label>
+  <label>Category<select name="category"><option value="">All categories</option>{% for c in categories %}<option value="{{ c.name }}" {{ 'selected' if category==c.name }}>{{ c.name }}</option>{% endfor %}</select></label>
   <label>Rows<select name="per_page">{% for size in (6,12,24) %}<option value="{{ size }}" {{ 'selected' if size==per_page }}>{{ size }}</option>{% endfor %}</select></label>
   <button class="primary">Apply</button>
 </form>
@@ -34,7 +34,7 @@
   <td data-label="Select" data-record-text><input type="checkbox" form="report-downloads" name="selected" value="{{ r.id }}" aria-label="Select {{ r.invoice_number or r.client }}"></td>
   <td data-label="Client" data-record-text><strong>{{ r.client }}</strong></td>
   <td data-label="Invoice no." data-record-text><a href="{{ url_for('bf_auto_review',did=r.id) if r.auto_id else url_for('bf_rental_invoice',identifier=r.id) }}">{{ 'Test · ' if r.mode=='test' }}{{ r.invoice_number or ('Open invoice' if r.saved_id else 'Review draft') }}</a></td>
-  <td data-label="Category">{{ r.kind }}</td>
+  <td data-label="Category">{{ r.kind|invoice_category_label }}</td>
   <td data-label="Period">{{ r.start|display_date }}{% if r.start!=r.end %}<small>to {{ r.end|display_date }}</small>{% endif %}</td>
   <td data-label="Incl. GST">{{ 'Pricing incomplete' if r.issue and not r.saved_id else r.total|money }}</td>
   <td data-label="Status">{% if r.sync_problem %}<strong>Check Xero · Last saved </strong>{% endif %}{% if r.saved_id %}{{ 'Unsent · BinFlow only' if r.status=='preview' else 'Check Xero result' if r.status in ('sending','uncertain') else (r.xero_status or r.status)|capitalize }}{% else %}{{ 'Needs setup · Unsent' if r.issue else 'Unsent · BinFlow only' if r.kind=='Transport' else 'Fortnight open' if r.end>=today else 'Ready for review' }}{% endif %}</td>
@@ -55,7 +55,7 @@
 {% for r in rows %}
 {% set info=previews[r.id] %}
 <section popover id="invoice-view-{{ loop.index }}" class="invoice-pop" data-record-text aria-label="Invoice details">
-  <div class="invoice-toolbar"><strong>{{ r.invoice_number or ('Invoice' if r.saved_id else 'Draft') }} · {{ r.kind }}</strong><button class="secondary" type="button" popovertarget="invoice-view-{{ loop.index }}" popovertargetaction="hide">Close</button></div>
+  <div class="invoice-toolbar"><strong>{{ r.invoice_number or ('Invoice' if r.saved_id else 'Draft') }} · {{ r.kind|invoice_category_label }}</strong><button class="secondary" type="button" popovertarget="invoice-view-{{ loop.index }}" popovertargetaction="hide">Close</button></div>
   <h2>{{ r.client }}</h2>
   <p>{{ r.start|display_date }}{% if r.end!=r.start %} – {{ r.end|display_date }}{% endif %} · {{ (r.xero_status or r.status or 'Draft')|capitalize }}</p>
   {% if r.issue %}<p>{{ r.issue }}</p>{% endif %}
