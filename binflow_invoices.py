@@ -267,15 +267,18 @@ def register(app, db, require, render, client_access, now, actor,pdf):
     def bf_invoices():
         conn = db()
         auto.refresh(conn,now(),True)
-        period,chosen=invoice_period(request.args,now()[:10])
+        chosen=request.args.get('date') or now()[:10]
+        if re.fullmatch(r'[0-9]{4}-[0-9]{2}',chosen):
+            chosen+='-01'
+        period=reports.period_view(chosen,'month')
+        chosen=period['first']
+        period['label']=date.fromisoformat(chosen).strftime('%B %Y')
         category=request.args.get('category','')
         per_page=request.args.get('per_page',6,type=int)
         if per_page not in (6,12,24):
             per_page=6
-        clauses,args=[],[]
-        if period['key']!='all':
-            clauses.append(invoice_reports.INVOICE_DATE+' BETWEEN ? AND ?')
-            args.extend((period['first'],period['last']))
+        clauses=[invoice_reports.INVOICE_DATE+' BETWEEN ? AND ?']
+        args=[period['first'],period['last']]
         if category:
             clauses.append('COALESCE(c.name,d.kind)=?')
             args.append(category)
@@ -283,7 +286,24 @@ def register(app, db, require, render, client_access, now, actor,pdf):
             LEFT JOIN bf_rental_invoices i ON i.id=k.id LEFT JOIN bf_auto_drafts d ON d.id=k.id
             LEFT JOIN bf_invoice_categories c ON c.id=i.category_id"""
         where=(' WHERE '+' AND '.join(clauses)) if clauses else ''
-        count=conn.execute('SELECT COUNT(*) '+source+where,args).fetchone()[0]
+        amount_sql="""COALESCE(json_extract(i.snapshot_json,'$.subtotal')+json_extract(i.snapshot_json,'$.gst'),
+                (SELECT SUM(json_extract(x.value,'$.net')+json_extract(x.value,'$.tax'))
+                 FROM json_each(d.lines) x),0)"""
+        # Aggregate the full filtered register before pagination, once per invoice ID.
+        count,issued,drafts,excluded=conn.execute(f"""
+            WITH register AS (
+                SELECT {amount_sql} AS cents, CASE
+                    WHEN ({auto.INVOICED_SQL}) AND i.xero_status IN ('AUTHORISED','PAID') THEN 'issued'
+                    WHEN ({auto.INVOICED_SQL}) AND i.xero_status IN ('DRAFT','SUBMITTED') THEN 'draft'
+                    WHEN i.mode='actual' AND i.status='preview'
+                        AND COALESCE(i.xero_status,'') NOT IN ('VOIDED','DELETED') THEN 'draft'
+                    WHEN i.id IS NULL AND d.state='open' AND COALESCE(d.issue,'')=''
+                        AND d.group_key NOT LIKE 'pods:live-test:%' THEN 'draft'
+                    ELSE 'excluded' END AS stage
+                {source}{where})
+            SELECT COUNT(*),COALESCE(SUM(cents) FILTER (WHERE stage='issued'),0),
+                COALESCE(SUM(cents) FILTER (WHERE stage='draft'),0),
+                COUNT(*) FILTER (WHERE stage='excluded') FROM register""",args).fetchone()
         pages=max(1,(count+per_page-1)//per_page)
         page=min(pages,max(1,request.args.get('page',1,type=int)))
         rows=conn.execute(f"""SELECT k.id,i.id AS saved_id,d.id AS auto_id,i.invoice_number,i.reference,
@@ -296,13 +316,12 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                 ELSE COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client) END AS client,
             COALESCE(c.name,d.kind) AS kind,COALESCE(i.period_start,d.start) AS start,
             COALESCE(i.period_end,d.end) AS end,{invoice_reports.INVOICE_DATE} AS date,
-            COALESCE(json_extract(i.snapshot_json,'$.subtotal')+json_extract(i.snapshot_json,'$.gst'),
-                (SELECT SUM(json_extract(x.value,'$.net')+json_extract(x.value,'$.tax'))
-                 FROM json_each(d.lines) x),0) AS total
+            {amount_sql} AS total
             {source}{where} ORDER BY {invoice_reports.INVOICE_DATE} DESC,COALESCE(i.created_at,d.end) DESC,k.id DESC LIMIT ? OFFSET ?""",
             (profiles.sole_payer(conn),*args,per_page,(page-1)*per_page)).fetchall()
         supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
         return render('invoices_admin',section='invoices',supporting=supporting,categories=categories(conn),
+                      issued=issued,drafts=drafts,excluded=excluded,
                       rows=rows,count=count,page=page,pages=pages,per_page=per_page,category=category,
                       today=now()[:10],period=period,chosen=chosen)
 
