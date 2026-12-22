@@ -320,11 +320,18 @@ def register(app, db, require, render, client_access, now, actor,pdf):
                 ELSE COALESCE(json_extract(i.snapshot_json,'$.contact.name'),d.client) END AS client,
             COALESCE(c.name,d.kind) AS kind,COALESCE(i.period_start,d.start) AS start,
             COALESCE(i.period_end,d.end) AS end,{invoice_reports.INVOICE_DATE} AS date,
-            {amount_sql} AS total
+            {amount_sql} AS total,
+            COALESCE(json_extract(i.snapshot_json,'$.lines'),d.lines,'[]') AS preview_lines,
+            json_extract(i.snapshot_json,'$.gst') AS saved_tax
             {source}{where} ORDER BY {invoice_reports.INVOICE_DATE} DESC,COALESCE(i.created_at,d.end) DESC,k.id DESC LIMIT ? OFFSET ?""",
             (payer_id,payer_id,*args,per_page,(page-1)*per_page)).fetchall()
+        previews={}
+        for row in rows:
+            lines=json.loads(row['preview_lines'])
+            tax=row['saved_tax'] if row['saved_tax'] is not None else sum(line.get('tax',0) for line in lines)
+            previews[row['id']]=dict(lines=lines,tax=tax,net=row['total']-tax)
         supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
-        return render('invoices_admin',section='invoices',supporting=supporting,categories=categories(conn),
+        return render('invoices_admin',previews=previews,section='invoices',supporting=supporting,categories=categories(conn),
                       issued=issued,drafts=drafts,excluded=excluded,
                       rows=rows,count=count,page=page,pages=pages,per_page=per_page,category=category,
                       today=now()[:10],period=period,chosen=chosen)
