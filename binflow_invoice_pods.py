@@ -65,6 +65,17 @@ def documents(conn, keys, client=None):
         ' ORDER BY links.invoice_id,p.booking_id',(wanted,client['id']) if client is not None else (wanted,))
     for row in transfers:
         result.setdefault(row['invoice_id'],[]).append(dict(row))
+    if client is None:
+        for row in conn.execute("""WITH sources AS (
+            SELECT id,json_extract(snapshot_json,'$.lines') AS items FROM bf_rental_invoices
+            WHERE id IN (SELECT value FROM json_each(?))
+            UNION ALL SELECT d.id,d.lines FROM bf_auto_drafts d WHERE d.id IN (SELECT value FROM json_each(?))
+            AND NOT EXISTS(SELECT 1 FROM bf_rental_invoices i WHERE i.id=d.id))
+            SELECT DISTINCT s.id AS invoice_id,'warehouse' AS kind,m.id,'Warehouse POD '||m.reference AS label
+            FROM sources s,json_each(s.items) line JOIN bf_manual_collections m
+              ON m.id=json_extract(line.value,'$.manual_id')
+            WHERE m.request_key LIKE 'warehouse:%' AND m.signed_at IS NOT NULL AND m.void_at IS NULL""",(wanted,wanted)):
+            result.setdefault(row['invoice_id'],[]).append(dict(row))
     return result
 
 
@@ -211,7 +222,7 @@ def register(app,db,require,render,now,actor):
         if not row: abort(404)
         return document_response(row['document'],row['filename'])
 
-    @app.get('/binflow/invoices/<identifier>/pods/<any(job,file,transfer):kind>/<int:doc_id>/preview.pdf')
+    @app.get('/binflow/invoices/<identifier>/pods/<any(job,file,transfer,warehouse):kind>/<int:doc_id>/preview.pdf')
     @require('binflow_office')
     def bf_invoice_pod_preview(identifier,kind,doc_id):
         conn=db()
@@ -219,7 +230,10 @@ def register(app,db,require,render,now,actor):
         doc=next((p for p in attached if p['kind']==kind and p['id']==doc_id),None)
         if not doc:
             abort(404)
-        if kind=='file':
+        if kind=='warehouse':
+            from binflow_manual_collections import pdf_bytes
+            data=pdf_bytes(conn,doc_id)
+        elif kind=='file':
             data=file_content(conn,identifier,doc_id)
         elif kind=='transfer':
             data=transfer_content(app,conn,doc_id)
