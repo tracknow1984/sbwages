@@ -5,7 +5,7 @@
 <a href="{{ url_for('bf_invoice_pod_preview',identifier=identifier,kind=pod.kind,doc_id=pod.id) }}" data-preview="application/pdf" data-name="{{ pod.label }}" aria-label="Quick view {{ pod.label }}">{{ label }}</a>
 {% endmacro %}
 {% block body %}
-<link rel="stylesheet" href="{{ url_for('static',filename='binflow-invoices.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-invoices.css',v='quick-view') }}">
 <div class="bf-invoice-register">
 <form method="get" class="invoice-filters">
   <input type="hidden" name="period" value="month">
@@ -33,7 +33,7 @@
   <td data-label="Select" data-record-text><input type="checkbox" form="report-downloads" name="selected" value="{{ r.id }}" aria-label="Select {{ r.invoice_number or r.client }}"></td>
   <td data-label="Invoice / client" data-record-text><strong>{{ r.client }}</strong><div class="invoice-links"><a href="{{ url_for('bf_auto_review',did=r.id) if r.auto_id else url_for('bf_rental_invoice',identifier=r.id) }}">{{ 'Test · ' if r.mode=='test' }}{{ r.invoice_number or ('Open invoice' if r.saved_id else 'Review draft') }}</a>
     {% set preview_label = 'Quick view draft' if not r.saved_id or r.status=='preview' or r.xero_status in ('DRAFT','SUBMITTED') else 'Quick view invoice' %}
-    <a href="{{ url_for('bf_invoice_document',identifier=r.id,preview=1) }}" data-preview="application/pdf" data-name="{{ preview_label }} · {{ r.invoice_number or r.client }} · {{ r.end|display_date }}">{{ preview_label }}</a>
+    <button type="button" class="secondary compact" popovertarget="invoice-view-{{ loop.index }}">{{ preview_label }}</button>
     <a href="{{ url_for('bf_invoice_document',identifier=r.id) }}" aria-label="Download invoice {{ r.invoice_number or r.client }}{{ ' and PODs' if supporting.get(r.id) }}">{{ 'Invoice + PODs PDF' if supporting.get(r.id) else 'Invoice PDF' }}</a></div></td>
   <td data-label="Category">{{ r.kind }}</td>
   <td data-label="Period">{{ r.start|display_date }}{% if r.start!=r.end %}<small>to {{ r.end|display_date }}</small>{% endif %}</td>
@@ -47,6 +47,26 @@
 </tr>{% else %}<tr><td colspan="7">No invoices or drafts match these filters.</td></tr>{% endfor %}
 </tbody></table>
 </section>
+{% for r in rows %}
+{% set info=previews[r.id] %}
+<section popover id="invoice-view-{{ loop.index }}" class="invoice-pop" data-record-text aria-label="Invoice details">
+  <div class="invoice-toolbar"><strong>{{ r.invoice_number or ('Invoice' if r.saved_id else 'Draft') }} · {{ r.kind }}</strong><button class="secondary" type="button" popovertarget="invoice-view-{{ loop.index }}" popovertargetaction="hide">Close</button></div>
+  <h2>{{ r.client }}</h2>
+  <p>{{ r.start|display_date }}{% if r.end!=r.start %} – {{ r.end|display_date }}{% endif %} · {{ (r.xero_status or r.status or 'Draft')|capitalize }}</p>
+  {% if r.issue %}<p>{{ r.issue }}</p>{% endif %}
+  <div class="invoice-pop-lines">
+  {% for line in info.lines %}
+    <div class="invoice-toolbar"><span>{{ line.description or line.size or 'Invoice line' }}</span><strong>{{ (line.get('net',0)+line.get('tax',0))|money }}</strong></div>
+  {% else %}<p>No line items recorded.</p>{% endfor %}
+  </div>
+  {% if r.issue and not r.saved_id %}<strong>Pricing incomplete</strong>{% else %}
+  <div class="invoice-toolbar">Ex GST <span>{{ info.net|money }}</span></div>
+  <div class="invoice-toolbar">GST <span>{{ info.tax|money }}</span></div>
+  <div class="invoice-toolbar"><strong>Total incl. GST</strong><strong>{{ r.total|money }}</strong></div>
+  {% endif %}
+  <a href="{{ url_for('bf_invoice_document',identifier=r.id) }}">Download PDF{% if supporting.get(r.id) %} with PODs{% endif %}</a>
+</section>
+{% endfor %}
 <nav class="invoice-pagination" aria-label="Invoice pages">
   <span>{{ (page-1)*per_page+1 if count else 0 }}–{{ [(page-1)*per_page+rows|length,count]|min }} of {{ count }}</span>
   <div>{% if page>1 %}<a class="button secondary" href="{{ url_for('bf_invoices',page=page-1,period=period.key,date=chosen,category=category,per_page=per_page) }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a class="button secondary" href="{{ url_for('bf_invoices',page=page+1,period=period.key,date=chosen,category=category,per_page=per_page) }}">Next</a>{% endif %}</div>
