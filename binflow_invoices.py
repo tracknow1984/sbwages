@@ -274,9 +274,9 @@ def register(app, db, require, render, client_access, now, actor,pdf):
         chosen=period['first']
         period['label']=date.fromisoformat(chosen).strftime('%B %Y')
         category=request.args.get('category','')
-        per_page=request.args.get('per_page',6,type=int)
+        per_page=request.args.get('per_page',24,type=int)
         if per_page not in (6,12,24):
-            per_page=6
+            per_page=24
         clauses=[invoice_reports.INVOICE_DATE+' BETWEEN ? AND ?']
         args=[period['first'],period['last']]
         if category:
