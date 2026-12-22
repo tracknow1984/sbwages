@@ -339,7 +339,7 @@ def register(app, db, require, render, client_access, now, actor,pdf):
             lines=json.loads(row['preview_lines'])
             tax=row['saved_tax'] if row['saved_tax'] is not None else sum(line.get('tax',0) for line in lines)
             previews[row['id']]=dict(lines=lines,tax=tax,net=row['total']-tax)
-        supporting=invoice_pods.documents(conn,[r['id'] for r in rows if r['saved_id']])
+        supporting=invoice_pods.documents(conn,[r['id'] for r in rows])
         return render('invoices_admin',sync=sync,previews=previews,section='invoices',supporting=supporting,categories=categories(conn),
                       issued=issued,drafts=drafts,excluded=excluded,
                       rows=rows,count=count,page=page,pages=pages,per_page=per_page,category=category,
