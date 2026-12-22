@@ -254,6 +254,10 @@ def register_binflow(app, db, require):
             report['blocktexx1_can_edit'] = bool(account and account['active'] and 'profiles.schedule' in rights_for(db(),account['id']))
             report['blocktexx1_edits_profiles'] = bool(account and account['active'] and 'profiles.edit' in rights_for(db(),account['id']))
             app.logger.warning('BinFlow structured client schedules %s',json.dumps(report,sort_keys=True))
+        from binflow_shared_rigid import migrate as migrate_shared_rigid
+        migrate_shared_rigid(db())
+    from binflow_shared_rigid import register as register_shared_rigid
+    register_shared_rigid(app,db,require,now)
     app.jinja_env.filters['bfkg'] = kg
 
     def allowed():
@@ -928,7 +932,7 @@ def register_binflow(app, db, require):
                     return success('Collection schedule approved. Choose a truck to add it to a driver run.','bf_job',job_id=jid)
                 return success('Job saved as an allocation awaiting approval. Collection serials and empty delivery quantities are recorded for review; warehouse empties remain free to scan.', 'bf_job', job_id=jid)
             except (ValueError, sqlite3.IntegrityError) as error:
-                return failure(error if isinstance(error,ValueError) else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
+                return failure(error if isinstance(error,ValueError) or str(error).startswith('Shared rigid:') else ValueError('One of these bins was just reserved by another user. Please refresh and select available bins.'), 'bf_new_job', calendar='1' if calendar_allocation else None,state=allocation_state, site=request.form.get('site_id',''), warehouse=request.form.get('warehouse_id',''),purpose=purpose,date=request.form.get('scheduled_date',''),collection_request=request.form.get('collection_request',''),
                                truck_id=request.form.get('truck_id') if empty_delivery else None,driver_id=request.form.get('driver_id') if empty_delivery else None,
                                rollout_stacking='yes' if empty_delivery and 'yes' in request.form.getlist('rollout_stacking') else None,
                                **{'register_'+k: v for k,v in rollout_register.items()})
