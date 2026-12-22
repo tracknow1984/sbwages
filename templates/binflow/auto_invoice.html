@@ -1,4 +1,4 @@
-{% extends 'binflow/layout.html' %}{% block title %}{{ d.kind }} invoice{% endblock %}
+{% extends 'binflow/layout.html' %}{% block title %}{{ d.kind|invoice_category_label }} invoice{% endblock %}
 {% block subtitle %}{{ d.client }} · {{ d.start|display_date }} – {{ d.end|display_date }}{% endblock %}
 {% block body %}{% if d.kind=='Transport' %}<a href="{{ office_transfer_link(d.group_key.split(':')[1]) }}">← Transfer booking</a> · {% endif %}<a href="{{ url_for('bf_invoices') }}">← All Invoices</a>
 <section class="bf-panel bf-pad"><h2>{{ 'Approved invoice' if d.state=='approved' else 'Xero draft' if d.state=='drafted' else 'Review invoice' }}</h2>
