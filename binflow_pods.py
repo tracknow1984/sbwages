@@ -190,7 +190,9 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
 
     def daily_jobs(run_date, view, all_types=False):
         pod_type = request.args.get('pod_type', 'all')
-        if pod_type not in ('all', 'rollout', 'collection', 'other'): abort(400, 'Choose a valid POD type.')
+        if pod_type=='manual' and request.endpoint=='bf_daily_pods' and is_office(g.user):
+            if not all_types: return []
+        elif pod_type not in ('all', 'rollout', 'collection', 'other'): abort(400, 'Choose a valid POD type.')
         period=reports.period_view(run_date,pod_period())
         clause = {'signed':'j.pod_deleted_at IS NULL AND j.pod_signed_at IS NOT NULL', 'active': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL',
                   'unfinished': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL AND j.pod_signed_at IS NULL',
@@ -262,12 +264,19 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         from binflow_manual_collections import visible, admin, rows as manual_rows, summary as manual_summary
         report_period=reports.period_view(run_date,pod_period())
         manual_visible=visible()
-        manual_records=manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
-                                   request.args.get('q','')[:150],void=view=='deleted',sign_status=view if view in ('signed','unfinished') else 'all') if manual_visible and pod_type in ('all','collection') and view in ('active','deleted','signed','unfinished') else []
-        manual_open_count=len(manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
-                                   request.args.get('q','')[:150],sign_status='unfinished')) if manual_visible and pod_type in ('all','collection') else 0
-        open_count+=manual_open_count
-        return render('daily_pods', manual_records=manual_records,manual_summary=manual_summary(manual_records),manual_admin=admin(),manual_visible=manual_visible,
+        def matched_manual(void=False):
+            return manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
+                               request.args.get('q','')[:150],void=void) if manual_visible else []
+        current=matched_manual()
+        manual_total=len(current)
+        pending=[r for r in current if not r['signed_at']]
+        matching=(matched_manual(True) if view=='deleted' else [] if view=='archived' else
+                  pending if view=='unfinished' else [r for r in current if r['signed_at']] if view=='signed' else current)
+        include_manual=pod_type in ('all','collection','manual')
+        manual_records=matching if include_manual else []
+        if include_manual:
+            open_count+=len(pending)
+        return render('daily_pods',manual_total=manual_total,manual_matching=len(matching),manual_pending=len(pending), manual_records=manual_records,manual_summary=manual_summary(manual_records),manual_admin=admin(),manual_visible=manual_visible,
                       period=report_period,progress=progress, section='pods', run_date=run_date, view=view, jobs=page_jobs,
                       total=total,page=page,pages=pages,page_size=page_size,type_counts=type_counts,
                       filtered_totals=filtered_totals,group_totals=group_totals,
