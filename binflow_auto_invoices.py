@@ -610,7 +610,7 @@ def register(app,db,require,render,now,actor):
                 profile = draft_profile(conn,d,request.values.get('billing_client',type=int),options)
                 if not d['account_id']:
                     clients = conn.execute('SELECT id,name,username FROM bf_client_accounts WHERE active=1 ORDER BY name,id').fetchall()
-        return render('auto_invoice',profile=profile,options=options,billing_clients=clients,section='invoices',d=d,lines=lines,net=net,tax=tax,reason=reason,link=link,cfg=cfg,
+        return render('auto_invoice',national_payer_id=profiles.sole_payer(conn),profile=profile,options=options,billing_clients=clients,section='invoices',d=d,lines=lines,net=net,tax=tax,reason=reason,link=link,cfg=cfg,
             ready=d['kind']=='Transport' or d['end']<now()[:10],
             email=conn.execute('SELECT email FROM bf_billing_emails WHERE account_id=?',(d['account_id'],)).fetchone(),
             invoice=invoice,xero_reference=reference,po_number=po)

@@ -1,14 +1,108 @@
 {% extends 'binflow/layout.html' %}{% block title %}{{ d.kind|invoice_category_label }} invoice{% endblock %}
-{% block subtitle %}{{ d.client }} · {{ d.start|display_date }} – {{ d.end|display_date }}{% endblock %}
-{% block body %}{% if d.kind=='Transport' %}<a href="{{ office_transfer_link(d.group_key.split(':')[1]) }}">← Transfer booking</a> · {% endif %}<a href="{{ url_for('bf_invoices') }}">← All Invoices</a>
+{% block subtitle %}{% if d.kind!='POD Collections' %}{{ d.client }} · {% endif %}{{ d.start|display_date }} – {{ d.end|display_date }}{% endblock %}
+{% block body %}
+{% if d.kind=='POD Collections' %}
+{% set payer = (link.contact_name if link else d.client) or 'Unassigned' %}
+{% if payer|trim|lower in ['client','client pty ltd'] and d.account_id and d.account_id==national_payer_id %}{% set payer='BlockTexx Pty Ltd' %}{% endif %}
+{% set weight = lines|selectattr('net_g','number')|sum(attribute='net_g') %}
+{% macro kilos(g) %}{{ '{:,.3f}'.format(g/1000).rstrip('0').rstrip('.') }}{% endmacro %}
+<style>
+.bf .ir{container-type:inline-size;color:#142e46;font-size:14px;min-width:0}
+.ir *{box-sizing:border-box}
+.ir .ir-tools,.ir .ir-title,.ir .ir-sum{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.ir .ir-tools{margin:0 0 14px}
+.ir a{font-weight:650;color:#075f83;text-decoration:none}
+.ir a:hover{text-decoration:underline}
+.ir a.ir-pdf{background:#123953;color:white;border-radius:9px;padding:11px 16px;font-size:13px}
+.ir .ir-sheet{background:white;border:1px solid #dbe5ed;border-radius:15px;overflow:hidden;margin-bottom:14px}
+.ir .ir-title{padding:20px 18px;background:#f0f7fa;gap:16px}
+.ir .ir-title>div{min-width:0;overflow-wrap:anywhere}
+.ir .ir-k{display:block;text-transform:uppercase;color:#48657b;letter-spacing:.08em;font-size:11px;font-weight:750;margin-bottom:5px}
+.ir .ir-big{display:block;font-size:clamp(18px,2.3cqi,25px);font-weight:750;line-height:1.3;letter-spacing:-.025em}
+.ir .ir-sub{font-size:12px;margin-top:5px;color:#48657b;display:block}
+.ir .ir-tag,.ir .ir-pod{display:inline-block;border-radius:7px;padding:6px 9px;color:#076456;background:#dcf4ed;font-weight:700;font-size:12px}
+.ir .ir-tag{color:#754900;background:#ffedc6}
+.ir .ir-row{display:grid;grid-template-columns:90px minmax(120px,1fr) 90px 76px 68px 94px 78px 98px 54px;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid #e2eaf1;font-size:13px;font-variant-numeric:tabular-nums}
+.ir .ir-row>div{min-width:0;overflow-wrap:anywhere}
+.ir .ir-row>div:nth-child(n+4){text-align:right}
+.ir .ir-head{background:#f8fafc;font-size:11px;font-weight:750;color:#456079;padding-block:11px}
+.ir .ir-line:hover{background:#f7fbfd}
+.ir .ir-site{font-weight:700}
+.ir .ir-site small{display:block;color:#566e83;font-size:11px;font-weight:500;margin-top:3px}
+.ir .ir-sum{padding:18px;background:#f7fafc;font-variant-numeric:tabular-nums}
+.ir .ir-total{color:#fff;background:#103751;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ir .ir-total b{font-size:22px}
+
+@container(max-width:900px){
+.ir .ir-head{display:none}
+.ir .ir-row.ir-line{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ir .ir-site{grid-column:span 2;font-size:15px}
+.ir .ir-line>div:nth-child(n+4){text-align:left}
+.ir .ir-line>div[data-k]::before{content:attr(data-k);display:block;color:#557088;font-size:11px;margin-bottom:3px}
+.ir .ir-line>div:nth-child(9){grid-column:4;grid-row:1;text-align:right}
+.ir .ir-line>div:nth-child(8){grid-column:span 2}
+.ir .ir-line>div:nth-child(3){grid-column:span 2}
+.ir .ir-title,.ir .ir-sum{display:grid;grid-template-columns:1fr 1fr}
+}
+@container(max-width:540px){
+.ir .ir-row.ir-line{grid-template-columns:repeat(2,minmax(0,1fr));padding:15px}
+.ir .ir-line>div:nth-child(9){grid-column:2;grid-row:1}
+.ir .ir-line>div:nth-child(3),.ir .ir-line>div:nth-child(8){grid-column:auto}
+.ir .ir-line>div:nth-child(8){color:#075f66;font-weight:750}
+.ir .ir-title>div:first-child,.ir .ir-title>div:last-child{grid-column:1/-1}
+.ir .ir-tools a.ir-pdf{width:100%;text-align:center}
+.ir .ir-sum{font-size:13px}
+}
+</style>
+<div class="ir">
+<nav class="ir-tools"><a href="{{ url_for('bf_invoices') }}">← All invoices</a>
+<a class="ir-pdf" href="{{ url_for('bf_invoice_document',identifier=d.id) }}">Download invoice + signed PODs (PDF)</a></nav>
+<section class="ir-sheet" aria-label="Collection invoice summary">
+<div class="ir-title">
+<div><span class="ir-k">Bill to</span><span class="ir-big">{{ payer }}</span>
+{% if link %}<span class="ir-sub">From {{ cfg.tenant_name }}</span>{% endif %}</div>
+<div><span class="ir-k">Status</span><span class="ir-tag">{{ 'Fortnight open' if d.state=='open' and not ready else 'Review required' if d.state=='open' and reason else 'Ready for review' if d.state=='open' else 'Xero draft' if d.state=='drafted' else 'Approved' if d.state=='approved' else 'Pending confirmation' }}</span></div>
+<div><span class="ir-k">Net weight</span><span class="ir-big">{{ kilos(weight) }} kg</span></div>
+<div><span class="ir-k">Total incl. GST · AUD</span><span class="ir-big">{{ (net+tax)|money }}</span></div>
+</div>
+<div role="table" aria-label="Collection charges">
+<div role="row" class="ir-row ir-head">{% for label in ['Docket','Site','Date','Net kg','Rate/kg','Ex GST','GST','Incl. GST','POD'] %}<div role="columnheader">{{ label }}</div>{% endfor %}</div>
+{% for i in lines %}
+{% set parts=i.description.split(' · ') %}
+{% set drop=parts[0]=='Warehouse drop-off' %}
+{% set datepos=3 if drop else 2 %}
+{% set known=parts|length > datepos+1 and parts[datepos]|length==10 and parts[datepos][4]=='-' and parts[datepos][7]=='-' and ' kg × ' in parts[-1 if drop else datepos+1] %}
+{% set code='MC-%06d'|format(i.manual_id) if i.manual_id else 'BF-%06d'|format(i.job_id) if i.job_id else '—' %}
+<div role="row" class="ir-row ir-line">
+<div role="cell">{{ code }}</div>
+<div role="cell" class="ir-site">{{ parts[datepos-1] if known else i.description }}
+{% if known and drop %}<small>Warehouse drop-off · {{ parts[1] }} · {{ parts[4:-1]|join(' · ') }}</small>
+{% elif known and parts|length>4 %}<small>{{ parts[4:]|join(' · ')|capitalize }}</small>{% endif %}</div>
+<div role="cell" data-k="Date">{{ parts[datepos]|display_date if known else '—' }}</div>
+<div role="cell" data-k="Net kg">{{ kilos(i.net_g) if i.net_g is number else (parts[-1 if drop else datepos+1].split(' kg × ')[0] if known else '—') }}</div>
+<div role="cell" data-k="Rate/kg">{{ parts[-1 if drop else datepos+1].split(' × ')[-1].replace('/kg','') if known else '—' }}</div>
+<div role="cell" data-k="Ex GST">{{ i.net|money }}</div>
+<div role="cell" data-k="GST">{{ i.tax|money }}</div>
+<div role="cell" data-k="Incl. GST"><b>{{ (i.net+i.tax)|money }}</b></div>
+<div role="cell">{% if i.job_id or i.manual_id %}<a class="ir-pod" target="_blank" rel="noopener" aria-label="Signed POD {{ code }}" href="{{ url_for('bf_pod_pdf',job_id=i.job_id) if i.job_id else url_for('bf_manual_collection_pdf',mid=i.manual_id) }}">POD</a>{% else %}—{% endif %}</div>
+</div>
+{% endfor %}
+</div>
+<div class="ir-sum"><b>{{ lines|length }} {{ 'charge' if lines|length==1 else 'charges' }} · {{ kilos(weight) }} kg</b><span>Subtotal <b>{{ net|money }}</b></span><span>GST <b>{{ tax|money }}</b></span></div>
+<div class="ir-total"><span>Total incl. GST · AUD</span><b>{{ (net+tax)|money }}</b></div>
+</section>
+</div>
+<section class="bf-panel bf-pad">
+{% if d.state=='open' %}<a href="{{ url_for('bf_auto_billing_setup',_anchor='collection-billing') }}">Change collection billing</a>{% endif %}
+{% else %}
+{% if d.kind=='Transport' %}<a href="{{ office_transfer_link(d.group_key.split(':')[1]) }}">← Transfer booking</a> · {% endif %}<a href="{{ url_for('bf_invoices') }}">← All Invoices</a>
 <section class="bf-panel bf-pad"><h2>{{ 'Approved invoice' if d.state=='approved' else 'Xero draft' if d.state=='drafted' else 'Review invoice' }}</h2>
 {% if d.kind=='Transport' and d.state=='open' %}<p><strong>Unsent · BinFlow only</strong> · <a href="{{ url_for('bf_xero_settings') }}">Xero connection</a></p>{% endif %}
 {% if link %}<p>Bill to <strong>{{ link.contact_name }}</strong> · {{ cfg.tenant_name }}</p>{% endif %}
-{% if d.kind=='POD Collections' and d.state=='open' %}<p><strong>Billing recipient:</strong> {{ link.contact_name if link else (d.client if d.account_id else 'Not assigned') }} · <a href="{{ url_for('bf_auto_billing_setup',_anchor='collection-billing') }}">Change collection billing</a></p>{% endif %}
-{% if d.kind=='POD Collections' %}<p><a class="button secondary" href="{{ url_for('bf_invoice_document',identifier=d.id) }}">Download invoice and signed PODs as one PDF</a></p>{% endif %}
 <div class="bf-table-wrap"><table class="bf-plan-table"><thead><tr><th>Charge</th><th>Net</th><th>GST</th></tr></thead><tbody>
 {% for i in lines %}<tr><td data-label="Charge">{{ i.description }}{% if i.job_id %} · <a href="{{ url_for('bf_pod_pdf',job_id=i.job_id) }}">Signed POD</a>{% elif i.manual_id %} · <a href="{{ url_for('bf_manual_collection_pdf',mid=i.manual_id) }}">Signed manual POD</a>{% endif %}</td><td data-label="Net">{{ i.net|money }}</td><td data-label="GST">{{ i.tax|money }}</td></tr>{% endfor %}
 </tbody></table></div><p>Subtotal {{ net|money }} · GST {{ tax|money }}</p><h3>Total AUD {{ (net+tax)|money }}</h3>
+{% endif %}
 {% if d.state=='open' %}{% if reason and profile %}{% include 'binflow/draft_profile.html' %}
 {% elif reason %}<p class="bf-note">{{ reason }} <a href="{{ url_for('bf_xero_settings') if d.kind=='Transport' else url_for('bf_auto_billing_setup') }}">{{ 'Xero connection' if d.kind=='Transport' else 'Billing setup' }}</a></p>{% endif %}
 {% if d.kind=='Transport' %}{% if po_number %}<p>Xero reference · <strong>{{ po_number }}</strong></p>{% else %}<p><a href="{{ office_transfer_link(d.group_key.split(':')[1],_anchor='purchase-order') }}">Add the booking’s PO number</a> before creating the invoice.</p>{% endif %}{% endif %}
