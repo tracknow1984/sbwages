@@ -1,6 +1,6 @@
 {% extends 'binflow/layout.html' %}{% from 'binflow/icons.html' import icon %}
 {% block title %}Daily PODs{% endblock %}
-{% block subtitle %}{{ period.label }} · {{ total }} QR PODs{% if manual_records|default([]) %} · {{ manual_records|length }} warehouse / manual loads{% endif %}{% endblock %}
+{% block subtitle %}{% if view=='unfinished' %}{{ open_count }} awaiting action · {% endif %}{{ period.label }} · {{ total }} QR PODs{% if manual_records|default([]) %} · {{ manual_records|length }} warehouse / manual loads{% endif %}{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-pod-stock.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='3') }}">
@@ -40,21 +40,25 @@
   </form>
   <div class="pod-metrics" aria-label="Matching POD summary">
     <div><span>QR PODs</span><strong>{{ total }}</strong></div>
+    {% if view=='unfinished' %}
+    <div><span>Awaiting action · all matching PODs</span><strong class="pod-warning">{{ open_count }}</strong></div>
+    {% else %}
     <div><span>QR completed</span><strong class="pod-good">{{ closed }}</strong></div>
     <div><span>QR awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
+    {% endif %}
     <div><span>QR recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
-  {% if manual_records|default([]) %}<div><span>Warehouse / manual · {{ manual_summary.signed_count }} signed</span><strong>{{ manual_summary.count }}</strong></div><div><span>Manual reported net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
+  {% if manual_records|default([]) %}<div><span>Warehouse / manual{% if view!='unfinished' %} · {{ manual_summary.signed_count }} signed{% endif %}</span><strong>{{ manual_summary.count }}</strong></div><div><span>Warehouse / manual net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
   </div>
   <div class="pod-toolrow">
     <nav class="pod-type-tabs" aria-label="POD types">
       {% for kind,label in [('all','All PODs'),('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] if kind!='other' or type_counts.other or kind_selected=='other' %}
-      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,pod_type=kind)) }}" {% if kind_selected==kind %}aria-current="page"{% endif %}>{{ label }} <span>{{ type_counts[kind] }}</span></a>
+      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,pod_type=kind)) }}" {% if kind_selected==kind %}aria-current="page"{% endif %}>{{ label }} <span>{{ type_counts[kind] + (manual_records|length if kind in ('all','collection') else 0) }}</span></a>
       {% endfor %}
     </nav>
   </div>
   <div class="pod-toolrow pod-status-row">
     <nav class="pod-status-tabs" aria-label="POD status">
-      {% for key,label in [('active','Active'),('unfinished','Awaiting sign off (' ~ open_count ~ ')'),('signed','Completed'),('archived','Archived'),('deleted','Deleted')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo) %}
+      {% for key,label in [('active','Active'),('unfinished','Awaiting action (' ~ open_count ~ ')'),('signed','Completed'),('archived','Archived'),('deleted','Deleted')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo) %}
       <a href="{{ url_for('bf_daily_pods',view=key,**pod_filters) }}" {% if view==key %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
