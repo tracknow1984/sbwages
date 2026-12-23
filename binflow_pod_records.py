@@ -397,7 +397,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
             conn.execute('BEGIN IMMEDIATE')
             j=job(job_id); ensure_pod_available(j)
             if (j['status']!='scheduled' or j['approval_status']!='approved' or j['pod_signed_at']
-                    or j['truck_id'] or j['schedule_week_id'] or j['pod_archived_at'] or j['scheduled_date']>=now()[:10]
+                    or j['truck_id'] or j['collected_at'] or j['received_at'] or j['pod_archived_at'] or j['scheduled_date']>=now()[:10]
                     or j['pod_version']!=request.form.get('version',type=int)):
                 raise ValueError('Only an approved, unstarted historical collection without a truck assignment can be recorded here.')
             rows=items(job_id)
@@ -412,17 +412,34 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
             if not total or not note or len(note)>500:
                 raise ValueError('Enter a positive combined net weight and an audit note.')
             material=request.form.get('material_id',type=int)
+            allocation={}
+            if j['schedule_week_id'] or any(request.form.get(f"net_{i['id']}") or request.form.get(f"material_{i['id']}") for i in rows):
+                for i in rows:
+                    key=i['id']
+                    grams=amount(request.form.get(f'net_{key}'),'Allocated net kg',100000,1000)
+                    if not grams:
+                        raise ValueError('Enter a positive allocation for every bin.')
+                    allocation[key]=grams
+                if sum(allocation.values())!=total:
+                    raise ValueError('Bin allocations must equal the reported combined net weight.')
+                note='Office allocations, not individual scale readings. '+note
             stamp=now()
             for i in rows:
                 b=conn.execute('SELECT * FROM bf_bins WHERE id=?',(i['bin_id'],)).fetchone()
                 if not b or b['location_id']!=j['site_id'] or b['status'] not in ('at_client','full') or b['truck_id']:
                     raise ValueError('A bin is no longer at the expected client location.')
-                confirm_pickup_material(conn,i['id'],material)
+                mid=request.form.get(f"material_{i['id']}",type=int) or material
+                name=confirm_pickup_material(conn,i['id'],mid)
+                detail=''
+                if allocation:
+                    grams=allocation[i['id']]
+                    conn.execute('UPDATE bf_job_bins SET net_g=? WHERE id=?',(grams,i['id']))
+                    detail=f' Allocated net {grams/1000:g} kg, {name}.'
                 conn.execute("UPDATE bf_bins SET location_id=?,status='received' WHERE id=?",(j['warehouse_id'],i['bin_id']))
                 conn.execute('UPDATE bf_job_bins SET active=0,picked_up_at=?,returned_at=? WHERE id=?',(stamp,stamp,i['id']))
                 conn.execute("""INSERT INTO bf_events(bin_id,job_id,event,from_location,to_location,actor,notes,created_at,from_label,to_label)
                     VALUES(?,?,?,?,?,?,?,?,?,?)""",(i['bin_id'],job_id,'Historical collection and warehouse return recorded',j['site_id'],j['warehouse_id'],actor(),
-                    'Reported service date '+j['scheduled_date']+'; exact movement time unknown. '+note,stamp,j['site_name'],j['warehouse_name']))
+                    'Reported service date '+j['scheduled_date']+'; exact movement time unknown. '+note+detail,stamp,j['site_name'],j['warehouse_name']))
             conn.execute("""UPDATE bf_jobs SET status='complete',collected_at=?,collected_by=?,received_at=?,completed_at=?,
                 confirmation='office_reported',confirmation_note=?,reported_net_g=?,reported_weight_note=?,pod_version=pod_version+1 WHERE id=?""",
                 (stamp,actor(),stamp,stamp,'Historical office entry; client signature and exact movement time not recorded.',total,note,job_id))
@@ -456,7 +473,7 @@ def register(app,db,access,require,render,job,items,success,failure,now,actor):
         saved_items = [dict(i) for i in rows]
         review = hashlib.sha256(json.dumps([j['pod_version'],record,saved_items]).encode()).hexdigest()
         if request.method == 'GET':
-            return render('pod_override', section='pods', job=j, items=rows, filters=filters, review=review, historical_materials=conn.execute('SELECT * FROM bf_material_classes WHERE active=1 ORDER BY name').fetchall(), historical_allowed=j['scheduled_date']<now()[:10] and j['status']=='scheduled' and not j['truck_id'] and not j['schedule_week_id'] and bool(rows) and all(i['direction']=='collect' and not i['picked_up_at'] and not i['returned_at'] for i in rows))
+            return render('pod_override', section='pods', job=j, items=rows, filters=filters, review=review, historical_materials=conn.execute('SELECT * FROM bf_material_classes WHERE active=1 ORDER BY name').fetchall(), historical_allowed=j['scheduled_date']<now()[:10] and j['status']=='scheduled' and not j['truck_id'] and not j['collected_at'] and not j['received_at'] and bool(rows) and all(i['direction']=='collect' and not i['picked_up_at'] and not i['returned_at'] for i in rows))
         reason = request.form.get('reason','').strip()
         try:
             if request.form.get('review') != review:

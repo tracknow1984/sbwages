@@ -1447,7 +1447,7 @@ def register_binflow(app, db, require):
         net = recorded_net(j, rows)
         story += [t,Spacer(1,5*mm),p('Recorded net weight: '+(f'{kg(net)} kg' if net is not None else 'Unverified'),'Heading2')]
         if 'reported_net_g' in j.keys() and j['reported_net_g'] is not None:
-            story += [p('Reported combined net weight; individual bin weights not available. Service date: '+j['scheduled_date']),p(j['reported_weight_note'])]
+            story += [p('Office-reported net weight. Any bin allocations are estimates. Service date: '+j['scheduled_date']),p(j['reported_weight_note'])]
         if example:
             story += [p('Warehouse final sign-off','Heading2'),p('Illustration only. A completed POD records the approving staff member, date, time, location and signature here.')]
         elif j['pod_override_reason']:
