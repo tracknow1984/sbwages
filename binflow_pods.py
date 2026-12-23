@@ -167,6 +167,14 @@ def warehouse_progress(conn, user, stamp, selected):
 
 
 def register_pods(app, db, access, require, render, success, failure, now, pdf):
+    def pod_landing():
+        # Keep date-specific links from weigh-in and sign-off screens on their chosen day.
+        return request.endpoint=='bf_daily_pods' and not any(
+            key in request.args for key in ('date','month','period','view'))
+
+    def pod_period():
+        return 'month' if pod_landing() else request.args.get('period','day')
+
     def selection():
         chosen = request.args.get('date', now()[:10])
         if request.args.get('period')=='month' and request.args.get('month'):
@@ -175,7 +183,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
             chosen = month+'-01'
         try: run_date = valid_date(chosen)
         except ValueError as error: abort(400, str(error))
-        view = request.args.get('view', 'active')
+        view = 'unfinished' if pod_landing() else request.args.get('view', 'active')
         if view not in ('active', 'unfinished', 'archived', 'deleted','signed'): abort(400)
         if view in ('archived','deleted') and not is_office(g.user): abort(403)
         return run_date, view
@@ -183,7 +191,7 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
     def daily_jobs(run_date, view, all_types=False):
         pod_type = request.args.get('pod_type', 'all')
         if pod_type not in ('all', 'rollout', 'collection', 'other'): abort(400, 'Choose a valid POD type.')
-        period=reports.period_view(run_date,request.args.get('period','day'))
+        period=reports.period_view(run_date,pod_period())
         clause = {'signed':'j.pod_deleted_at IS NULL AND j.pod_signed_at IS NOT NULL', 'active': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL',
                   'unfinished': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NULL AND j.pod_signed_at IS NULL',
                   'archived': 'j.pod_deleted_at IS NULL AND j.pod_archived_at IS NOT NULL',
@@ -242,17 +250,17 @@ def register_pods(app, db, access, require, render, success, failure, now, pdf):
         group_totals = {kind:pod_totals([j for j in jobs if j['pod_type']==kind],show_value)
                         for kind in ('rollout','collection','other')}
         total = len(jobs)
-        page_size = 25
+        page_size = max(25,total) if view=='unfinished' else 25
         pages = max(1,(total+page_size-1)//page_size)
         page = min(pages,max(1,request.args.get('page',1,type=int)))
         page_jobs = jobs[(page-1)*page_size:page*page_size]
         open_count = (sum(not j['pod_signed_at'] for j in jobs) if view in ('active','unfinished')
                       else len(daily_jobs(run_date, 'unfinished')))
         progress = None
-        if view == 'active' and not getattr(g, 'bf_demo_token', None) and (is_office(g.user) or is_warehouse(g.user)):
+        if view in ('active','unfinished') and not getattr(g, 'bf_demo_token', None) and (is_office(g.user) or is_warehouse(g.user)):
             progress = warehouse_progress(db(), g.user, now(), run_date)
         from binflow_manual_collections import visible, admin, rows as manual_rows, summary as manual_summary
-        report_period=reports.period_view(run_date,request.args.get('period','day'))
+        report_period=reports.period_view(run_date,pod_period())
         manual_visible=visible()
         manual_records=manual_rows(db(),report_period['first'],report_period['last'],request.args.get('state',''),
                                    request.args.get('q','')[:150],void=view=='deleted',sign_status=view if view in ('signed','unfinished') else 'all') if manual_visible and pod_type in ('all','collection') and view in ('active','deleted','signed','unfinished') else []
