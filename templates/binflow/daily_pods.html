@@ -1,6 +1,6 @@
 {% extends 'binflow/layout.html' %}{% from 'binflow/icons.html' import icon %}
 {% block title %}Daily PODs{% endblock %}
-{% block subtitle %}{% if view=='unfinished' %}{{ open_count }} awaiting action · {% endif %}{{ period.label }} · {{ total }} QR PODs{% if manual_records|default([]) %} · {{ manual_records|length }} warehouse / manual loads{% endif %}{% endblock %}
+{% block subtitle %}{% if view=='unfinished' %}{{ open_count }} awaiting action · {% endif %}{{ period.label }}{% if request.args.get('pod_type')!='manual' %} · {{ total }} QR PODs{% endif %}{% if manual_records|default([]) %} · {{ manual_records|length }} warehouse / manual loads{% endif %}{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-pod-stock.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='binflow-daily-pods.css',v='3') }}">
@@ -39,6 +39,11 @@
     {% if q or request.args.get('state') %}<a class="pod-reset" href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,q=none,state=none)) }}">Clear search</a>{% endif %}
   </form>
   <div class="pod-metrics" aria-label="Matching POD summary">
+    {% if kind_selected=='manual' %}
+    <div><span>All manual collections</span><strong>{{ manual_total }}</strong></div>
+    <div><span>Awaiting action</span><strong class="pod-warning">{{ manual_pending }}</strong></div>
+    <div><span>Completed</span><strong class="pod-good">{{ manual_total-manual_pending }}</strong></div>
+    {% else %}
     <div><span>QR PODs</span><strong>{{ total }}</strong></div>
     {% if view=='unfinished' %}
     <div><span>Awaiting action · all matching PODs</span><strong class="pod-warning">{{ open_count }}</strong></div>
@@ -47,18 +52,20 @@
     <div><span>QR awaiting sign off</span><strong class="pod-warning">{{ total-closed }}</strong></div>
     {% endif %}
     <div><span>QR recorded net weight</span><strong>{% if kind_selected=='rollout' %}—{% else %}{{ total_net|bfkg }} <small>kg</small>{% endif %}</strong></div>
+    {% endif %}
   {% if manual_records|default([]) %}<div><span>Warehouse / manual{% if view!='unfinished' %} · {{ manual_summary.signed_count }} signed{% endif %}</span><strong>{{ manual_summary.count }}</strong></div><div><span>Warehouse / manual net{% if manual_summary.estimated %} · incl. estimates{% endif %}</span><strong>{{ (manual_summary.estimated+manual_summary.documented)|bfkg }} <small>kg</small></strong></div>{% endif %}
   </div>
   <div class="pod-toolrow">
     <nav class="pod-type-tabs" aria-label="POD types">
       {% for kind,label in [('all','All PODs'),('rollout','Bin roll out PODs'),('collection','Collection / weighted PODs'),('other','Other PODs')] if kind!='other' or type_counts.other or kind_selected=='other' %}
-      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,pod_type=kind)) }}" {% if kind_selected==kind %}aria-current="page"{% endif %}>{{ label }} <span>{{ type_counts[kind] + (manual_records|length if kind in ('all','collection') else 0) }}</span></a>
+      <a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view=view,pod_type=kind)) }}" {% if kind_selected==kind %}aria-current="page"{% endif %}>{{ label }} <span>{{ type_counts[kind] + (manual_matching|default(0) if kind in ('all','collection') else 0) }}</span></a>
       {% endfor %}
+      {% if manual_visible %}<a href="{{ url_for('bf_daily_pods',**dict(pod_filters,view='active',pod_type='manual')) }}" {% if kind_selected=='manual' %}aria-current="page"{% endif %}>Manual collections <span>{{ manual_total }}</span></a>{% endif %}
     </nav>
   </div>
   <div class="pod-toolrow pod-status-row">
     <nav class="pod-status-tabs" aria-label="POD status">
-      {% for key,label in [('active','Active'),('unfinished','Awaiting action (' ~ open_count ~ ')'),('signed','Completed'),('archived','Archived'),('deleted','Deleted')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo) %}
+      {% for key,label in [('active','All records' if kind_selected=='manual' else 'Active'),('unfinished','Awaiting action (' ~ open_count ~ ')'),('signed','Completed'),('archived','Archived'),('deleted','Deleted')] if key in ('active','unfinished','signed') or (binflow_office and not driver_demo and (kind_selected!='manual' or key!='archived')) %}
       <a href="{{ url_for('bf_daily_pods',view=key,**pod_filters) }}" {% if view==key %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
@@ -69,12 +76,16 @@
     </nav>
   </div>
   {% if view=='deleted' %}<p class="bf-note">Deleted PODs can be restored. Bin movements remain recorded.</p>{% endif %}
+  {% if manual_records|default([]) %}
+    {% include 'binflow/manual_collection_table.html' %}
+  {% elif kind_selected=='manual' %}<p class="bf-note">No manual collections match this status and period.</p>{% endif %}
+  {% if kind_selected!='manual' %}
   {% if binflow_office and not driver_demo %}
   <details class="pod-downloads"><summary>Export / download PODs</summary><div class="pod-download-content">
     {% if view!='deleted' %}{% set period_export=true %}{% set export_url=url_for('bf_pod_batch_export',**dict(pod_filters,view=view,demo=none)) %}
     {% include 'binflow/report_downloads.html' %}{% endif %}
     <a class="button secondary" href="{{ url_for('bf_pods_export',**dict(pod_filters,view=view,demo=none)) }}">Export CSV</a>
-  </div><p class="bf-muted">Selected downloads use checked rows on this page. Period exports include QR PODs only. Manual collections have a separate CSV below.</p></details>
+  </div><p class="bf-muted">Selected downloads use checked rows on this page. Period exports include QR PODs only. Manual collections have a separate CSV above.</p></details>
   <script defer src="{{ url_for('static',filename='binflow-report-select.js') }}"></script>
   {% endif %}
   <section class="bf-panel pod-results" id="pod-list" aria-label="POD results">
@@ -87,7 +98,7 @@
         {% set state_jobs=jobs|selectattr('pod_type','equalto',kind)|list %}
         {% if state_jobs %}<section class="pod-results-group"><h3>{{ heading }} <span>{{ type_counts[kind] }} matching</span></h3>{% include 'binflow/pod_list_table.html' %}</section>{% endif %}
       {% endfor %}
-    {% else %}<div class="pod-empty"><strong>No matching QR PODs</strong><p>{% if manual_records|default([]) %}See the warehouse and manual records below.{% else %}Try another date, month, state or search term.{% endif %}</p></div>{% endif %}
+    {% else %}<div class="pod-empty"><strong>No matching QR PODs</strong><p>{% if manual_records|default([]) %}See the warehouse and manual records above.{% else %}Try another date, month, state or search term.{% endif %}</p></div>{% endif %}
     {% if not jobs or (kind_selected=='all' and (group_totals.values()|selectattr('count')|list|length)>1) %}
     <div class="pod-grand-total" aria-label="Total of all filtered PODs">
       <strong>Total · all matching QR PODs (all pages)</strong><span>{{ filtered_totals.count }} PODs · {{ filtered_totals.signed }} signed</span>
@@ -101,10 +112,9 @@
       {% if page<pages %}<a href="{{ url_for('bf_daily_pods',view=view,page=page+1,**pod_filters) }}">Next page ›</a>{% endif %}
     </nav>{% endif %}
   </section>
-  {% if manual_records|default([]) %}
-{% include 'binflow/manual_collection_table.html' %}
+
 {% endif %}
-{% if progress %}
+{% if progress and kind_selected!='manual' %}
   <details class="pod-warehouse-tools" id="pod-warehouse-tools"><summary><strong>Warehouse weigh-ins &amp; weekly completion</strong><span>{{ progress.pending }} pending bins{% if progress.overdue %} · {{ progress.overdue }} overdue PODs{% endif %}</span></summary>{% include 'binflow/pod_backlog.html' %}</details>
   {% endif %}
   <div class="pod-footer"><a href="{{ url_for('bf_workday',date=run_date,summary='1') if binflow_driver or driver_demo else url_for('bf_warehouse') if binflow_warehouse else url_for('bf_collection_calendar',date=run_date) }}">{{ 'Driver day' if binflow_driver or driver_demo else 'Warehouse stock' if binflow_warehouse else 'Collection calendar' }}</a>{% if binflow_office and not driver_demo %}<a href="{{ url_for('bf_client_accounts') }}">Manage client access</a>{% endif %}</div>
