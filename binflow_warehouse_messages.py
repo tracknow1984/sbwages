@@ -126,6 +126,21 @@ def message_list(conn, states, aid=None):
     if aid is not None:
         sql+=' AND m.account_id=? AND NOT EXISTS(SELECT 1 FROM bf_invoice_queries q WHERE q.message_id=m.id)'
         args.append(aid)
+    extra={}
+    if aid is None:
+        term=request.args.get('q','').strip()[:120]
+        if term:
+            sql+=""" AND (instr(lower(a.name),lower(?)) OR instr(lower(m.body),lower(?))
+                   OR instr(lower(f.name),lower(?)) OR m.id=?
+                   OR EXISTS(SELECT 1 FROM bf_warehouse_messages y WHERE y.reply_to=m.id
+                             AND instr(lower(y.body),lower(?))))"""
+            args.extend((term,term,term,term.lstrip('#'),term))
+        counts=dict(conn.execute("SELECT status,COUNT(*) FROM ("+sql+") GROUP BY status",args))
+        closed=status=='CLOSED'
+        extra=dict(term=term,closed=closed,closed_count=counts.get('CLOSED',0),
+                   active_count=sum(counts.values())-counts.get('CLOSED',0),counts=counts)
+        if not closed:
+            sql+=" AND e.status!='CLOSED'"
     if status:
         sql+=' AND e.status=?'
         args.append(status)
@@ -136,7 +151,7 @@ def message_list(conn, states, aid=None):
     rows=conn.execute(sql+' ORDER BY m.id DESC LIMIT ?',(*args,PAGE_SIZE+1)).fetchall()
     return dict(threads=rows[:PAGE_SIZE],older=rows[PAGE_SIZE-1]['id'] if len(rows)>PAGE_SIZE else None,
                 selected=selected_state,selected_status=status,warehouse_statuses=STATUSES,
-                inbox_states=('QLD',) if invoice_only else states,invoice_only=invoice_only)
+                inbox_states=('QLD',) if invoice_only else states,invoice_only=invoice_only,**extra)
 
 
 def register(app, db, client_access, access, render, now, issued_invoice):
