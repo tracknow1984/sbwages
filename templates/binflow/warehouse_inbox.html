@@ -1,4 +1,52 @@
 {% extends 'binflow/layout.html' %}
 {% block title %}Warehouse messages{% endblock %}
-{% block subtitle %}Read and action client communications for your warehouse.{% endblock %}
-{% block body %}{% set staff=true %}{% include 'binflow/warehouse_enquiry_list.html' %}{% endblock %}
+{% block subtitle %}{{ 'QLD invoice queries' if invoice_only else 'Client enquiries and warehouse replies' }}{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-warehouse-inbox.css') }}">
+{% set invoices=1 if invoice_only else none %}
+{% set inbox=url_for('bf_warehouse_messages',state=selected or none,invoices=invoices,q=term or none) %}
+{% set archive=url_for('bf_warehouse_messages',state=selected or none,invoices=invoices,status='CLOSED',q=term or none) %}
+<section class="wm" aria-label="Warehouse inbox">
+  <form class="wm-filter" method="get">
+    {% if invoice_only %}<input type="hidden" name="invoices" value="1">{% endif %}
+    {% if inbox_states|length>1 %}
+    <label>Warehouse<select name="state"><option value="">All warehouses</option>
+      {% for region in inbox_states %}<option {{ 'selected' if selected==region }}>{{ region }}</option>{% endfor %}
+    </select></label>
+    {% elif selected %}<input type="hidden" name="state" value="{{ selected }}">{% endif %}
+    {% if closed %}<input type="hidden" name="status" value="CLOSED">
+    {% else %}
+    <label>Status<select name="status"><option value="">All active</option>
+      {% for value in warehouse_statuses if value!='CLOSED' %}<option value="{{ value }}" {{ 'selected' if selected_status==value }}>{{ value|title }} ({{ counts.get(value,0) }})</option>{% endfor %}
+    </select></label>
+    {% endif %}
+    <label class="wm-search">Search<input name="q" type="search" maxlength="120" value="{{ term }}" placeholder="Client, message, file or #ID"></label>
+    <button type="submit" class="primary">Filter</button>
+    <a href="{{ url_for('bf_warehouse_messages',status='CLOSED' if closed else none,invoices=invoices) }}">Reset</a>
+  </form>
+  <nav class="wm-tabs" aria-label="Message folders">
+    <a href="{{ inbox }}" {% if not closed %}aria-current="page"{% endif %}>Inbox <span>{{ active_count }}</span></a>
+    <a href="{{ archive }}" {% if closed %}aria-current="page"{% endif %}>Closed <span>{{ closed_count }}</span></a>
+    {% if 'QLD' in inbox_states %}<a class="wm-query" href="{{ url_for('bf_warehouse_messages',state='QLD',invoices=none if invoice_only else 1,status=selected_status or none,q=term or none) }}">{{ 'All QLD messages' if invoice_only else 'Invoice queries' }}</a>{% endif %}
+  </nav>
+  {% for thread in threads %}
+  <article class="wm-item">
+    <div class="wm-side"><span class="wm-badge wm-{{ thread.status|lower }}">{{ thread.status|title }}</span>
+      <small>{{ thread.state }} · #{{ thread.id }}</small></div>
+    <div class="wm-body">
+      <div class="wm-line"><a href="{{ url_for('bf_warehouse_reply',state=thread.state,aid=thread.account_id,message=thread.id,invoices=invoices) }}" aria-label="View message #{{ thread.id }} from {{ thread.name }}">{{ thread.name }}</a>
+      <small>{{ thread.created_at|display_datetime }}</small></div>
+      <p>{{ thread.body|truncate(185) }}</p>
+      {% if thread.attachment %}<small class="wm-file">Attachment · {{ thread.attachment }}</small>{% endif %}
+      {% if thread.reply %}<small class="wm-reply"><b>Latest reply</b> · {{ thread.reply|truncate(110) }}</small>
+      {% elif not thread.legacy and thread.status in ('SENT','OPENED') %}<small class="wm-pending">Awaiting reply</small>{% endif %}
+    </div><span class="wm-arrow" aria-hidden="true">›</span>
+  </article>
+  {% else %}<p class="wm-empty">{{ 'No messages match these filters.' if term or (selected_status and not closed) or request.args.get('before') else 'No closed messages.' if closed else 'No active messages.' }}</p>{% endfor %}
+  <footer class="wm-foot">
+    {% if request.args.get('before') %}<a href="{{ url_for('bf_warehouse_messages',state=selected or none,status=selected_status or none,invoices=invoices,q=term or none) }}">Newest messages</a>{% endif %}
+    {% if older %}<a href="{{ url_for('bf_warehouse_messages',state=selected or none,status=selected_status or none,before=older,invoices=invoices,q=term or none) }}">Older messages</a>{% endif %}
+    <a href="{{ inbox if closed else archive }}">{{ 'Back to inbox' if closed else 'View closed messages' }} ({{ active_count if closed else closed_count }})</a>
+  </footer>
+</section>
+{% endblock %}
