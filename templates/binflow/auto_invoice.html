@@ -6,60 +6,13 @@
 {% if payer|trim|lower in ['client','client pty ltd'] and d.account_id and d.account_id==national_payer_id %}{% set payer='BlockTexx Pty Ltd' %}{% endif %}
 {% set weight = lines|selectattr('net_g','number')|sum(attribute='net_g') %}
 {% macro kilos(g) %}{{ '{:,.3f}'.format(g/1000).rstrip('0').rstrip('.') }}{% endmacro %}
-<style>
-.bf .ir{container-type:inline-size;color:#142e46;font-size:14px;min-width:0}
-.ir *{box-sizing:border-box}
-.ir .ir-tools,.ir .ir-title,.ir .ir-sum{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
-.ir .ir-tools{margin:0 0 14px}
-.ir a{font-weight:650;color:#075f83;text-decoration:none}
-.ir a:hover{text-decoration:underline}
-.ir a.ir-pdf{background:#123953;color:white;border-radius:9px;padding:11px 16px;font-size:13px}
-.ir .ir-sheet{background:white;border:1px solid #dbe5ed;border-radius:15px;overflow:hidden;margin-bottom:14px}
-.ir .ir-title{padding:20px 18px;background:#f0f7fa;gap:16px}
-.ir .ir-title>div{min-width:0;overflow-wrap:anywhere}
-.ir .ir-k{display:block;text-transform:uppercase;color:#48657b;letter-spacing:.08em;font-size:11px;font-weight:750;margin-bottom:5px}
-.ir .ir-big{display:block;font-size:clamp(18px,2.3cqi,25px);font-weight:750;line-height:1.3;letter-spacing:-.025em}
-.ir .ir-sub{font-size:12px;margin-top:5px;color:#48657b;display:block}
-.ir .ir-tag,.ir .ir-pod{display:inline-block;border-radius:7px;padding:6px 9px;color:#076456;background:#dcf4ed;font-weight:700;font-size:12px}
-.ir .ir-tag{color:#754900;background:#ffedc6}
-.ir .ir-row{display:grid;grid-template-columns:90px minmax(120px,1fr) 90px 76px 68px 94px 78px 98px 54px;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid #e2eaf1;font-size:13px;font-variant-numeric:tabular-nums}
-.ir .ir-row>div{min-width:0;overflow-wrap:anywhere}
-.ir .ir-row>div:nth-child(n+4){text-align:right}
-.ir .ir-head{background:#f8fafc;font-size:11px;font-weight:750;color:#456079;padding-block:11px}
-.ir .ir-line:hover{background:#f7fbfd}
-.ir .ir-site{font-weight:700}
-.ir .ir-site small{display:block;color:#566e83;font-size:11px;font-weight:500;margin-top:3px}
-.ir .ir-sum{padding:18px;background:#f7fafc;font-variant-numeric:tabular-nums}
-.ir .ir-total{color:#fff;background:#103751;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.ir .ir-total b{font-size:22px}
-
-@container(max-width:900px){
-.ir .ir-head{display:none}
-.ir .ir-row.ir-line{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.ir .ir-site{grid-column:span 2;font-size:15px}
-.ir .ir-line>div:nth-child(n+4){text-align:left}
-.ir .ir-line>div[data-k]::before{content:attr(data-k);display:block;color:#557088;font-size:11px;margin-bottom:3px}
-.ir .ir-line>div:nth-child(9){grid-column:4;grid-row:1;text-align:right}
-.ir .ir-line>div:nth-child(8){grid-column:span 2}
-.ir .ir-line>div:nth-child(3){grid-column:span 2}
-.ir .ir-title,.ir .ir-sum{display:grid;grid-template-columns:1fr 1fr}
-}
-@container(max-width:540px){
-.ir .ir-row.ir-line{grid-template-columns:repeat(2,minmax(0,1fr));padding:15px}
-.ir .ir-line>div:nth-child(9){grid-column:2;grid-row:1}
-.ir .ir-line>div:nth-child(3),.ir .ir-line>div:nth-child(8){grid-column:auto}
-.ir .ir-line>div:nth-child(8){color:#075f66;font-weight:750}
-.ir .ir-title>div:first-child,.ir .ir-title>div:last-child{grid-column:1/-1}
-.ir .ir-tools a.ir-pdf{width:100%;text-align:center}
-.ir .ir-sum{font-size:13px}
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static',filename='binflow-invoice-review.css',v='1') }}">
 <div class="ir">
 <nav class="ir-tools"><a href="{{ url_for('bf_invoices') }}">← All invoices</a>
 <a class="ir-pdf" href="{{ url_for('bf_invoice_document',identifier=d.id) }}">Download invoice + signed PODs (PDF)</a></nav>
 <section class="ir-sheet" aria-label="Collection invoice summary">
 <div class="ir-title">
-<div><span class="ir-k">Bill to</span><span class="ir-big">{{ payer }}</span>
+<div><span class="ir-k">Bill to</span><span class="ir-big" data-record-text>{{ payer }}</span>
 {% if link %}<span class="ir-sub">From {{ cfg.tenant_name }}</span>{% endif %}</div>
 <div><span class="ir-k">Status</span><span class="ir-tag">{{ 'Fortnight open' if d.state=='open' and not ready else 'Review required' if d.state=='open' and reason else 'Ready for review' if d.state=='open' else 'Xero draft' if d.state=='drafted' else 'Approved' if d.state=='approved' else 'Pending confirmation' }}</span></div>
 <div><span class="ir-k">Net weight</span><span class="ir-big">{{ kilos(weight) }} kg</span></div>
@@ -75,7 +28,7 @@
 {% set code='MC-%06d'|format(i.manual_id) if i.manual_id else 'BF-%06d'|format(i.job_id) if i.job_id else '—' %}
 <div role="row" class="ir-row ir-line">
 <div role="cell">{{ code }}</div>
-<div role="cell" class="ir-site">{{ parts[datepos-1] if known else i.description }}
+<div role="cell" class="ir-site" data-record-text>{{ parts[datepos-1] if known else i.description }}
 {% if known and drop %}<small>Warehouse drop-off · {{ parts[1] }} · {{ parts[4:-1]|join(' · ') }}</small>
 {% elif known and parts|length>4 %}<small>{{ parts[4:]|join(' · ')|capitalize }}</small>{% endif %}</div>
 <div role="cell" data-k="Date">{{ parts[datepos]|display_date if known else '—' }}</div>
